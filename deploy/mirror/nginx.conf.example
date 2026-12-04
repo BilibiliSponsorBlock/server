@@ -1,0 +1,124 @@
+# Reference configuration for an official mode=mirror gateway.
+# Replace mirror-app.internal and the listen port for your deployment.
+# Do not commit server addresses, private network names, or credentials.
+
+upstream bsb_mirror_app {
+    server mirror-app.internal:8080;
+    keepalive 64;
+    keepalive_requests 1000;
+    keepalive_timeout 60s;
+}
+
+upstream bsb_primary_api {
+    server bsbsb.top:443;
+    keepalive 16;
+    keepalive_requests 500;
+    keepalive_timeout 30s;
+}
+
+map "$request_method:$uri" $bsb_use_primary {
+    default 0;
+    ~^(POST|PUT|PATCH|DELETE): 1;
+    ~^(GET|HEAD):/api/(voteOnSponsorTime|viewedVideoSponsorTime)$ 1;
+    ~^(GET|HEAD):/api/(getTopUsers|getTopCategoryUsers|getTotalStats)$ 1;
+    ~^(GET|HEAD):/api/(cidReplacement|contributionStats|communityStats)$ 1;
+}
+
+limit_req_zone $binary_remote_addr zone=bsb_mirror_req_per_ip:10m rate=100r/s;
+limit_conn_zone $binary_remote_addr zone=bsb_mirror_conn_per_ip:10m;
+limit_conn_zone $server_name zone=bsb_mirror_conn_total:1m;
+
+include /etc/nginx/bsb-mirror-observability.conf;
+
+server {
+    listen 9876;
+    listen [::]:9876;
+    server_name _;
+    server_tokens off;
+
+    access_log /var/log/nginx/bsb-mirror/access.json.log bsb_mirror_diag buffer=32k flush=5s;
+
+    client_max_body_size 1m;
+    keepalive_timeout 30s;
+    limit_req zone=bsb_mirror_req_per_ip burst=400 delay=200;
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_conn bsb_mirror_conn_per_ip 32;
+    limit_conn bsb_mirror_conn_total 256;
+    limit_rate 256k;
+
+    # This endpoint intentionally checks only the local mirror application.
+    location = /mirror/ready {
+        proxy_pass http://bsb_mirror_app/api/ready;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+        add_header X-BSB-Backend mirror always;
+    }
+
+    # The official collector handles only this signed write locally.
+    location = /api/mirror/report {
+        proxy_pass http://bsb_mirror_app;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 5s;
+        proxy_read_timeout 5s;
+        client_max_body_size 16k;
+        add_header X-BSB-Backend mirror always;
+    }
+
+    location /api/ {
+        error_page 418 = @primary;
+        error_page 502 503 504 = @primary;
+        proxy_intercept_errors on;
+
+        if ($bsb_use_primary) {
+            return 418;
+        }
+
+        proxy_pass http://bsb_mirror_app;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_connect_timeout 2s;
+        proxy_send_timeout 15s;
+        proxy_read_timeout 15s;
+        add_header X-BSB-Backend mirror always;
+    }
+
+    location @primary {
+        proxy_pass https://bsb_primary_api;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host bsbsb.top;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_ssl_server_name on;
+        proxy_ssl_name bsbsb.top;
+        proxy_ssl_session_reuse on;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 3;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_connect_timeout 5s;
+        proxy_send_timeout 20s;
+        # CID migration includes up to 60 seconds of upstream validation/pacing.
+        proxy_read_timeout 90s;
+        add_header X-BSB-Backend primary always;
+    }
+
+    location / {
+        return 404;
+    }
+}

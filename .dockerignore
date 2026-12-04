@@ -1,0 +1,16 @@
+node_modules
+dist
+.git
+.deploy
+doc/internal
+coverage
+.nyc_output
+*.log
+.env
+.env.*
+config.json
+export
+docker/database-export
+databases/*.db
+databases/*.db-shm
+databases/*.db-wal

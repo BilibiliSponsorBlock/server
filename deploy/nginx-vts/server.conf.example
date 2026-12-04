@@ -1,0 +1,4 @@
+# Include in each BSB public server {}, not in individual locations.
+vhost_traffic_status on;
+vhost_traffic_status_filter_by_set_key $bsb_vts_api_total bsb_api_total;
+vhost_traffic_status_filter_by_set_key $bsb_vts_api_kind bsb_api_kind;

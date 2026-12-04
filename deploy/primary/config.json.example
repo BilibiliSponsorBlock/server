@@ -1,0 +1,35 @@
+{
+  "port": 9876,
+  "contributionStats": { "enabled": false, "collectionStartedAt": null },
+  "ota": { "enabled": true },
+  "mode": "production",
+  "globalSalt": "REPLACE_WITH_A_STABLE_RANDOM_SECRET",
+  "adminUserID": "",
+  "createDatabaseIfNotExist": true,
+  "postgres": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 5432,
+    "user": "bsb_app",
+    "password": "REPLACE_WITH_DATABASE_PASSWORD",
+    "db": "sponsorTimes"
+  },
+  "redis": {
+    "enabled": true,
+    "socket": { "host": "127.0.0.1", "port": 6379 },
+    "database": 0,
+    "disableOfflineQueue": true
+  },
+  "crons": { "enabled": true },
+  "dumpDatabase": { "enabled": false },
+  "cloudflareCache": { "enabled": false },
+  "bilibiliApiURL": "http://BILIBILI_RELAY_HOST:18080",
+  "cidReplacement": {
+    "enabled": true,
+    "apiProxyURL": "",
+    "cacheDirectory": "./databases/cache/cid",
+    "cacheMaxBytes": 268435456,
+    "cacheMaxEntries": 4096
+  },
+  "bilibiliFallbackApiURL": ""
+}

@@ -1,0 +1,17 @@
+# Transitional override for a shared public/private Nginx instance.
+# Install as /etc/systemd/system/nginx.service.d/bsb-startup-retry.conf.
+# After splitting instances, move Tailscale readiness checks to the private one.
+[Unit]
+Wants=tailscaled.service
+After=tailscaled.service
+StartLimitIntervalSec=10min
+StartLimitBurst=6
+
+[Service]
+Restart=on-failure
+RestartSec=20s
+TimeoutStartSec=45s
+# This replaces the Debian nginx.service pre-start check. Preserve its test.
+ExecStartPre=
+ExecStartPre=/usr/bin/timeout 20s /usr/bin/tailscale wait
+ExecStartPre=/usr/sbin/nginx -t -q -g 'daemon on; master_process on;'

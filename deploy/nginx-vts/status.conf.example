@@ -1,0 +1,24 @@
+# Include once in http {}. This endpoint is intentionally not public.
+server {
+    listen 127.0.0.1:9913;
+    # Optional Docker bridge access; create the directory with tmpfiles.conf.example.
+    # listen unix:/run/bsb-nginx-vts/status.sock;
+    server_name localhost;
+    access_log off;
+    vhost_traffic_status off;
+    vhost_traffic_status_bypass_stats on;
+
+    location = /vts/format/json {
+        allow 127.0.0.1;
+        allow unix:;
+        deny all;
+        if ($args != "") { return 400; }
+        limit_except GET { deny all; }
+        vhost_traffic_status_display;
+        vhost_traffic_status_display_format json;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # In particular, do not expose VTS reset/delete control endpoints.
+    location / { return 404; }
+}

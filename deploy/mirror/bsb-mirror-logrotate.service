@@ -1,0 +1,8 @@
+[Unit]
+Description=Rotate mirror diagnostic access logs
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state /var/lib/logrotate/bsb-mirror.status /etc/bsb-mirror-logrotate.conf
+Nice=10
+IOSchedulingClass=idle

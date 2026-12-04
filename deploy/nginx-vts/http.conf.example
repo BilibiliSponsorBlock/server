@@ -1,0 +1,21 @@
+# Include once in http {}. Enable collection only in selected BSB servers.
+vhost_traffic_status_zone shared:bsb_vts:2m;
+vhost_traffic_status off;
+vhost_traffic_status_filter_by_host off;
+# Keep upstream stats enabled: VTS 0.2.7 has invalid JSON with filter zones
+# when stats_by_upstream is off. Upstream destinations remain fixed by Nginx.
+vhost_traffic_status_stats_by_upstream on;
+
+# Fixed labels only: no client-supplied hosts, URLs, IDs or query parameters.
+# Use the original URI so error_page / named-location redirects keep their scope.
+map $request_uri $bsb_vts_api_total {
+    default "";
+    ~^/api(?:/|\?|$) api;
+}
+
+map "$request_method:$request_uri" $bsb_vts_api_kind {
+    default "";
+    ~^OPTIONS:/api(?:/|\?|$) preflight;
+    ~^[A-Z]+:/api/(?:ready|status|capabilities|mirror/(?:status|report))(?:/|\?|$) monitoring;
+    ~^[A-Z]+:/api(?:/|\?|$) business;
+}

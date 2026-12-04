@@ -1,0 +1,88 @@
+BEGIN TRANSACTION;
+
+CREATE TABLE IF NOT EXISTS "votes" (
+	"UUID"	TEXT NOT NULL,
+	"userID"	TEXT NOT NULL,
+	"hashedIP"	TEXT NOT NULL,
+	"type"	INTEGER NOT NULL,
+	"normalUserID" TEXT NOT NULL DEFAULT '',
+	"originalType" INTEGER NOT NULL DEFAULT -1,
+	"id" SERIAL PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS "categoryVotes" (
+	"UUID"	TEXT NOT NULL,
+	"userID"	TEXT NOT NULL,
+	"hashedIP"	TEXT NOT NULL,
+	"category"	TEXT NOT NULL,
+	"timeSubmitted"	INTEGER NOT NULL,
+	"id" SERIAL PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS "sponsorTimes" (
+	"videoID"	TEXT NOT NULL,
+	"hashedIP"	TEXT NOT NULL,
+	"timeSubmitted"	INTEGER NOT NULL,
+	"service" TEXT NOT NULL DEFAULT 'YouTube',
+	"cid" TEXT NOT NULL DEFAULT '',
+	"id" SERIAL PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS "config" (
+	"key" TEXT NOT NULL PRIMARY KEY,
+	"value" TEXT NOT NULL
+);
+
+INSERT INTO "config" ("key", "value") VALUES ('version', '15') ON CONFLICT ("key") DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS "userNameLogs" (
+	"userID" TEXT NOT NULL,
+	"newUserName" TEXT NOT NULL,
+	"oldUserName" TEXT NOT NULL,
+	"updatedByAdmin" BOOLEAN NOT NULL,
+	"updatedAt" INTEGER NOT NULL,
+	"id" SERIAL PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS "tempVipLog" (
+	"issuerUserID" TEXT NOT NULL,
+	"targetUserID" TEXT NOT NULL,
+	"enabled" BOOLEAN NOT NULL,
+	"updatedAt" INTEGER NOT NULL,
+	"id" SERIAL PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS "licenseKeys" (
+	"licenseKey" TEXT NOT NULL PRIMARY KEY,
+	"time" INTEGER NOT NULL,
+	"type" TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "oauthLicenseKeys" (
+	"licenseKey" TEXT NOT NULL PRIMARY KEY,
+	"accessToken" TEXT NOT NULL,
+	"refreshToken" TEXT NOT NULL,
+	"expiresIn" INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS "portVideo" (
+	"bvID" TEXT NOT NULL,
+	"UUID" TEXT PRIMARY KEY,
+	"hashedIP" TEXT NOT NULL,
+	"timeSubmitted" INTEGER NOT NULL,
+	"cid" TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS "portVideoVotes" (
+	"id" SERIAL PRIMARY KEY,
+	"bvID" TEXT NOT NULL,
+	"UUID" TEXT NOT NULL,
+	"type" INTEGER NOT NULL,
+	"originalType" INTEGER,
+	"originalVotes" INTEGER,
+	"userID" TEXT NOT NULL,
+	"hashedIP" TEXT NOT NULL,
+	"timeSubmitted" INTEGER NOT NULL
+);
+
+COMMIT;
