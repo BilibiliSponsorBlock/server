@@ -31,6 +31,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | 目录 | 用途 |
 | --- | --- |
 | `src/` | 服务端业务代码 |
+| `web/` | React + shadcn 网站前端，构建后由后端托管 |
 | `test/` | 测试用例、Mock 和测试工具 |
 | `config/` | 本地配置样例、PostgreSQL 测试配置、Nodemon 和覆盖率配置 |
 | `databases/` | 数据库建表与升级 SQL |

@@ -1,0 +1,35 @@
+import { Request, Response } from "express";
+import { getWebStatistics, LeaderboardSort } from "../service/webStatistics";
+import { setContributionCacheHeaders } from "../utils/cacheHeaders";
+import { Logger } from "../utils/logger";
+
+function positiveInteger(value: unknown, fallback: number, maximum: number): number | null {
+    if (value === undefined) return fallback;
+    if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed <= maximum ? parsed : null;
+}
+
+export async function getLeaderboard(req: Request, res: Response): Promise<Response> {
+    setContributionCacheHeaders(res);
+    const sort = req.query.sort ?? "submissions";
+    const page = positiveInteger(req.query.page, 1, 10000);
+    const limit = positiveInteger(req.query.limit, 20, 50);
+    if ((sort !== "submissions" && sort !== "saved" && sort !== "skips") || page === null || limit === null) {
+        return res.status(400).send({ error: "invalid_leaderboard_query" });
+    }
+    try {
+        const result = await getWebStatistics();
+        const ranking = result.rankings[sort as LeaderboardSort];
+        const offset = (page - 1) * limit;
+        const rows = ranking.slice(offset, offset + limit).map((row, index) => ({ rank: offset + index + 1, ...row }));
+        setContributionCacheHeaders(res, (result.expiresAt - Date.now()) / 1000);
+        return res.send({
+            apiVersion: 1, generatedAt: result.snapshot.overview.generatedAt, sort, rows,
+            pagination: { page, limit, total: ranking.length, totalPages: Math.ceil(ranking.length / limit) },
+        });
+    } catch {
+        Logger.warn("Web leaderboard statistics unavailable");
+        return res.status(503).set("Retry-After", "5").send({ error: "web_stats_temporarily_unavailable" });
+    }
+}

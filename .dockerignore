@@ -1,4 +1,7 @@
 node_modules
+web/node_modules
+web/dist
+web/*.tsbuildinfo
 dist
 .git
 .deploy

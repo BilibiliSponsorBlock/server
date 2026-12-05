@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0b0f" />
+    <meta name="description" content="小电视空降助手，由社区一起标记并跳过 B 站视频中的广告、片头和互动提醒，把时间留给真正想看的内容。" />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <title>小电视空降助手 · 把时间还给自己</title>
+    <script>
+      try {
+        const theme = localStorage.getItem('bsb-web-theme');
+        document.documentElement.classList.toggle('dark', theme !== 'light');
+      } catch (_) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,3 +1,6 @@
+import { getOverview } from "./routes/getOverview";
+import { getLeaderboard } from "./routes/getLeaderboard";
+import { createWebHosting } from "./middleware/webHosting";
 import { getCommunityStats } from "./routes/getCommunityStats";
 import { setContributionCacheHeaders } from "./utils/cacheHeaders";
 import { getContributionStats } from "./routes/getContributionStats";
@@ -70,9 +73,19 @@ export function createServer(callback: () => void): Server {
         delete req.headers["if-modified-since"];
         next();
     });
+    // Cover parser failures and rate limits before successful snapshots set their cache TTL.
+    router.use(["/api/overview", "/api/leaderboard"], (req, res, next) => {
+        setContributionCacheHeaders(res);
+        delete req.headers["if-none-match"];
+        delete req.headers["if-modified-since"];
+        next();
+    });
     router.use("/api/", apiCspMiddleware);
     // router.use(hostHeader);
-    router.use(cacheMiddleware);
+    router.use((req, res, next) => {
+        if (!/^\/api\//i.test(req.path)) return next();
+        cacheMiddleware(req, res, next);
+    });
     router.use(express.json());
 
     if (config.userCounterURL) router.use(userCounter);
@@ -90,6 +103,7 @@ export function createServer(callback: () => void): Server {
     server.headersTimeout = 66000;
 
     setupRoutes(router, server);
+    app.use(createWebHosting());
 
     return server;
 }
@@ -138,6 +152,8 @@ function setupRoutes(router: Router, server: Server) {
     router.get("/api/getSavedTimeForUser", getSavedTimeForUser);
     router.get("/api/contributionStats", (_req, res, next) => { setContributionCacheHeaders(res); next(); }, rateLimitMiddleware({ windowMs: 60000, max: 60, statusCode: 429, passOnStoreError: true, message: "Too many contribution statistics requests" }, undefined, "rl:contributions:"), getContributionStats);
     router.get("/api/communityStats", (_req, res, next) => { setContributionCacheHeaders(res); next(); }, rateLimitMiddleware({ windowMs: 60000, max: 60, statusCode: 429, passOnStoreError: true, message: "Too many community statistics requests" }, undefined, "rl:community:"), getCommunityStats);
+    router.get("/api/overview", rateLimitMiddleware({ windowMs: 60000, max: 60, statusCode: 429, passOnStoreError: true, message: "Too many overview requests" }, undefined, "rl:overview:"), getOverview);
+    router.get("/api/leaderboard", rateLimitMiddleware({ windowMs: 60000, max: 60, statusCode: 429, passOnStoreError: true, message: "Too many leaderboard requests" }, undefined, "rl:leaderboard:"), getLeaderboard);
     router.get("/api/userInfo", getUserInfo);
     router.get("/api/userStats", getUserStats);
 

@@ -1,5 +1,13 @@
 ARG NODE_IMAGE=node:22.23.2-bookworm-slim
 
+FROM ${NODE_IMAGE} AS web-builder
+WORKDIR /web
+ARG NPM_REGISTRY=https://registry.npmjs.org
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --registry="$NPM_REGISTRY"
+COPY web/ ./
+RUN npm run build
+
 FROM ${NODE_IMAGE} AS builder
 
 ARG DEBIAN_MIRROR=
@@ -48,6 +56,7 @@ LABEL org.opencontainers.image.revision=$GIT_COMMIT
 
 COPY --from=production-dependencies ./node_modules ./node_modules
 COPY --from=builder ./dist ./dist
+COPY --from=web-builder /web/dist ./web/dist
 COPY docker/entrypoint.sh .
 COPY databases/*.sql databases/
 
