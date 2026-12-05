@@ -18,7 +18,7 @@ export function HomePage() {
       <h1>跳过<span className="gradient-text">恰饭广告</span>，<br />把时间还给自己。</h1>
       <p className="hero-copy">小电视空降助手，帮你精准空降到广告之后。<br className="hidden sm:block" />社区一起标记，自动跳过广告、片头片尾和互动提醒，让精彩继续。</p>
       <div className="hero-promises"><span><ShieldCheck />自由开源</span><span><Users />社区共建</span><span><Zap />即刻生效</span></div>
-      <div className="hero-store-action"><Button asChild size="lg"><a href={EDGE_STORE_URL} target="_blank" rel="noreferrer"><Globe2 />Edge 应用商店安装<ExternalLink /></a></Button></div>
+      <div className="hero-store-action"><Button asChild size="lg"><a href={EDGE_STORE_URL} target="_blank" rel="noreferrer"><Globe2 />Edge 应用商店安装<ExternalLink /></a></Button><Button asChild size="lg" variant="outline"><Link to="/install">其他安装方式<ArrowRight /></Link></Button></div>
     </section>
     <section className="page-width" aria-label="全站累计数据">
       <StatsGrid data={overview.data} loading={overview.loading} />

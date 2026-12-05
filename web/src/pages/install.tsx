@@ -26,15 +26,23 @@ function detectBrowser(): string {
   if (/Edg/i.test(ua)) return "edge";
   return "chrome";
 }
+function detectBrowserRequirement(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  if (!/Chrome\//i.test(ua) && !/Chromium\//i.test(ua) && !/Edg\//i.test(ua)) return false;
+  const match = ua.match(/(?:Chrome|Chromium|Edg)\/(\d+)/i);
+  return match ? Number(match[1]) < 102 : false;
+}
 export function InstallPage() {
   const recommendedId = useMemo(detectBrowser, []);
+  const needsBrowserWarning = useMemo(detectBrowserRequirement, []);
   const [showAll, setShowAll] = useState(false);
   const recommended = downloads.find(item => item.id === recommendedId) ?? downloads[0];
   const additional = downloads.filter(item => item.id !== recommended.id);
   const downloadLink = (file: string) => `${RELEASE_URL}/download/${file}`;
   return <section className="page-width page-content install-page">
     <div className="page-topline"><div><span className="section-kicker">GET STARTED</span><h1 className="page-title">安装指南</h1><p className="page-subtitle">几步完成侧载，把视频体验交还给自己。</p></div><Button asChild variant="ghost"><Link to="/"><ArrowLeft />返回首页</Link></Button></div>
-    <Card className="install-warning"><CardContent className="install-warning-content"><AlertTriangle /><div><strong>浏览器版本要求</strong><p>Chrome、Edge 及其他 Chromium 浏览器需要 102 或更新的内核版本。</p></div></CardContent></Card>
+    {needsBrowserWarning && <Card className="install-warning"><CardContent className="install-warning-content"><AlertTriangle /><div><strong>浏览器版本要求</strong><p>Chrome、Edge 及其他 Chromium 浏览器需要 102 或更新的内核版本。</p></div></CardContent></Card>}
     <Card className="store-install-card"><CardContent><div className="store-install-icon"><Globe2 /></div><div><span className="section-kicker">推荐方式</span><h2>从 Edge 应用商店安装</h2><p>如果你使用 Edge，推荐直接从应用商店安装，更新更方便。其他浏览器请继续按照下面的侧载流程操作。</p></div><Button asChild variant="outline"><a href={EDGE_STORE_URL} target="_blank" rel="noreferrer">打开 Edge 商店 <ExternalLink /></a></Button></CardContent></Card>
     <div className="install-layout"><Card><CardHeader><CardTitle>侧载安装流程</CardTitle><p className="text-sm text-muted-foreground">Edge 用户可以优先使用上方应用商店安装；Chrome、Firefox、360 等浏览器请按照下面流程侧载安装。</p></CardHeader><CardContent><div className="install-steps">{steps.map(({ number, title, icon: Icon, body }) => <div className="install-step" key={number}><span className="step-number">{number}</span><div className="step-icon"><Icon /></div><div><h2>{title}</h2><p>{body}</p></div></div>)}</div></CardContent></Card><Card className="install-side"><CardHeader><CardTitle>选择下载包</CardTitle><p className="text-sm text-muted-foreground">已根据当前浏览器推荐适合的版本。</p></CardHeader><CardContent><DownloadRow item={recommended} recommended downloadLink={downloadLink} />{additional.length > 0 && <div className="download-more"><button type="button" className="download-more-trigger" aria-expanded={showAll} onClick={() => setShowAll(value => !value)}>查看其他版本 <ChevronDown className={showAll ? "rotate-180" : ""} /></button>{showAll && <div className="download-more-list">{additional.map(item => <DownloadRow key={item.id} item={item} downloadLink={downloadLink} />)}</div>}</div>}<div className="install-check"><Check /><span>安装完成后，扩展会在浏览器的插件管理页面中显示。</span></div><Button asChild className="mt-5 w-full"><a href={RELEASE_URL} target="_blank" rel="noreferrer"><Github />打开 GitHub Releases</a></Button></CardContent></Card></div>
     <Card className="install-help"><CardContent className="install-help-content"><div><h2>遇到问题？</h2><p>请确认你选择的是解压后的文件夹，并且其中包含 <code>manifest.json</code>。如果仍然无法加载，欢迎在 GitHub 提交 Issue。</p></div><Button asChild variant="outline"><a href={`${GITHUB_PLUGIN}/issues`} target="_blank" rel="noreferrer">反馈问题</a></Button></CardContent></Card>
