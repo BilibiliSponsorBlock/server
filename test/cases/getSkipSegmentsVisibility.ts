@@ -115,7 +115,7 @@ describe("getSkipSegments shadow-hidden visibility", () => {
 
         assert.strictEqual(response.status, 200);
         assert.strictEqual(response.headers["cache-control"], "no-store");
-        assert.strictEqual(response.headers["cloudflare-cdn-cache-control"], "no-store");
+        assert.strictEqual(response.headers["cloudflare-cdn-cache-control"], undefined);
         assert.strictEqual(response.headers["cache-tag"], undefined);
     });
 
@@ -125,8 +125,8 @@ describe("getSkipSegments shadow-hidden visibility", () => {
 
         assert.strictEqual(response.status, 200);
         assert.strictEqual(response.headers["cache-control"], "no-cache");
-        assert.strictEqual(response.headers["cloudflare-cdn-cache-control"], "public, max-age=300, stale-while-revalidate=60");
-        assert.strictEqual(response.headers["cache-tag"], `sb-segments-${prefix.substring(0, 4)}`);
+        assert.strictEqual(response.headers["cloudflare-cdn-cache-control"], undefined);
+        assert.strictEqual(response.headers["cache-tag"], undefined);
     });
 
     it("fails closed for shadow-hidden segments while the database is under high load", async () => {

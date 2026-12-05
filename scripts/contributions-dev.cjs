@@ -1,7 +1,7 @@
 process.env.npm_lifecycle_script = require("../package.json").scripts.test;
 require("ts-node/register");
 const { config } = require("../src/config");
-Object.assign(config, { port: 58040, mode: "test", userCounterURL: null, webhooks: [], readOnly: false });
+Object.assign(config, { port: 58040, mode: "test", userCounterURL: null, readOnly: false });
 config.redis.enabled = true;
 config.redis.socket = { host: "127.0.0.1", port: 56440 };
 config.crons = { enabled: false };

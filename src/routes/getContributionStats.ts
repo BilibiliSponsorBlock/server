@@ -1,7 +1,7 @@
 import { isUserBanned } from "../service/checkBan";
 import { HashedUserID } from "../types/user.model";
 import { Logger } from "../utils/logger";
-import { setContributionCacheHeaders } from "../service/cloudflareCache";
+import { setContributionCacheHeaders } from "../utils/cacheHeaders";
 import { dailyImpactVisibility } from "../service/segment/dailyImpactVisibility";
 import { Request, Response } from "express";
 import { QueryCacher } from "../utils/queryCacher";

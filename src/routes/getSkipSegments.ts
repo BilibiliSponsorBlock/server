@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { getEtag } from "../middleware/etag";
-import { setPrivateSegmentCacheHeaders, setSegmentCacheHeaders } from "../service/cloudflareCache";
+import { setPrivateSegmentCacheHeaders, setSegmentCacheHeaders } from "../utils/cacheHeaders";
 import { querySegmentsByHash, SegmentQuerySpec } from "../service/segment/segmentQuery";
 import { validateCid } from "../service/validate/validator";
 import { VideoID, VideoIDHash } from "../types/segments.model";
@@ -102,7 +102,7 @@ export async function getSkipSegmentsByHash(req: Request, res: Response): Promis
         await getEtag("skipSegmentsHash", hashPrefix, spec.service)
             .then((etag) => res.set("ETag", etag))
             .catch((): any => null);
-        setSegmentCacheHeaders(res, hashPrefix);
+        setSegmentCacheHeaders(res);
     }
 
     const output = Object.entries(queryResult.videos).map(([videoID, data]) => ({

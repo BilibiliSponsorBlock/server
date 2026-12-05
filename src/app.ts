@@ -1,5 +1,5 @@
 import { getCommunityStats } from "./routes/getCommunityStats";
-import { setContributionCacheHeaders } from "./service/cloudflareCache";
+import { setContributionCacheHeaders } from "./utils/cacheHeaders";
 import { getContributionStats } from "./routes/getContributionStats";
 import express, { RequestHandler, Router } from "express";
 import ExpressPromiseRouter from "express-promise-router";

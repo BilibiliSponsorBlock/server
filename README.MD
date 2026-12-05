@@ -71,6 +71,21 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 - [镜像状态协议](doc/Mirror-Status.md)：可选的节点注册、签名上报和公开状态接口。
 
 
+# 自动构建 Docker 镜像
+
+[Build and publish server](.github/workflows/build-and-publish.yml) 工作流在推送到 `master` 后自动运行，也可从 GitHub Actions 页面手动触发。针对 `master` 的 PR 只运行检查，不发布镜像。
+
+工作流使用 Node.js 22、PostgreSQL 16 和 Redis 7，依次安装依赖、运行 ESLint、编译及完整测试。全部通过后，以仓库根目录为构建上下文，使用 `docker/Dockerfile` 构建 `linux/amd64` 镜像并推送到 GitHub Container Registry：
+
+```text
+ghcr.io/bilibilisponsorblock/server:latest
+ghcr.io/bilibilisponsorblock/server:sha-<完整提交号>
+```
+
+镜像路径按 GitHub 仓库名称自动生成并转为小写。发布使用 `GITHUB_TOKEN` 的 `packages: write` 权限，无需额外配置 PAT；仓库或组织策略需允许发布 Packages。首次发布后，可在 GitHub Packages 设置中将镜像设为 Public，以允许匿名拉取；私有镜像拉取需要另行认证。
+
+每次发布会在 Actions 运行摘要中记录镜像标签和 digest。正式部署使用已验证提交的 SHA 标签或 digest，具体流程见[主站部署文档](doc/Production-Deployment.md#ci-产物部署)。工作流只发布镜像，不自动更新服务器。
+
 # 协议
 
 本项目遵循 AGPL-3.0 开源协议。

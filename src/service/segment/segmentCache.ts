@@ -5,7 +5,6 @@ import { UserID } from "../../types/user.model";
 import { getHash } from "../../utils/HashCacheUtil";
 import { Logger } from "../../utils/logger";
 import { QueryCacher } from "../../utils/queryCacher";
-import { cloudflareCachePurger } from "../cloudflareCache";
 import redis from "../redis/redis";
 import {
     reputationKey,
@@ -81,7 +80,6 @@ export async function invalidateSegmentCaches(target: SegmentCacheTarget): Promi
     );
     if (target.reputationUserID) operations.push(redis.del(reputationKey(target.reputationUserID)));
 
-    cloudflareCachePurger.enqueue(hashedVideoID);
     const results = await Promise.allSettled(operations);
     results.forEach((result) => {
         if (result.status === "rejected") Logger.error(`Failed to invalidate segment cache: ${result.reason}`);

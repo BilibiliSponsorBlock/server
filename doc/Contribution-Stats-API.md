@@ -18,28 +18,17 @@ Keys include version, legacy service, public user ID, requested year, the five-m
 
 Requests for the same key share one in-flight promise per process. At most four database computations run per process; cache hits do not consume those slots. The pending map is capped at 256. The route uses the shared proxy-aware rateLimitMiddleware with its own Redis prefix and a 60 requests/minute/IP limit. For this read-only route only, a rate-limit store error permits fallback; the database admission guard remains active. Other routes retain their existing fail-closed behavior. Overload and query failure return 503 with Retry-After; no error results are cached. Client refresh does not bypass Redis.
 
-Successful responses use the existing `cloudflareCache.ts` header helper:
+Successful responses use the generic `src/utils/cacheHeaders.ts` helper:
 
 - `Cache-Control: public, max-age=min(60, remaining), s-maxage=remaining`
-- `Cloudflare-CDN-Cache-Control: public, max-age=remaining, must-revalidate`
 
-Here remaining is the number of seconds until the original five-minute window ends, calculated after the query. It is not reset to 300 on a cache hit. Browser and edge caches therefore cannot add another full window to old data. If a query crosses the boundary, return its result with no-store. Validation errors, unavailable configuration, 429 and 503 responses receive both no-store headers. The route bypasses the unrelated segment ETag middleware.
+Here remaining is the number of seconds until the original five-minute window ends, calculated after the query. It is not reset to 300 on a cache hit. Browser and edge caches therefore cannot add another full window to old data. If a query crosses the boundary, return its result with no-store. Validation errors, unavailable configuration, 429 and 503 responses receive `Cache-Control: no-store`. The route bypasses the unrelated segment ETag middleware.
 
 This is not the long-term aggregation and retention worker. No rows are deleted. Before retention is enabled, publish durable per-user daily aggregates and prove those survive source expiry. Keep private segment details excluded from bulk public exports/replication. The mirror Nginx example now routes GET/HEAD contributionStats to primary. Applying it to the actual mirror remains part of deployment.
 
-## Cloudflare rule extension (not applied to production)
+## Shared HTTP caches
 
-Extend the existing public API Cache Rule, or add a path-specific rule for GET/HEAD `/api/contributionStats`:
-
-1. Mark this route eligible for cache. JSON is not cached by Cloudflare by default.
-2. Respect origin cache-control / Cloudflare-CDN-Cache-Control. Do not force an edge TTL or stale serving that overrides the response headers.
-3. Keep the full query string in the cache key, especially `publicUserID` and `year`. Do not use Ignore Query String or a path-only key. Redis normalizes absent year to the current year; edge entries for absent/explicit year may be separate, which is harmless.
-4. Respect browser Cache-Control. Do not override no-store for validation, rate-limit, or unavailable responses.
-5. On deployment, verify CF-Cache-Status/Age on repeated requests, compare two different public IDs and years, verify 400/503 are not cached, and verify a new Beijing day is not served from yesterday's cache.
-
-No new Worker, KV store, purge token or credential is needed. These instructions extend existing rule behavior; response headers alone do not prove the live CF rule matches this route.
-
-References: [Cloudflare default behavior](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/), [cache keys](https://developers.cloudflare.com/cache/how-to/cache-keys/), [cache-control](https://developers.cloudflare.com/cache/concepts/cache-control/).
+Any reverse proxy or CDN cache must respect the origin `Cache-Control` header and keep the full query string in the cache key, including `publicUserID` and `year`. Do not override `no-store` responses or extend the shared cache lifetime beyond `s-maxage`. The application does not manage provider-specific cache rules or purge remote caches.
 
 ## Local demo
 
@@ -56,7 +45,7 @@ docker run -d --name bsb-contributions-dev-redis \
 node scripts/contributions-dev.cjs
 ```
 
-The script uses the repository test configuration, disables crons and external webhooks, uses the dedicated loopback Redis on port 56440, and explicitly selects loopback PostgreSQL port 55440/database contributions. It seeds synthetic data and starts the normal API on port 58040. It does not load production credentials. The synthetic account is labeled “TIME · 本地演示”. The client test uses private test ID `00000000-0000-4000-8000-000000000001`; only its existing public hash reaches the statistics API.
+The script uses the repository test configuration, disables crons, uses the dedicated loopback Redis on port 56440, and explicitly selects loopback PostgreSQL port 55440/database contributions. It seeds synthetic data and starts the normal API on port 58040. It does not load production credentials. The synthetic account is labeled “TIME · 本地演示”. The client test uses private test ID `00000000-0000-4000-8000-000000000001`; only its existing public hash reaches the statistics API.
 
 The normal test runner supports `TEST_FILE=contributionStats.ts` for API tests. Use a separate disposable database for that runner because it resets test tables. Test cases cover Beijing midnight, null versus zero, partial dates, contributor isolation, bounded inputs, cache behavior and errors. Existing viewedVideoSponsorTime tests cover collection atomicity.
 

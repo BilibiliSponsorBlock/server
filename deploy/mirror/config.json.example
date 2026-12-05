@@ -21,6 +21,5 @@
   "bilibiliApiURL": "https://api.bilibili.com",
   "bilibiliFallbackApiURL": "",
   "crons": { "enabled": false },
-  "dumpDatabase": { "enabled": false },
-  "cloudflareCache": { "enabled": false }
+  "dumpDatabase": { "enabled": false }
 }

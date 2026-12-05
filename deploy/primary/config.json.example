@@ -22,7 +22,6 @@
   },
   "crons": { "enabled": true },
   "dumpDatabase": { "enabled": false },
-  "cloudflareCache": { "enabled": false },
   "bilibiliApiURL": "http://BILIBILI_RELAY_HOST:18080",
   "cidReplacement": {
     "enabled": true,

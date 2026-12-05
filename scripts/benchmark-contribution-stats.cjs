@@ -4,7 +4,7 @@ require('ts-node/register');
 const fs = require('fs');
 const {performance} = require('perf_hooks');
 const {config} = require('../src/config');
-Object.assign(config, {port:58044,mode:'production',readOnly:false,userCounterURL:null,webhooks:[]});
+Object.assign(config, {port:58044,mode:'production',readOnly:false,userCounterURL:null});
 Object.assign(config.postgres,{enabled:true,host:'127.0.0.1',port:55440,user:'contributions',password:'local-contributions-only',db:'bsb_test_contribution_benchmark',max:10});
 config.postgresReadOnly={enabled:false};config.redis.enabled=true;config.redis.database=1;
 config.redis.socket={host:'127.0.0.1',port:56440};config.redis.clientCacheSize=0;

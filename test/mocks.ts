@@ -5,27 +5,7 @@ import { UserCounter } from "./mocks/UserCounter";
 
 const app = express();
 
-app.post("/webhook/ReportChannel", (req, res) => {
-    res.sendStatus(200);
-});
-
-app.post("/webhook/FirstTimeSubmissions", (req, res) => {
-    res.sendStatus(200);
-});
-
-app.post("/webhook/WarningWebhook", (req, res) => {
-    res.sendStatus(200);
-});
-
-app.post("/webhook/CompletelyIncorrectReport", (req, res) => {
-    res.sendStatus(200);
-});
-
 // Testing NeuralBlock
-app.post("/webhook/NeuralBlockReject", (req, res) => {
-    res.sendStatus(200);
-});
-
 app.get("/NeuralBlock/api/checkSponsorSegments", (req, res) => {
     if (req.query.vid === "LevkAjUE6d4") {
         res.json({
@@ -45,11 +25,6 @@ app.get("/NeuralBlock/api/getSponsorSegments", (req, res) => {
         return;
     }
     res.sendStatus(500);
-});
-
-// Testing webhooks
-app.post("/CustomWebhook", (req, res) => {
-    res.sendStatus(200);
 });
 
 // mocks

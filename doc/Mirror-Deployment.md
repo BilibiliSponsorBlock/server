@@ -261,7 +261,7 @@ curl --fail http://127.0.0.1:19876/api/ready
 curl --fail http://127.0.0.1:19876/api/capabilities
 ```
 
-预期角色为 `mirror`、只读为 true。镜像模式禁用结构初始化、数据库迁移、业务定时任务、导出和 CDN 清理，并拒绝业务写入。数据库结构和复制由 PostgreSQL 部署流程维护。
+预期角色为 `mirror`、只读为 true。镜像模式禁用结构初始化、数据库迁移、业务定时任务和导出，并拒绝业务写入。数据库结构和复制由 PostgreSQL 部署流程维护。
 
 `/api/mirror/report` 是可选的本地签名状态收集接口，不是业务数据写入；开启方式见[镜像状态协议](Mirror-Status.md)。不启用上报和收集也能正常提供查询。
 

@@ -4,7 +4,7 @@ import { queryVideoLabelsByHash } from "../service/segment/videoLabels";
 import { Service, VideoIDHash } from "../types/segments.model";
 import { getService } from "../utils/getService";
 import { hashPrefixTester } from "../utils/hashPrefixTester";
-import { setSegmentCacheHeaders } from "../service/cloudflareCache";
+import { setSegmentCacheHeaders } from "../utils/cacheHeaders";
 
 export async function getVideoLabelsByHash(req: Request, res: Response): Promise<Response> {
     let hashPrefix = req.params.prefix as VideoIDHash;
@@ -30,6 +30,6 @@ export async function getVideoLabelsByHash(req: Request, res: Response): Promise
     await getEtag("videoLabelHash", hashPrefix, service)
         .then((etag) => res.set("ETag", etag))
         .catch(/* istanbul ignore next */ (): any => null);
-    setSegmentCacheHeaders(res, hashPrefix);
+    setSegmentCacheHeaders(res);
     return res.status(200).json(output);
 }

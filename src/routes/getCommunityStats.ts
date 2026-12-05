@@ -3,7 +3,7 @@ import { Request, Response } from "express";
 import { config } from "../config";
 import { db } from "../databases/databases";
 import { withTransaction } from "../databases/transaction";
-import { setContributionCacheHeaders } from "../service/cloudflareCache";
+import { setContributionCacheHeaders } from "../utils/cacheHeaders";
 import { QueryCacher } from "../utils/queryCacher";
 import { Logger } from "../utils/logger";
 import { contributionDate, contributionStatsAvailable } from "./getContributionStats";

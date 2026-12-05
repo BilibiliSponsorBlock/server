@@ -22,9 +22,6 @@ services:
       bilibiliApiURL: ${BILIBILI_API_URL:-}
       bilibiliFallbackApiURL: ${BILIBILI_FALLBACK_API_URL:-}
       dumpDatabase_appExportPath: /usr/src/export
-      cloudflareCache_enabled: ${CLOUDFLARE_CACHE_ENABLED:-}
-      cloudflareCache_zoneId: ${CLOUDFLARE_ZONE_ID:-}
-      cloudflareCache_apiToken: ${CLOUDFLARE_API_TOKEN:-}
     volumes:
       - ${BSB_CONFIG_PATH:-./config.json}:/usr/src/app/config.json:ro
       - ${EXPORT_PATH:?set EXPORT_PATH to the host export directory}:/usr/src/export

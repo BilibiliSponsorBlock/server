@@ -64,7 +64,6 @@
     "crons": {
         "enabled": true
     },
-    "webhooks": [],
     "categories": {}, // Overrides for src/config/categoryDefinitions.ts. Example: "jumpscare": { "enabled": false }
     "maxNumberOfActiveWarnings": 3, // Users with this number of warnings will be blocked until warnings expire
     "hoursAfterWarningExpire": 24,
@@ -117,14 +116,5 @@
             "name": "vipUsers"
         }]
     },
-    "minUserIDLength": 30, // minimum length of UserID to be accepted
-    "cloudflareCache": {
-        "enabled": false,
-        "zoneId": "your Cloudflare zone ID",
-        "apiToken": "a zone-scoped token with Cache Purge permission",
-        "purgeBatchSize": 100,
-        "purgeBatchDelayMs": 1000,
-        "purgeMinIntervalMs": 12000,
-        "purgeRetryMs": 30000
-    }
+    "minUserIDLength": 30 // minimum length of UserID to be accepted
 }

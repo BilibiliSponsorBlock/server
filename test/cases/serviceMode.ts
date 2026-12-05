@@ -21,7 +21,6 @@ describe("service modes", () => {
         mirrorConfig.userCounterURL = "https://counter.example.invalid";
         mirrorConfig.crons = { enabled: true } as SBSConfig["crons"];
         mirrorConfig.dumpDatabase.enabled = true;
-        mirrorConfig.cloudflareCache.enabled = true;
 
         applyServiceMode(mirrorConfig);
 
@@ -30,7 +29,6 @@ describe("service modes", () => {
         assert.strictEqual(mirrorConfig.userCounterURL, null);
         assert.strictEqual(mirrorConfig.crons.enabled, false);
         assert.strictEqual(mirrorConfig.dumpDatabase.enabled, false);
-        assert.strictEqual(mirrorConfig.cloudflareCache.enabled, false);
     });
 
     it("maps deployment modes to public roles", () => {

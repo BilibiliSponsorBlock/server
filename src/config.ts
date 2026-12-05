@@ -19,7 +19,6 @@ addDefaults(config, {
     privateDBSchema: "./databases/_private.db.sql",
     readOnly: false,
     ota: { enabled: false },
-    webhooks: [],
     maxTitleLength: 110,
     maxNumberOfActiveWarnings: 1,
     hoursAfterWarningExpires: 16300000,
@@ -204,15 +203,6 @@ addDefaults(config, {
         traces: true,
         metrics: true,
         metricsIntervalMs: 60000,
-    },
-    cloudflareCache: {
-        enabled: false,
-        zoneId: "",
-        apiToken: "",
-        purgeBatchSize: 100,
-        purgeBatchDelayMs: 1000,
-        purgeMinIntervalMs: 12000,
-        purgeRetryMs: 30000,
     },
 });
 if (config.redis.database === undefined) config.redis.database = 0;

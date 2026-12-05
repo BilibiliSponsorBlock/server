@@ -35,5 +35,4 @@ export function applyServiceMode(config: SBSConfig): void {
 
     if (config.crons) config.crons.enabled = false;
     if (config.dumpDatabase) config.dumpDatabase.enabled = false;
-    if (config.cloudflareCache) config.cloudflareCache.enabled = false;
 }

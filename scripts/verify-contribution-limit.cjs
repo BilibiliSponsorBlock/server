@@ -6,7 +6,7 @@ const {config}=require('../src/config');config.mode='production';config.redis.en
 config.redis.socket={host:'127.0.0.1',port:56440};
 const {connectionPromise}=require('../src/service/redis/redis');const redis=require('../src/service/redis/redis').default;
 const {rateLimitMiddleware}=require('../src/middleware/requestRateLimit');
-const {setContributionCacheHeaders}=require('../src/service/cloudflareCache');
+const {setContributionCacheHeaders}=require('../src/utils/cacheHeaders');
 (async()=>{
  await connectionPromise;
  const app=require('express')();
@@ -15,7 +15,7 @@ const {setContributionCacheHeaders}=require('../src/service/cloudflareCache');
  const get=ip=>fetch('http://127.0.0.1:58046/',{headers:{'X-Forwarded-For':ip}});
  const first=await get('203.0.113.1'),other=await get('203.0.113.2'),limited=await get('203.0.113.1');
  assert.equal(first.status,200);assert.equal(other.status,200);assert.equal(limited.status,429);
- assert.equal(limited.headers.get('cloudflare-cdn-cache-control'),'no-store');
+ assert.equal(limited.headers.get('cache-control'),'no-store');
  const original=redis.sendCommand;redis.sendCommand=()=>Promise.reject(new Error('controlled test store outage'));
  const degraded=await get('203.0.113.3');redis.sendCommand=original;assert.equal(degraded.status,200);
  const result={forwardedClientsIndependent:true,rateLimitStatus:limited.status,rateLimitNoStore:true,storeFailureAllowsBoundedRead:degraded.status===200};

@@ -12,16 +12,6 @@ export type RuntimeMode = ""
 
 export type ServiceRole = "primary" | "mirror" | "community-mirror";
 
-export interface CloudflareCacheConfig {
-    enabled: boolean;
-    zoneId: string;
-    apiToken: string;
-    purgeBatchSize: number;
-    purgeBatchDelayMs: number;
-    purgeMinIntervalMs: number;
-    purgeRetryMs: number;
-}
-
 export interface MirrorStatusConfig {
     reporter: {
         enabled: boolean;
@@ -120,7 +110,6 @@ export interface SBSConfig {
         maxStalenessSeconds: number;
     };
     mirrorStatus: MirrorStatusConfig;
-    webhooks: WebhookConfig[];
     categories: CategoryRegistry;
     /** @deprecated Compatibility snapshot; configure categories instead. */
     categoryList: string[];
@@ -165,13 +154,6 @@ export interface SBSConfig {
         /** Metric export interval in milliseconds, default 60000 */
         metricsIntervalMs?: number;
     };
-    cloudflareCache: CloudflareCacheConfig;
-}
-
-export interface WebhookConfig {
-    url: string;
-    key: string;
-    scopes: string[];
 }
 
 export interface RateLimitConfig {

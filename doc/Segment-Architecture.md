@@ -31,7 +31,7 @@ Segment time ranges, duplicate checks, duration checks and submission coverage a
 
 Hash prefixes must contain 4 to 32 characters. Candidate caches always use the first four characters, and longer requested prefixes are filtered after the shared candidate set is loaded.
 
-Responses that can differ by requester IP must not be stored in a shared CDN cache. Video labels use only publicly visible full-video segments and reuse the same candidate cache and public visibility rule. Four-character label responses also use a dedicated Redis cache; longer prefixes are filtered from the shared candidate cache. Cloudflare retains the full request URL and tags responses by the underlying four-character bucket.
+Responses that can differ by requester IP must not be stored in a shared CDN cache. Video labels use only publicly visible full-video segments and reuse the same candidate cache and public visibility rule. Four-character label responses also use a dedicated Redis cache; longer prefixes are filtered from the shared candidate cache. HTTP responses use standard Cache-Control and ETag headers; no provider-specific cache tags are emitted.
 
 If ETag validation cannot read its cache, the request continues through the normal query. It must not return a 304 without validation, or turn a cache outage into a query failure. Failures in the actual database query still return an error.
 
@@ -45,7 +45,7 @@ Candidate, segment-group and hash-label caches each expire after five minutes. W
 2. Checks the official video duration and independently invalidates stale data when the video changed.
 3. Applies request, permission, warning, category-lock, segment, duplicate, and automatic moderation rules.
 4. Writes all accepted new segments and their private submission records in one PostgreSQL transaction.
-5. Commits, then invalidates Redis caches before returning. Cloudflare tag purges remain queued and asynchronous.
+5. Commits, then invalidates Redis caches before returning.
 
 New submission and port UUIDs hash a JSON array of fields, including cid, so adjacent numeric fields cannot collide by concatenation. Existing stored UUIDs remain valid and are not rewritten.
 

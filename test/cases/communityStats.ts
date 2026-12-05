@@ -171,7 +171,7 @@ describe("community statistics", () => {
     });
     it("returns uncached errors and recovers after a failed query",async () => {
         const stub=sinon.stub(db as any,"transaction" in db?"transaction":"prepare").rejects(new Error("local test"));
-        try {const r=await read();assert.equal(r.status,503);assert.equal(r.headers["cloudflare-cdn-cache-control"],"no-store");}
+        try {const r=await read();assert.equal(r.status,503);assert.equal(r.headers["cache-control"],"no-store");}
         finally {stub.restore();}
         assert.equal((await read()).status,200);
     });

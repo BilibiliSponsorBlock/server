@@ -43,7 +43,6 @@ describe("nested configuration defaults", () => {
             assert.strictEqual(result.redis.clientCacheSize, 2000);
             assert.strictEqual(result.redis.socket.host, input.redis.socket.host);
             assert.strictEqual(result.postgres.host, input.postgres.host);
-            assert.strictEqual(result.cloudflareCache.enabled, false);
         });
     }
     it("preserves explicit values, arrays and disabled optional configuration", () => {

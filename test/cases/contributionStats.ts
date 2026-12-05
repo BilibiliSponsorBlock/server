@@ -270,7 +270,7 @@ describe("contribution statistics", () => {
     it("caps CDN TTL at the same window boundary and refreshes after expiry", async () => {
         const first = await read();
         assert.equal(first.headers["cache-control"], "public, max-age=60, s-maxage=300");
-        assert.equal(first.headers["cloudflare-cdn-cache-control"], "public, max-age=300, must-revalidate");
+        assert.equal(first.headers["cloudflare-cdn-cache-control"], undefined);
         await seed(); clock.returns(now + 60000);
         const cached = await read();
         assert.equal(cached.headers["cache-control"], "public, max-age=60, s-maxage=240");
@@ -291,7 +291,7 @@ describe("contribution statistics", () => {
     });
     it("does not mark errors as cacheable", async () => {
         assert.equal((await read({ year: "9999" })).headers["cache-control"], "no-store");
-        assert.equal((await read({ year: "9999" })).headers["cloudflare-cdn-cache-control"], "no-store");
+        assert.equal((await read({ year: "9999" })).headers["cloudflare-cdn-cache-control"], undefined);
         config.contributionStats.enabled = false;
         assert.equal((await read()).headers["cache-control"], "no-store");
     });

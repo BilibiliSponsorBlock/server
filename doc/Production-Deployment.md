@@ -47,7 +47,7 @@ openssl rand -hex 32
 | `globalSalt` | 使用生成的随机值；部署更新时保持不变 |
 | `adminUserID` | 管理员的哈希用户 ID；未配置时留空 |
 
-[主站配置示例](../deploy/primary/config.json.example)启用业务定时任务，默认关闭数据库导出、CDN 缓存清理和镜像状态上报。配置文件必须是合法 JSON。
+[主站配置示例](../deploy/primary/config.json.example)启用业务定时任务，默认关闭数据库导出和镜像状态上报。配置文件必须是合法 JSON。
 
 首次安装空库会初始化两个 schema，后续启动执行结构升级。已有双库部署必须先使用[数据库切换工具](../scripts/database/cutover.cjs)完成迁移，并在内部操作清单中明确切换与回退步骤，不能直接升级镜像并删除旧配置。迁移后设置 `createDatabaseIfNotExist=false`。
 
@@ -91,6 +91,10 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 ## CI 产物部署
 
 应用代码、Dockerfile、Compose 和运行配置的变更均按以下顺序上线：提交并推送到 `master`，等待 `Build and publish server` 工作流的检查和镜像构建全部成功，再部署该提交对应的 CI 产物。主站与官方镜像使用同一份已核验产物，不在本机或服务器重新构建生产镜像。
+
+工作流定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。推送 `master` 或在该分支手动触发会执行检查并发布；PR 和其他分支的手动运行只检查。检查使用 Node.js 22、PostgreSQL 16、Redis 7，并运行 `npm run lint` 和 `npm test`，任何失败都会阻止发布。
+
+当前仓库发布 `linux/amd64` 镜像到 `ghcr.io/bilibilisponsorblock/server`，标签为 `latest` 和 `sha-<完整提交号>`。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出本次镜像的完整 digest。
 
 部署前记录目标完整提交号、成功的 CI 运行链接和镜像 digest。CI 会发布 `sha-<完整提交号>` 标签；拉取后固定 digest，核对镜像的 `org.opencontainers.image.revision` 与目标提交一致。仅镜像可拉取不代表测试已经全部通过。
 
