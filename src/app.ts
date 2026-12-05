@@ -83,7 +83,7 @@ export function createServer(callback: () => void): Server {
     router.use("/api/", apiCspMiddleware);
     // router.use(hostHeader);
     router.use((req, res, next) => {
-        if (!/^\/api\//i.test(req.path)) return next();
+        if (!/^\/api\//i.test(req.path) && req.path !== "/etag") return next();
         cacheMiddleware(req, res, next);
     });
     router.use(express.json());
