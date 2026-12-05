@@ -25,13 +25,16 @@
 3. 单个节点被入侵或作恶时，其影响可被定位、隔离和清除。
 4. **不存在任何承担持续职责的权威节点**，包括仲裁节点、主节点、选举产生的 leader。
 5. 已有的查询与投票 API 对客户端保持兼容。
+6. **权限判定（谁有权封禁、锁定、加权投票）在所有节点上结果一致。**
+   实现方式是跨节点多签，而不是任何形式的单点授予，见 §8。
 
 ### 非目标
 
 1. 不做用户级密码学身份（当前协议没有，改动成本高，见 §4）。
 2. 不做共识协议，包括 Raft、Paxos、PBFT、HotStuff。理由见 §6。
 3. 不做自动节点发现。节点之间的同步关系由管理员手动配置，见 §5.1。
-4. 不追求「全网状态强一致」。目标是有界收敛，允许短暂不一致。
+4. 不追求「所有节点在任意时刻看到同一份数据」。允许传播延迟。
+   但**判定结果必须确定**：给定相同事实集合，任何节点算出相同答案，见 §8.3。
 
 ## 3. 设计基线：只同步事实，不同步结论
 
@@ -115,27 +118,23 @@ const userID = (await getHashCache(input.userID)) as HashedUserID;
 
 ## 5. 提议的架构
 
-### 5.1 两层结构，两层都手动
+### 5.1 同步手动配置，权限写在协议里
 
-不引入自动发现、心跳组网或选举。两个配置文件，各管各的：
+不引入自动发现、心跳组网或选举。但需要区分两类配置，它们的要求不同：
 
-```
-peers.json          同步关系：我从哪些节点拉数据、推数据
-trustedAdmins.json  判定关系：哪些人的封禁/锁定/投票算数
-```
-
-| 层 | 机制 | 作用 | 出问题的影响 |
+| 配置 | 位置 | 内容 | 能否各节点不同 |
 | --- | --- | --- | --- |
-| 同步层 | `peers.json` 手填地址 | 决定数据从哪来 | 某个 peer 挂了，从别的 peer 拉 |
-| 判定层 | `trustedAdmins.json` 手填身份 | 决定谁的话算数 | 某个 admin 作恶，从列表移除 |
+| 同步关系 | `peers.json`（每节点本地） | 从哪些节点拉数据 | **可以** |
+| 权限规则 | 协议常量 + 多签事实 | 谁有权封禁/锁定/加权 | **不可以** |
 
-**关键点：两层互不依赖。**
+同步关系可以每节点不同，因为它只影响「数据从哪来」，不影响「数据算出来是什么」。
+某个 peer 挂了，从别的 peer 拉即可，结果是同一份事实集合。
 
-- `peers.json` 坏了不影响判定，数据可以从其它 peer 补。
-- `trustedAdmins.json` 改了不影响同步，只是重新计算结论。
+权限规则不能各节点不同，否则同一张投票在不同节点的权重不同，
+判定结果就分叉了——这与「必须全网一致」直接矛盾。
 
-这就是它能解决「抗不可抗力」的原因：**没有任何一份全局配置是所有节点都依赖的。**
-每个节点有自己的两份清单，任何一份出问题都只是局部降级。
+因此权限只能来自**协议固定的签名者集合 + 多签阈值**（见 §8），
+而不是某个本地清单。
 
 `peers.json` 示例：
 
@@ -168,8 +167,9 @@ trustedAdmins.json  判定关系：哪些人的封禁/锁定/投票算数
   → 客户端可独立验证，节点无权决定内容
 ```
 
-判定平面不是「一个地方」，而是「每个节点各自的一份计算结果」。
-这是与上一版提案最大的区别：上一版把判定放在仲裁节点上，这一版把它放回本地。
+判定平面不是「一个地方」，也不是「一份可以各自调整口径的计算」。
+它是**一套确定的纯函数**（见 §7），每个节点都跑同一套，输入是同一份事实集合，
+因此输出必然相同。计算发生在本地，但结果不由本地决定。
 
 ### 5.3 事实的表示
 
@@ -211,6 +211,8 @@ BSB-FED-V1\n<origin>\n<seq>\n<time>\n<type>\n<SHA-256(canonical payload)>
 | `VOTE_CAST` | `(uuid, voterID)` | LWW by time；撤销 = 值为 0 | 是，LWW 收敛 |
 | `BAN_ISSUE` | `(targetUserID, issuerID)` | LWW by time | 是，LWW 收敛 |
 | `LOCK_ISSUE` | `(videoID, service, category, actionType, issuerID)` | LWW by time | 是，LWW 收敛 |
+| `PROPOSAL_CREATE` | `proposalId` | insert-if-absent | 否 |
+| `PROPOSAL_SIGN` | `(proposalId, signerId)` | 集合并 | 否 |
 | `SEGMENT_TOMBSTONE` | `UUID` | 单调，不可撤销 | 否 |
 
 四条不变量：
@@ -253,15 +255,24 @@ PBFT / HotStuff 保证的是「诚实节点对顺序达成一致」。
 
 节点的创建没有成本时，任何基于计票的选举或信誉机制都可以被批量身份击穿。
 
-因此本提案不使用任何形式的全网计票。判定权来自**本地配置的信任清单**，
-它无法被批量伪造，因为它的每一行都是管理员手工写下的。
+因此本提案不使用任何形式的全网计票。
 
-## 7. 判定平面：本地怎么算
+但多签不是计票：**签名者是固定的、手工指定的集合，不是「谁想当谁就能当」。**
+创建 100 个新节点不会获得任何签名权，因为签名者集合写在协议里，
+新增签名者本身需要现有签名者的多签批准。这是多签与投票的根本区别，
+也是它不会被女巫攻击击穿的原因。
+
+## 7. 判定平面：怎么算
+
+本节的判定函数是**全网确定**的：给定相同的事实集合，任何节点算出的结果相同。
+「本地」只表示计算发生在本地，不表示可以用本地配置改变结果。
+所有输入变量都来自同步的事实，不来自节点自己的配置文件。
 
 ### 7.1 净票数
 
 ```
-netVotes(uuid) = SUM(value) for VOTE_CAST where uuid = U and voter in localTrust
+netVotes(uuid) = SUM(value × weight(voter)) for VOTE_CAST where uuid = U
+weight(voter)  = 500 if weighted(voter) else 1        // 见 §8.6
 ```
 
 映射到现有代码：`src/service/vote/votePolicy.ts` 的
@@ -273,8 +284,8 @@ netVotes(uuid) = SUM(value) for VOTE_CAST where uuid = U and voter in localTrust
 ### 7.2 是否隐藏
 
 ```
-hidden(uuid) = netVotes(uuid) <= -2   // 现有阈值
-             OR 存在该用户的有效 BAN_ISSUE
+hidden(uuid) = netVotes(uuid) <= -2                    // 现有阈值
+             OR banned(submitter of uuid)              // 见 §8.6
 ```
 
 阈值沿用现有逻辑，不引入新规则。
@@ -283,9 +294,12 @@ hidden(uuid) = netVotes(uuid) <= -2   // 现有阈值
 
 ```
 locked(videoID, service, category, actionType)
-  = 存在 LOCK_ISSUE(..., issuer ∈ localTrust, value = lock)
-    AND 不存在更新的 LOCK_ISSUE(..., value = unlock)
+  = approved(P) where P.action = LOCK_ISSUE(..., value = lock)
+    AND 不存在更新的 approved(P') where P'.action = LOCK_ISSUE(..., value = unlock)
 ```
+
+`approved()` 见 §8.4。**注意这里没有「本地信任清单」这个输入**——
+锁定结果只由多签提案决定，因此所有节点必然一致。
 
 ### 7.4 当前分类
 
@@ -298,49 +312,186 @@ category(uuid) = 票数最多的 category among VOTE_CAST for uuid
 
 **并列时用字典序**是刻意的：它保证任何节点重算都得到同一个答案，不需要额外协商。
 
-## 8. 分类锁定的权限问题
+## 8. 权限：用多签取代 VIP
 
-`src/routes/postLockCategories.ts` 现在要求操作者必须是 VIP：
+### 8.1 为什么必须处理
+
+这个决定来自一条约束：**权限判定必须全网一致**。
+
+现有代码里，VIP 是一个**全网共享的权限位**，影响面远大于分类锁定：
+
+| 位置 | 作用 | 权重 |
+| --- | --- | --- |
+| `src/service/vote/voteService.ts` | 投票权重 `isVIP ? 500 : 1` | 500 倍 |
+| `src/routes/postLockCategories.ts` | 允许锁定分类 | 全有/全无 |
+| `src/routes/shadowBanUser.ts` | 允许封禁用户 | 全有/全无 |
+| `src/routes/postWarning.ts` | 允许发警告 | 全有/全无 |
+| `src/routes/deleteLockCategories.ts` | 允许解除锁定 | 全有/全无 |
+| `src/routes/postSegmentShift.ts` | 允许片段位移 | 全有/全无 |
+| `src/routes/postPurgeAllSegments.ts` | 允许清空片段 | 全有/全无 |
+| `src/routes/postClearCache.ts` | 允许清缓存 | 全有/全无 |
+| `src/routes/voteOnPortVideo.ts` | 允许加权投票 | 全有/全无 |
+| `src/middleware/requireVIP.ts` | `POST/GET /api/cidReplacement` | 全有/全无 |
+| `src/middleware/requestRateLimit.ts` | VIP 跳过速率限制 | 全有/全无 |
+
+而 `vipUsers` 由谁写入？
 
 ```ts
-const userIsVIP = await isUserVIP(userID);
-if (!userIsVIP) {
-    res.status(403).json({ message: "Must be a VIP to lock videos." });
+// src/routes/addUserAsVIP.ts
+if (adminUserIDInput !== config.adminUserID) {
+    return res.sendStatus(403);
+}
+await db.prepare("run", 'INSERT INTO "vipUsers" VALUES(?)', [userID]);
 ```
 
-而 VIP 来自 `vipUsers` 表。**如果只有某个节点能授予 VIP，那这个节点就是仲裁点。**
+**`config.adminUserID` 是一个写死的单一账号。** 它就是这个系统里真正的主节点：
+谁握着这个账号，谁就能授予 500 倍投票权、封人权、锁人权。
 
-三个选项，按去中心程度排序：
+临时 VIP 更糟——它存在单机 Redis 里（`isUserTempVIP` 读 `tempVIPKey`），
+跨节点根本不可见，却同样带来 500 倍权重。
 
-### 选项 A：多签（推荐）
+因此：**只要保留 VIP 机制，就不可能是去中心的。** 这不是实现细节，是结构问题。
 
-锁定需要 N 个独立节点的管理员签名，例如 2-of-3。判定时检查签名集合是否满足阈值。
+### 8.2 唯一方案：多签
+
+没有任何「本地信任清单」的余地。原因很直接：
+
+> 如果 `trustedAdmins.json` 在不同节点上可以不同，那 VIP 就是不一样的，
+> 500 倍权重就是不一样的，同一张投票在不同节点的结果就是不同的。
+> 这与「必须全网一致」直接矛盾。
+
+所以权限只能来自**跨节点的多签阈值**：规则写死在协议里，不写在各节点的本地配置里。
 
 ```json
 {
-  "lockPolicy": { "threshold": 2, "of": ["cn-01", "sg-01", "eu-01"] }
+  "adminPolicy": {
+    "signers": ["cn-01", "sg-01", "eu-01", "us-01", "jp-01"],
+    "threshold": 3
+  }
 }
 ```
 
-- 优点：没有任何一个节点能单方面锁定，也没有任何一个节点挂掉导致功能不可用。
-- 缺点：实现成本最高，需要客户端或管理工具支持多签收集。
+派生权限同样走多签：
 
-### 选项 B：本地信任清单（简单）
+| 权限 | 授予方式 |
+| --- | --- |
+| 管理员（admin） | 多签提案 `ROLE_GRANT(userID, role=admin)` |
+| 投票权重提升 | 多签提案 `ROLE_GRANT(userID, role=weighted)` |
+| 临时加权（替代 tempVIP） | 多签提案 `ROLE_GRANT(userID, role=weighted, channelID, notAfter)` |
+| 封禁 | 需要多签的 `BAN_ISSUE` |
+| 锁定分类 | 需要多签的 `LOCK_ISSUE` |
+| 解除锁定 | 需要多签的 `LOCK_ISSUE(value=unlock)` |
 
-允许任何人发 `LOCK_ISSUE`，但只有 `trustedAdmins.json` 里的签名计入本地判定。
+### 8.3 「全网一致」在这里到底要求什么
 
-- 优点：实现简单，与 §5.1 的判定层一致。
-- 缺点：不同节点的 `trustedAdmins.json` 可能不同，导致锁定结果不一致。
-  这是可接受的——它正是「允许暂时不一致」的体现。
+需要区分两件事，否则会陷入不可能的目标：
 
-### 选项 C：保留 VIP 但本地化
+| 目标 | 是否可达 | 手段 |
+| --- | --- | --- |
+| 所有节点对**权限判定**得到同一结果 | 可达 | 规则与签名者集合写死在协议，事实集合相同时结果必然相同 |
+| 所有节点在**任意时刻**都看到同一结果 | 不可达 | 网络分区、离线节点必然导致延迟 |
 
-`vipUsers` 改为事实表 `VIP_GRANT(adminID, userID, time)`，本地判定某个用户是否 VIP。
+本提案保证前者，不保证后者。
 
-- 优点：改动最小，与现有代码结构接近。
-- 缺点：VIP 的授予者仍然是某个节点，去中心程度介于 A 和 B 之间。
+具体地：
 
-**建议先做 B，稳定后升级到 A。** C 只是过渡方案，不建议长期使用。
+- 一旦某个节点收到满足 3-of-5 的 `ROLE_GRANT`，它对「这个用户是 admin」的判定
+  与其他节点完全一致，不需要任何协商。
+- 但在该事实传播到之前，其他节点会暂时认为该用户不是 admin。
+  **这是传播延迟，不是判定分歧。**
+
+这与 §3.2「允许暂时不一致」并不冲突：暂时不一致指的是**谁知道得早**，
+不是**谁算出来不一样**。给定相同事实集合，所有节点的判定必须逐字节相同。
+这一点在 §7 的判定函数里通过「确定性排序」保证（见 §7.4 并列时用字典序）。
+
+### 8.4 多签提案的数据结构
+
+```
+PROPOSAL_CREATE(proposalId, proposer, action, payload, createdAt)
+PROPOSAL_SIGN(proposalId, signerId, time)
+PROPOSAL_EXECUTE(proposalId)      // 可选，用于记录执行时刻
+```
+
+判定：
+
+```
+approved(proposalId) = |{ s ∈ PROPOSAL_SIGN | s.proposalId = P and s.signerId ∈ signers }| >= threshold
+```
+
+一旦 `approved`，该提案的效果就成立，任何节点都可以据此推导出 `ROLE_GRANT` 等结果。
+
+**为什么不需要执行者**：`approved` 是一个纯函数，任何节点算出都是同一个答案。
+没有「谁去执行」的问题，因此也没有执行者这个角色。
+
+### 8.5 兼容性
+
+`vipUsers` 表与 `config.adminUserID` 在迁移期保留，但语义改为**派生缓存**：
+
+- 迁移时把现有 `vipUsers` 全表转成一条 `PROPOSAL_CREATE + 足额 PROPOSAL_SIGN`。
+- 之后 `isUserVIP()` 改为从多签事实推导，缓存在 `vipUsers`。
+- `config.adminUserID` 保留仅用于本地运维（例如只读模式切换），不再授予跨节点权限。
+- `tempVIP`（Redis 键）废弃，改为带 `notAfter` 的多签事实；Redis 只做缓存。
+
+**这一步不能省。** 只要 `config.adminUserID` 还能授予 VIP，
+这个账号的主人就仍是全网唯一权威，前面所有去中心的设计都白做。
+
+### 8.6 权限事实的判定
+
+```
+admin(userID)    = approved(P) where P.action = ROLE_GRANT(userID, role=admin)
+weighted(userID) = approved(P) where P.action = ROLE_GRANT(userID, role=weighted)
+                   且 factTime < P.notAfter（若填写）
+
+locked(videoID, service, category, actionType)
+  = approved(P) where P.action = LOCK_ISSUE(..., value=lock)
+    AND 不存在更新的 approved(P') where P'.action = LOCK_ISSUE(..., value=unlock)
+```
+
+`approved()` 的定义见 §8.4，是纯函数。
+
+**注意**：`approved()` 只依赖「提案 + 签名集合」，不依赖本地时钟。
+唯一涉及时间的是 `notAfter`，它比较的是事实自带的时间戳，
+因此不同节点仍然得到相同答案。
+
+
+### 8.7 签名者集合的引导问题
+
+多签有一个无法回避的递归：**谁来决定签名者集合？**
+
+本提案的处理方式，按阶段分：
+
+| 阶段 | 签名者集合来源 | 说明 |
+| --- | --- | --- |
+| 创世 | 首次部署时手工写死在配置 | 一次性，之后不再改 |
+| 运行期 | 多签提案 `POLICY_CHANGE` | 需要现有阈值的签名 |
+| 新增节点 | 多签提案 `POLICY_CHANGE` | 新节点不自动获得签名权 |
+
+**创世这一次的单点无法消除**，任何分布式系统都如此（区块链需要创世块，
+BT 需要种子 tracker）。区别在于它是**一次性的**，而不是持续存在的角色。
+
+创世之后，`POLICY_CHANGE` 本身也走多签，因此：
+
+- 单个签名者被入侵，无法改变签名者集合（需要达到阈值）。
+- 签名者集合变更后，变更本身也是一条可审计的事实。
+
+**需要评审明确**：创世时的签名者集合由谁确定、以什么方式记录。
+本提案建议至少 3 个独立主体，且各自持有独立密钥。
+
+### 8.8 过渡期：单节点也要能跑
+
+多签在只有一个节点时不能变成「不可用」。处理方式：
+
+| 部署形态 | `adminPolicy` | 行为 |
+| --- | --- | --- |
+| 单节点（现状） | `signers: ["self"], threshold: 1` | 等同于当前的 `config.adminUserID` |
+| 多节点（联邦） | `signers: [至少 3 个], threshold: ceil(n/2)+1` | 真正的多签 |
+
+单节点配置下，每次管理操作产生一条 `PROPOSAL_CREATE` + 一条 `PROPOSAL_SIGN`，
+本地立即 `approved`。功能不受影响，只是多写两行。
+
+**好处**：迁移到多节点时不需要改代码，只需要改 `adminPolicy` 的签名者集合
+（通过 `POLICY_CHANGE` 提案，由当时的签名者批准）。这意味着 §13 的第 4、5 步
+可以在完全不做联邦的情况下先落地。
 
 ## 9. 恶意节点的处理
 
@@ -484,9 +635,10 @@ export function incrementSegmentVotes(UUID: SegmentUUID, amount: number, ...): P
    物理删除不会传播。需要墓碑事实，且墓碑保留期应长于最慢节点的离线窗口。
    真删除需要带外协调，无法自动化。
 
-5. **判定结果可能不一致。**
-   不同节点的 `trustedAdmins.json` 不同时，同一个用户可能在一个节点被封禁、
-   在另一个节点未被封禁。这是刻意接受的设计，但需要在文档中向运维者说明。
+5. **传播延迟期间的行为差异。**
+   多签提案在传播到所有节点之前，某用户可能在一个节点已是 admin、
+   在另一个节点还不是。这是传播延迟，不是判定分歧：一旦事实到齐，结果必然相同。
+   运维上需要注意：新授予的权限不会立刻在全网生效。
 
 6. **查询性能。**
    净票数需要聚合事实表。缓解方式是保留派生缓存（`sponsorTimes.votes`），
@@ -499,20 +651,24 @@ export function incrementSegmentVotes(UUID: SegmentUUID, amount: number, ...): P
 1. **OTA 配置签名 + 客户端校验。** 与联邦无关，修复 §10 指出的问题。
 2. **响应头补 `nosniff`，`/api/*` 限定为 JSON。** 小改动，堵住内容嗅探面。
 3. **投票事实表 + 与现有 `votes` 双写。** 不改 API，验证两边算出的值一致。
-4. **封禁 / 锁定改为事实 + 本地判定。** 判定逻辑抽成纯函数，便于测试。
-5. **`sponsorTimes` 派生字段降级为缓存。** 前面几步稳定后再做。
-6. **节点间同步：`peers.json` + 签名校验 + 全量拉取。**
-7. **置信度分级接入查询层。**
-8. **锁定多签（§8 选项 A）。** 可选，按社区规模决定是否需要。
+4. **多签提案机制：`PROPOSAL_CREATE` / `PROPOSAL_SIGN` + `approved()` 纯函数。**
+   可先在单节点内用多个测试密钥验证判定逻辑，不涉及网络。
+5. **VIP 迁移：现有 `vipUsers` 转成多签事实，废弃 `config.adminUserID` 的授权作用。**
+   这一步必须做，否则权限仍是单点，见 §8.5。
+6. **封禁 / 锁定改为多签事实判定。** 判定逻辑抽成纯函数，便于测试。
+7. **`sponsorTimes` 派生字段降级为缓存。** 前面几步稳定后再做。
+8. **节点间同步：`peers.json` + 签名校验 + 全量拉取。**
+9. **置信度分级接入查询层。**
 
-第 1、2 步建议优先于其它所有工作。
+第 1、2 步建议优先于其它所有工作。第 4、5 步在不做联邦的情况下也能改善现状。
 
 ## 14. 需要评审拍板的问题
 
 1. 是否接受「只同步事实，不同步结论」这条基线？它是后面所有步骤的前提。
-2. 分类锁定用 §8 的哪个选项？A 最彻底但成本最高，B 最简单。
-3. 规模目标是多少个节点？这直接决定是否需要分片。
-4. 是否先只做第 1~5 步（不涉及节点间同步，但提升安全与可维护性）？
+2. 多签阈值定多少？候选集多少节点？（例如 3-of-5）
+3. 现有 `vipUsers` 里的账号如何转成多签事实？需要谁参与签署？
+4. 规模目标是多少个节点？这直接决定是否需要分片。
+5. 是否先只做第 1~7 步（不涉及节点间同步，但提升安全与可维护性）？
 
 ## 参考
 
