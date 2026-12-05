@@ -18,9 +18,9 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 2. 将 `config/config.json.example` 复制到项目根目录，命名为 `config.json`，并且调整里面的参数。记得删除所有的注释。
 
-    如果您想要链接postgres数据库，需要在`config.json`文件中配置数据库地址；如果没有配置数据库，那么将会在`database`文件夹中自动创建一个sqlite数据库。
+    服务端统一使用 PostgreSQL，并依赖 Redis。请在 `config.json` 的 `postgres` 对象中配置数据库地址、端口、账号、密码和 `db`，同时配置 `redis` 连接。`postgres.enabled` 默认为 `true`；`db` 和 `privateDB` 都使用 Postgres 适配器，分别访问同一个数据库的 `public` 和 `private` schema，无需配置单独的私有数据库。
 
-3. 执行 `npm run test` 运行所有测试，执行 `npm run start` 启动项目。
+3. 启动 PostgreSQL 和 Redis，准备下述测试数据库后，执行 `npm test` 运行所有测试，执行 `npm run tsc` 检查编译，执行 `npm run start` 启动项目。
 
 # 开发
 
@@ -32,7 +32,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | --- | --- |
 | `src/` | 服务端业务代码 |
 | `test/` | 测试用例、Mock 和测试工具 |
-| `config/` | 本地配置样例、SQLite/PostgreSQL 测试配置、Nodemon 和覆盖率配置 |
+| `config/` | 本地配置样例、PostgreSQL 测试配置、Nodemon 和覆盖率配置 |
 | `databases/` | 数据库建表与升级 SQL |
 | `docker/` | 应用 Dockerfile、生产 Compose、容器入口脚本和本地依赖服务配置 |
 | `containers/` | 备份、错误页、rsync 等辅助镜像 |
@@ -41,7 +41,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | `doc/` | 接口、部署和[数据库结构](doc/DatabaseSchema.md)文档 |
 | `plan/` | 重构与工程化计划 |
 
-所有 npm 命令从项目根目录执行。实际运行配置仍为根目录的 `config.json`（不提交到 Git）；测试自动读取 `config/test.json`，设置 `TEST_POSTGRES` 后读取 `config/ci.json`。
+所有 npm 命令从项目根目录执行。实际运行配置仍为根目录的 `config.json`（不提交到 Git）。`npm test` 自动读取 `config/test.json`，默认连接 `localhost:5432` 的 PostgreSQL，使用账号 `ci_db_user`、密码 `ci_db_pass` 和数据库 `bsb_test_ci`；测试也需要可用的 Redis。请预先准备专用测试数据库及对应账号权限，测试会重置测试数据。保留 `TEST_POSTGRES=1` 选择 `config/ci.json` 的兼容入口，两种配置均使用 PostgreSQL。
 
 应用镜像的构建上下文仍是项目根目录，Dockerfile 路径改为 `docker/Dockerfile`。CI 构建工具需显式指定该路径。
 

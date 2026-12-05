@@ -17,17 +17,13 @@ async function init() {
         skip: () => true
     }));
 
-    // delete old test database
-    if (fs.existsSync(config.db)) fs.unlinkSync(config.db);
-    if (fs.existsSync(config.privateDB)) fs.unlinkSync(config.privateDB);
+    // Validate and reset the isolated PostgreSQL test database before initialization.
+    await resetPostgres();
     if (config?.redis?.enabled) await resetRedis();
-    if (config?.postgres) await resetPostgres();
 
     await initDb();
 
-    const dbMode = config.postgres ? "postgres"
-        : "sqlite";
-    Logger.info(`Database Mode: ${dbMode}`);
+    Logger.info("Database Mode: postgres");
 
     // set commit at headCommit
     (global as any).HEADCOMMIT = "test";

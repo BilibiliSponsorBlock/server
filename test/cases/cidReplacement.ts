@@ -8,8 +8,6 @@ import { config } from "../../src/config";
 import { db, privateDB } from "../../src/databases/databases";
 import { acquireCidWorker, CID_WORKER_KEY, previewKey, resultKey } from "../../src/service/cid/cidCache";
 import { getCidDiskCache } from "../../src/service/cid/cidDiskCache";
-import { supportsCidMigrationStorage } from "../../src/databases/atomicBatch";
-import { Postgres } from "../../src/databases/Postgres";
 import redis from "../../src/service/redis/redis";
 import { BilibiliPreviewClient, PreviewUnavailable } from "../../src/service/cid/bilibiliPreview";
 import { compareCidPreviews } from "../../src/service/cid/previewComparison";
@@ -138,7 +136,7 @@ describe("CID preview comparison", () => {
 });
 
 
-(supportsCidMigrationStorage() ? describe : describe.skip)("CID replacement atomic migration", function() {
+describe("CID replacement atomic migration", function() {
     this.timeout(15000);
     const videoID = "BV1xx411c7mD" as VideoID;
     const oldCid = "1001001", newCid = "1001002";
@@ -165,10 +163,8 @@ describe("CID preview comparison", () => {
     async function privateRows() { return await privateDB.prepare("all", `SELECT "cid", "hashedIP" FROM "sponsorTimes" WHERE "videoID" = ? ORDER BY "cid"`, [videoID]); }
     async function clear() {
         await db.prepare("run", `DELETE FROM "vipUsers" WHERE "userID" = ?`, [getHash(privateUserID)]);
-        if (db instanceof Postgres) {
-            await db.prepare("run", `DROP TRIGGER IF EXISTS cid_migration_fail ON "cidMigrationLog"`);
-            await db.prepare("run", `DROP FUNCTION IF EXISTS cid_migration_fail()`);
-        } else await db.prepare("run", `DROP TRIGGER IF EXISTS cid_migration_fail`);
+        await db.prepare("run", `DROP TRIGGER IF EXISTS cid_migration_fail ON "cidMigrationLog"`);
+        await db.prepare("run", `DROP FUNCTION IF EXISTS cid_migration_fail()`);
         for (const table of ["sponsorTimes", "videoInfo", "cidMigrationLog"]) {
             await db.prepare("run", `DELETE FROM "${table}" WHERE "videoID" = ?`, [videoID]);
         }
@@ -357,12 +353,8 @@ describe("CID preview comparison", () => {
     });
 
     it("rolls back public CIDs and private indexes if the migration log cannot be written", async () => {
-        if (db instanceof Postgres) {
-            await db.prepare("run", `CREATE FUNCTION cid_migration_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test log failure'; END $$`);
-            await db.prepare("run", `CREATE TRIGGER cid_migration_fail BEFORE INSERT ON "cidMigrationLog" FOR EACH ROW EXECUTE FUNCTION cid_migration_fail()`);
-        } else {
-            await db.prepare("run", `CREATE TRIGGER cid_migration_fail BEFORE INSERT ON "cidMigrationLog" BEGIN SELECT RAISE(ABORT, 'test log failure'); END`);
-        }
+        await db.prepare("run", `CREATE FUNCTION cid_migration_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test log failure'; END $$`);
+        await db.prepare("run", `CREATE TRIGGER cid_migration_fail BEFORE INSERT ON "cidMigrationLog" FOR EACH ROW EXECUTE FUNCTION cid_migration_fail()`);
         assert.strictEqual((await client.post("/api/cidReplacement", report, { validateStatus: () => true })).status, 500);
         assert.strictEqual((await db.prepare("get", `SELECT "cid" FROM "sponsorTimes" WHERE "UUID" = 'cid-old'`)).cid, oldCid);
         assert.deepStrictEqual((await privateRows()).map((r: any) => r.cid), [oldCid]);
@@ -382,7 +374,6 @@ describe("CID preview comparison", () => {
     });
 
     it("rolls back PostgreSQL writes when ownership is lost before COMMIT", async function() {
-        if (!(db instanceof Postgres)) this.skip();
         const send = redis.sendCommand.bind(redis);
         let reads = 0;
         sandbox.stub(redis, "sendCommand").callsFake((args) => {
@@ -490,9 +481,7 @@ describe("CID preview comparison", () => {
         assert.ok(ttl > 0 && ttl <= 7 * 86400);
         assert.ok(!writes.getCalls().some((c) => String(c.args[0]).startsWith("cidMigration.")));
         assert.strictEqual(await redis.get(previewKey(videoID, oldCid)), null);
-        const catalog = db instanceof Postgres
-            ? await db.prepare("all", `SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'cid%'`)
-            : await db.prepare("all", `SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'cid%'`);
+        const catalog = await db.prepare("all", `SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'cid%'`);
         assert.deepStrictEqual(catalog.map((r: any) => r.name), ["cidMigrationLog"]);
     });
 

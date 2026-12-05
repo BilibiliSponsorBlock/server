@@ -28,12 +28,14 @@
 1. 修复 Redis 测试导入路径。
    - 验证：`npm test` 不再因 `Cannot find module '../src/utils/redis'` 失败。
 
-2. 跑通默认 SQLite 测试。
+2. 跑通默认 PostgreSQL 测试。
    - 验证：`npm test` 完整结束并记录失败用例。
    - 如果用例失败，区分“测试入口问题”和“业务断言失败”。
 
-3. 明确 Postgres / Redis 测试运行方式。
-   - 验证：记录 `TEST_POSTGRES`、`docker/docker-compose-ci.yml`、Redis 依赖是否需要单独启动。
+3. 明确 PostgreSQL / Redis 测试运行方式。
+   - 默认 `npm test` 读取 `config/test.json`，连接 `localhost:5432`，使用 `ci_db_user` / `ci_db_pass` 和专用数据库 `bsb_test_ci`；先准备 PostgreSQL、Redis 和测试账号权限。
+   - `TEST_POSTGRES=1` 保留为读取 `config/ci.json` 的兼容入口，两种配置均使用 PostgreSQL。
+   - 验证：记录 `docker/docker-compose-ci.yml` 提供的服务与本地连接是否匹配，并记录实际运行结果。
 
 4. 输出测试状态文档。
    - 建议文件：`test/TEST_BASELINE.md`

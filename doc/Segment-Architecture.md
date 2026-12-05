@@ -63,7 +63,7 @@ Permission prechecks and remote video lookups run before the transaction. Cache 
 
 `withTransaction` supplies a small query executor to participating repository functions. Those functions use explicitly qualified schema names. Every database operation inside the callback must use that executor; calling the default database adapters would use another connection. Individual statements are not retried inside a transaction. Errors propagate to roll back the whole transaction.
 
-This requires the existing single-database schema layout, with no new schema migration. The legacy SQLite test path retains independent writes and does not provide cross-schema atomicity. Existing historical discrepancies are not repaired by enabling transactions.
+This requires the existing single-database schema layout, with no new schema migration. Production and tests both use PostgreSQL with the public and private schemas in the same database. Existing historical discrepancies are not repaired by enabling transactions.
 
 ## Port submission
 

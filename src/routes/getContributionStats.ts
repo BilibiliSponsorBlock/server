@@ -1,14 +1,13 @@
 import { isUserBanned } from "../service/checkBan";
 import { HashedUserID } from "../types/user.model";
 import { Logger } from "../utils/logger";
-import { Postgres } from "../databases/Postgres";
 import { setContributionCacheHeaders } from "../service/cloudflareCache";
 import { dailyImpactVisibility } from "../service/segment/dailyImpactVisibility";
 import { Request, Response } from "express";
 import { QueryCacher } from "../utils/queryCacher";
 import { contributionStatsKey } from "../service/redis/redisKeys";
 import { config } from "../config";
-import { db, privateDB } from "../databases/databases";
+import { db } from "../databases/databases";
 import { withTransaction } from "../databases/transaction";
 import { isMirrorMode } from "../utils/serviceMode";
 
@@ -33,13 +32,11 @@ async function readStats(user: string, year: number, now: number, startedAt: str
     const coverageStart = contributionDate(Date.parse(startedAt));
     // A first release reads bounded, indexed per-user ranges.
     return withTransaction(async (connection) => {
-        if (connection) await connection.prepare("run", "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
-        if (connection) await connection.prepare("run", "SET LOCAL statement_timeout = '3s'");
-        const primary = connection ?? db;
-        const privateQuery = connection ?? privateDB;
-        const dateExpression = config.postgres?.enabled
-            ? `to_char(to_timestamp("timeSubmitted" / 1000.0) AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')`
-            : `date("timeSubmitted" / 1000, 'unixepoch', '+8 hours')`;
+        await connection.prepare("run", "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+        await connection.prepare("run", "SET LOCAL statement_timeout = '3s'");
+        const primary = connection;
+        const privateQuery = connection;
+        const dateExpression = `to_char(to_timestamp("timeSubmitted" / 1000.0) AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')`;
         const submissions = await primary.prepare(
             "all",
             `SELECT ${dateExpression} AS "date", COUNT(*) AS "count"
@@ -50,7 +47,7 @@ async function readStats(user: string, year: number, now: number, startedAt: str
         );
         if (calendarOnly) return { apiVersion: 1, publicUserID: user, year, today,
             submissions: submissions.map((r: any) => ({ date: r.date, count: Number(r.count) })) };
-        const visibility = await dailyImpactVisibility(connection, user);
+        const visibility = dailyImpactVisibility(user);
         const impact = await privateQuery.prepare(
             "all",
             `SELECT CAST("stat_date" AS TEXT) AS "date",
@@ -70,23 +67,8 @@ async function readStats(user: string, year: number, now: number, startedAt: str
             [user, detailStart, today, ...visibility.params],
         );
         // Aggregate before ranking: metadata edits must not duplicate a segment.
-        // Production ranks inside PostgreSQL; SQLite retains its legacy CI handles.
-        const dailyTable = config.postgres?.enabled ? 'private."segment_daily_stats"' : 'privateDB."segment_daily_stats"';
+        const dailyTable = 'private."segment_daily_stats"';
         const ranking = async () => {
-            if (!config.postgres?.enabled) {
-                // Legacy in-memory CI uses separate SQLite handles; do not change connections.
-                const totals = await privateDB.prepare("all", `SELECT "segment_uuid", SUM("skip_count") AS "skips", SUM("saved_ms") AS "savedMs"
-                    FROM "segment_daily_stats" WHERE "contributor_public_id" = ? AND "service" = 'YouTube'
-                    AND "action_type" = 'skip' AND "stat_date" >= ? AND "stat_date" <= ?
-                    GROUP BY "segment_uuid" HAVING SUM("skip_count") > 0`,
-                [user, detailStart > coverageStart ? detailStart : coverageStart, today]);
-                const metadata = await db.prepare("all", `SELECT "UUID" AS "uuid", "videoID", "cid", "startTime", "endTime", "category"
-                    FROM "sponsorTimes" WHERE "userID" = ? AND "service" = 'YouTube' AND "actionType" = 'skip'
-                    AND "hidden" = 0 AND "shadowHidden" = 0 AND "votes" > -2`, [user]);
-                const visible = new Map(metadata.map((row: any) => [row.uuid, row]));
-                return totals.filter((row: any) => visible.has(row.segment_uuid))
-                    .map((row: any) => ({ ...(visible.get(row.segment_uuid) as object), skips: Number(row.skips), savedMs: Number(row.savedMs) }));
-            }
             // Aggregate once, rank both metrics over the whole visible candidate set,
             // and return the union (at most twenty rows), not two independent scans.
             const rows = await primary.prepare("all", `WITH totals AS (
@@ -244,10 +226,8 @@ export async function getContributionStats(req: Request, res: Response): Promise
         task = QueryCacher.get(async () => {
             // Cache hits do not consume a DB admission slot. This limit is per process.
             if (activeReads >= 4) throw new Error("stats_busy");
-            if (db instanceof Postgres) {
-                const pool = db.getStats().pool;
-                if (pool.idle === 0 && pool.total >= (config.postgres.max || 10)) throw new Error("stats_busy");
-            }
+            const pool = db.getStats().pool;
+            if (pool.idle === 0 && pool.total >= (config.postgres.max || 10)) throw new Error("stats_busy");
             activeReads++;
             try { return await readStats(user, year, now, settings.collectionStartedAt, calendarOnly); }
             finally { activeReads--; }

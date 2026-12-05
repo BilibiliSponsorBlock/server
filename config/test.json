@@ -6,8 +6,14 @@
     "newLeafURLs": ["placeholder"],
     "neuralBlockURL": "http://127.0.0.1:8081/NeuralBlock",
     "userCounterURL": "http://127.0.0.1:8081/UserCounter",
-    "db": ":memory:",
-    "privateDB": ":memory:",
+    "postgres": {
+        "enabled": true,
+        "user": "ci_db_user",
+        "password": "ci_db_pass",
+        "host": "127.0.0.1",
+        "port": 5432,
+        "db": "bsb_test_ci"
+    },
     "redis": {
         "enabled": true,
         "socket": {
@@ -65,11 +71,6 @@
           "max": 20,
           "statusCode": 200
         }
-    },
-    "patreon": {
-        "clientId": "testClientID",
-        "clientSecret": "testClientSecret",
-        "redirectUri": "http://127.0.0.1/fake/callback"
     },
     "usernameModerationApiURL": "https://moderation.example.invalid/v1/chat/completions",
     "usernameModerationApiModel": "test-model",

@@ -1,5 +1,4 @@
 import { config } from "../../config";
-import { db, privateDB } from "../../databases/databases";
 import { withTransaction } from "../../databases/transaction";
 import { ActionType } from "../../types/segments.model";
 
@@ -41,12 +40,12 @@ function dailySkipValues(segment: ViewedSegment, receivedAt: number): (string | 
         segment.category, segment.actionType, savedMs, receivedAt];
 }
 
-/** PostgreSQL commits both counters together; SQLite retains the legacy CI path. */
+/** Commit the view counter and daily statistics in one PostgreSQL transaction. */
 export async function recordSegmentView(UUID: string): Promise<void> {
     const receivedAt = Date.now();
     await withTransaction(async (connection) => {
-        const segment = await (connection ?? db).prepare("get", updateViews, [UUID]) as ViewedSegment;
+        const segment = await connection.prepare("get", updateViews, [UUID]) as ViewedSegment;
         const values = dailySkipValues(segment, receivedAt);
-        if (values) await (connection ?? privateDB).prepare("run", recordDailySkip, values);
+        if (values) await connection.prepare("run", recordDailySkip, values);
     });
 }

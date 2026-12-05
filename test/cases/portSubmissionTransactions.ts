@@ -1,7 +1,6 @@
 import assert from "assert";
 import sinon from "sinon";
 import { db, privateDB } from "../../src/databases/databases";
-import { Postgres } from "../../src/databases/Postgres";
 import * as SponsorBlock from "../../src/service/api/sponsorBlockApi";
 import { YouTubeAPI } from "../../src/service/api/youtubeApi";
 import * as Cache from "../../src/service/segment/segmentCache";
@@ -197,7 +196,7 @@ describe("port submission failure handling", function() {
         assert.deepStrictEqual(visible, [1, 2, 1, 2]);
     });
 
-    (db instanceof Postgres ? describe : describe.skip)("PostgreSQL rollback", () => {
+    describe("PostgreSQL rollback", () => {
         const targets = [
             ["public", "portVideo", "bvID"], ["private", "portVideo", "bvID"],
             ["public", "sponsorTimes", "videoID"], ["private", "sponsorTimes", "videoID"],

@@ -7,7 +7,6 @@ import { RedisReply } from "rate-limit-redis";
 import { RedisClientType, SetOptions, createClient } from "redis";
 import { config } from "../../config";
 import { db } from "../../databases/databases";
-import { Postgres } from "../../databases/Postgres";
 import { Logger } from "../../utils/logger";
 import { shouldClientCacheKey } from "./redisKeys";
 
@@ -290,7 +289,7 @@ if (config.redis?.enabled) {
             if ((config.redis.maxWriteConnections && activeRequests > config.redis.maxWriteConnections)
                 || (config.redis.responseTimePause
                         && Date.now() - lastResponseTimeLimit < config.redis.responseTimePause)) {
-                reject(`Too many active requests to write due to ${activeRequests} requests and ${Date.now() - lastResponseTimeLimit}ms since last limit. ${(db as Postgres)?.getStats?.()?.activeRequests} active db requests with ${(db as Postgres)?.getStats?.()?.avgReadTime}ms`);
+                reject(`Too many active requests to write due to ${activeRequests} requests and ${Date.now() - lastResponseTimeLimit}ms since last limit. ${db.getStats()?.activeRequests} active db requests with ${db.getStats()?.avgReadTime}ms`);
                 return;
             }
 

@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import fs from "fs";
 import sinon from "sinon";
 
-(db instanceof Postgres ? describe : describe.skip)("PostgreSQL schema layout", () => {
+describe("PostgreSQL schema layout", () => {
     const key = "schema-transaction-test";
     afterEach(async () => {
         await db.prepare("run", "DELETE FROM config WHERE key = ?", [key]);
@@ -27,7 +27,7 @@ import sinon from "sinon";
     });
 
     it("commits cross-schema writes on one connection", async () => {
-        await (db as Postgres).transaction(async (client) => {
+        await db.transaction(async (client) => {
             await client.query("INSERT INTO public.config VALUES ($1, 'main')", [key]);
             await client.query("INSERT INTO private.config VALUES ($1, 'private')", [key]);
         });
@@ -36,7 +36,7 @@ import sinon from "sinon";
     });
 
     it("rolls back both schemas when the second write fails and releases the connection", async () => {
-        await assert.rejects((db as Postgres).transaction(async (client) => {
+        await assert.rejects(db.transaction(async (client) => {
             await client.query("INSERT INTO public.config VALUES ($1, 'main')", [key]);
             await client.query("INSERT INTO private.config VALUES ('version', 'duplicate')");
         }), /duplicate key/);
@@ -45,7 +45,7 @@ import sinon from "sinon";
     });
 
     it("tracks active transactions on commit and rollback", async () => {
-        const pg = db as Postgres;
+        const pg = db;
         const before = pg.activePostgresRequests;
         await pg.transaction(async (client) => {
             assert.strictEqual(pg.activePostgresRequests, before + 1);
@@ -62,7 +62,7 @@ import sinon from "sinon";
     });
 
     it("releases the active count when acquiring a transaction connection fails", async () => {
-        const pg = db as Postgres;
+        const pg = db;
         const before = pg.activePostgresRequests;
         const stub = sinon.stub((pg as any).pool, "connect").rejects(new Error("pool unavailable"));
         try {
@@ -78,7 +78,7 @@ import sinon from "sinon";
 
 // Separate database so malformed schema fixtures cannot affect the API tests.
 
-(db instanceof Postgres ? describe : describe.skip)("PostgreSQL migration startup checks", function() {
+describe("PostgreSQL migration startup checks", function() {
     this.timeout(15000);
     const database = `bsb_test_schema_startup_${process.pid}`;
     let admin: Pool;

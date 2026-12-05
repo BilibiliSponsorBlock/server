@@ -77,13 +77,13 @@
 
 ## 事务评估
 
-当前多处写入 public DB 和 private DB。阶段 6 只做评估和局部封装，不强行引入事务。
+当前 `db` 和 `privateDB` 均使用 Postgres 适配器，访问同一个数据库中的 `public` 和 `private` schema。阶段 6 评估跨 schema 写入边界并做局部封装。
 
 需要记录：
 
-- 哪些流程存在双库写入不一致风险。
-- SQLite attach private DB 与 Postgres 双库模式的差异。
-- 是否需要在 `IDatabase` 层增加 transaction API。
+- 哪些流程的 public/private 写入尚未处于同一事务，存在写入不一致风险。
+- 跨 schema 事务是否始终通过同一个连接执行，以及提交后的缓存失效边界。
+- 现有 transaction API 是否覆盖这些流程。
 
 ## 完成标准
 

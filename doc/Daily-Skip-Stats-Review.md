@@ -1,8 +1,10 @@
 # Daily skip collection: local review and load test
 
+This is a historical review from 2026-10-29. Its test counts and load results describe that run, not validation of the current PostgreSQL-only implementation.
+
 ## Review result
 
-One issue was found and fixed: the new collector uses `Postgres.transaction`, which previously bypassed `activePostgresRequests` and query timing. Moving view reports from `prepare` to this path would undercount load and weaken the existing `highLoad()` signal. Transactions now count from pool acquisition through commit/rollback, record successful or failed elapsed time, and release the active count even when acquiring a connection fails. SQLite connection code is unchanged.
+One issue was found and fixed: the new collector uses `Postgres.transaction`, which previously bypassed `activePostgresRequests` and query timing. Moving view reports from `prepare` to this path would undercount load and weaken the existing `highLoad()` signal. Transactions now count from pool acquisition through commit/rollback, record successful or failed elapsed time, and release the active count even when acquiring a connection fails. SQLite connection code was unchanged at the time of this review; SQLite support has since been removed.
 
 Regression tests cover commit, rollback, and pool-acquisition failure. The full PostgreSQL suite passes with 1,136 tests; TypeScript and ESLint pass. No further blocking issue was found in this local review.
 

@@ -29,12 +29,12 @@
 问题：
 
 - `package.json` 声明 Node `>=18`，Dockerfile 使用 Node 22。
-- `npm test`、Postgres 测试、Redis 测试边界不清楚。
+- `npm test` 依赖 PostgreSQL 和 Redis，需要保持测试配置与依赖服务说明一致。
 - `nodemon` 当前会先跑测试再启动，开发体验较重。
 
 建议：
 
-- 明确 `test:sqlite`、`test:postgres`、`test:redis` 或文档化现有命令。
+- 保持 `npm test`、`npm run tsc` 入口，文档化默认 `config/test.json` 的 PostgreSQL/Redis 依赖，以及 `TEST_POSTGRES=1` 选择 `config/ci.json` 的兼容方式。
 - 明确推荐 Node 版本。
 - 在 README 中区分开发启动、测试启动、生产启动。
 

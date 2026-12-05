@@ -1,12 +1,10 @@
 import assert from "assert";
 import sinon from "sinon";
 import { db, privateDB } from "../../src/databases/databases";
-import { Postgres } from "../../src/databases/Postgres";
 import { getHash } from "../../src/utils/HashCacheUtil";
 import { config } from "../../src/config";
 import { client } from "../utils/httpClient";
 
-// SQLite verifies values only; transactional guarantees belong to PostgreSQL.
 describe("viewedVideoSponsorTime daily collection", () => {
     const UUID = "daily-view-segment";
     const receivedAt = Date.parse("2026-10-26T08:00:00.000Z");
@@ -88,22 +86,12 @@ describe("viewedVideoSponsorTime daily collection", () => {
     it("keeps the HTTP receipt date when the write waits across midnight", async () => {
         clock.returns(Date.parse("2026-10-26T15:59:59.999Z"));
         // Moving the clock after receipt simulates a transaction crossing midnight.
-        if (db instanceof Postgres) {
-            const original = db.transaction.bind(db);
-            const stub = sinon.stub(db, "transaction").callsFake((work) => original((connection) => {
-                clock.returns(Date.parse("2026-10-26T16:00:01.000Z"));
-                return work(connection);
-            }));
-            try { await report(); } finally { stub.restore(); }
-        } else {
-            const original = db.prepare.bind(db);
-            const stub = sinon.stub(db, "prepare").callsFake(async (type, sql, params) => {
-                const result = await original(type, sql, params);
-                clock.returns(Date.parse("2026-10-26T16:00:01.000Z"));
-                return result;
-            });
-            try { await report(); } finally { stub.restore(); }
-        }
+        const original = db.transaction.bind(db);
+        const stub = sinon.stub(db, "transaction").callsFake((work) => original((connection) => {
+            clock.returns(Date.parse("2026-10-26T16:00:01.000Z"));
+            return work(connection);
+        }));
+        try { await report(); } finally { stub.restore(); }
         assert.strictEqual((await daily())[0].date, "2026-10-26");
     });
 
@@ -189,58 +177,49 @@ describe("viewedVideoSponsorTime daily collection", () => {
     });
 
     it("returns 500 on view write failure without collecting a daily row", async () => {
-        if (db instanceof Postgres) {
-            await db.prepare("run", `CREATE FUNCTION public.fail_daily_view_update() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN RAISE EXCEPTION 'view update failed'; END $$;
-                CREATE TRIGGER fail_daily_view_update BEFORE UPDATE ON public."sponsorTimes"
-                FOR EACH ROW WHEN (NEW."UUID" = 'daily-view-segment') EXECUTE FUNCTION public.fail_daily_view_update()`);
-        } else {
-            await db.prepare("run", `CREATE TRIGGER fail_daily_view_update BEFORE UPDATE ON "sponsorTimes"
-                WHEN NEW."UUID" = 'daily-view-segment' BEGIN SELECT RAISE(ABORT, 'view update failed'); END`);
-        }
+        await db.prepare("run", `CREATE FUNCTION public.fail_daily_view_update() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'view update failed'; END $$;
+            CREATE TRIGGER fail_daily_view_update BEFORE UPDATE ON public."sponsorTimes"
+            FOR EACH ROW WHEN (NEW."UUID" = 'daily-view-segment') EXECUTE FUNCTION public.fail_daily_view_update()`);
         try {
             assert.strictEqual((await report()).status, 500);
             assert.strictEqual(await views(), 0);
             assert.deepStrictEqual(await daily(), []);
         } finally {
-            await db.prepare("run", db instanceof Postgres
-                ? 'DROP TRIGGER fail_daily_view_update ON public."sponsorTimes"; DROP FUNCTION public.fail_daily_view_update()'
-                : "DROP TRIGGER fail_daily_view_update");
+            await db.prepare("run", 'DROP TRIGGER fail_daily_view_update ON public."sponsorTimes"; DROP FUNCTION public.fail_daily_view_update()');
         }
     });
 
-    if (db instanceof Postgres) {
-        it("rolls back views if the daily INSERT fails, then recovers on the next request", async () => {
-            await privateDB.prepare("run", `CREATE FUNCTION private.fail_daily_skip() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN RAISE EXCEPTION 'daily statistics unavailable'; END $$;
-                CREATE TRIGGER fail_daily_skip BEFORE INSERT OR UPDATE ON private."segment_daily_stats"
-                FOR EACH ROW WHEN (NEW."segment_uuid" = 'daily-view-segment') EXECUTE FUNCTION private.fail_daily_skip()`);
-            try {
-                assert.strictEqual((await report()).status, 500);
-                assert.strictEqual(await views(), 0);
-                assert.deepStrictEqual(await daily(), []);
-            } finally {
-                await privateDB.prepare("run", 'DROP TRIGGER fail_daily_skip ON private."segment_daily_stats"; DROP FUNCTION private.fail_daily_skip()');
-            }
-            assert.strictEqual((await report()).status, 200);
+    it("rolls back views if the daily INSERT fails, then recovers on the next request", async () => {
+        await privateDB.prepare("run", `CREATE FUNCTION private.fail_daily_skip() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'daily statistics unavailable'; END $$;
+            CREATE TRIGGER fail_daily_skip BEFORE INSERT OR UPDATE ON private."segment_daily_stats"
+            FOR EACH ROW WHEN (NEW."segment_uuid" = 'daily-view-segment') EXECUTE FUNCTION private.fail_daily_skip()`);
+        try {
+            assert.strictEqual((await report()).status, 500);
+            assert.strictEqual(await views(), 0);
+            assert.deepStrictEqual(await daily(), []);
+        } finally {
+            await privateDB.prepare("run", 'DROP TRIGGER fail_daily_skip ON private."segment_daily_stats"; DROP FUNCTION private.fail_daily_skip()');
+        }
+        assert.strictEqual((await report()).status, 200);
+        assert.strictEqual(await views(), 1);
+        assert.strictEqual((await daily())[0].skip_count, 1);
+    });
+
+    it("rolls back both counters if an existing daily row cannot be updated", async () => {
+        await report();
+        await privateDB.prepare("run", `CREATE FUNCTION private.fail_daily_skip_update() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE EXCEPTION 'daily update failed'; END $$;
+            CREATE TRIGGER fail_daily_skip_update BEFORE UPDATE ON private."segment_daily_stats"
+            FOR EACH ROW WHEN (NEW."segment_uuid" = 'daily-view-segment') EXECUTE FUNCTION private.fail_daily_skip_update()`);
+        try {
+            assert.strictEqual((await report()).status, 500);
             assert.strictEqual(await views(), 1);
             assert.strictEqual((await daily())[0].skip_count, 1);
-        });
-
-        it("rolls back both counters if an existing daily row cannot be updated", async () => {
-            await report();
-            await privateDB.prepare("run", `CREATE FUNCTION private.fail_daily_skip_update() RETURNS trigger LANGUAGE plpgsql AS $$
-                BEGIN RAISE EXCEPTION 'daily update failed'; END $$;
-                CREATE TRIGGER fail_daily_skip_update BEFORE UPDATE ON private."segment_daily_stats"
-                FOR EACH ROW WHEN (NEW."segment_uuid" = 'daily-view-segment') EXECUTE FUNCTION private.fail_daily_skip_update()`);
-            try {
-                assert.strictEqual((await report()).status, 500);
-                assert.strictEqual(await views(), 1);
-                assert.strictEqual((await daily())[0].skip_count, 1);
-                assert.strictEqual((await daily())[0].saved_ms, 9000);
-            } finally {
-                await privateDB.prepare("run", 'DROP TRIGGER fail_daily_skip_update ON private."segment_daily_stats"; DROP FUNCTION private.fail_daily_skip_update()');
-            }
-        });
-    }
+            assert.strictEqual((await daily())[0].saved_ms, 9000);
+        } finally {
+            await privateDB.prepare("run", 'DROP TRIGGER fail_daily_skip_update ON private."segment_daily_stats"; DROP FUNCTION private.fail_daily_skip_update()');
+        }
+    });
 });

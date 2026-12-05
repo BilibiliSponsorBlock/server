@@ -110,8 +110,6 @@ export interface SBSConfig {
     minReputationToSubmitFiller: number;
     userCounterURL?: string;
     userCounterRatio: number;
-    db: string;
-    privateDB: string;
     createDatabaseIfNotExist: boolean;
     schemaFolder: string;
     dbSchema: string;
@@ -140,18 +138,12 @@ export interface SBSConfig {
     redisRead?: RedisReadOnlyConfig;
     redisRateLimit: boolean;
     maxRewardTimePerSegmentInSeconds?: number;
-    postgres?: CustomWritePostgresConfig;
+    postgres: CustomWritePostgresConfig;
     postgresReadOnly?: CustomPostgresReadOnlyConfig;
     postgresPrivateMax?: number;
     dumpDatabase?: DumpDatabase;
     diskCacheURL: string;
     crons: CronJobOptions;
-    patreon: {
-        clientId: string;
-        clientSecret: string;
-        minPrice: number;
-        redirectUri: string;
-    };
     gumroad: {
         productPermalinks: string[];
     };

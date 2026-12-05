@@ -1,7 +1,6 @@
 import { db } from "../databases/databases";
 import { AtomicStatement } from "../databases/IDatabase";
 import { executeAtomicBatch } from "../databases/atomicBatch";
-import { Postgres } from "../databases/Postgres";
 import { CidReplacement, MigratedSegment, MigrationCandidate } from "../types/cidReplacement.model";
 import { VideoID } from "../types/segments.model";
 
@@ -49,7 +48,7 @@ export async function commitCidMigration(result: CidReplacement, snapshot: Migra
                 AND "startTime" = ? AND "endTime" = ? AND "category" = ? AND "actionType" = ? AND "videoDuration" = ?
                 AND "timeSubmitted" = ? AND "service" = 'YouTube' AND "hidden" = 0 AND "shadowHidden" = 0 AND "votes" > -2
                 AND (CASE WHEN COALESCE("portUUID", '') <> '' OR COALESCE("ytbID", '') <> '' OR "userID" = 'PORT' THEN 1 ELSE 0 END) = ?
-                ${db instanceof Postgres ? "FOR UPDATE" : ""}`,
+                FOR UPDATE`,
             params: [s.UUID, result.videoID, s.cid, s.startTime, s.endTime, s.category, s.actionType, s.videoDuration, s.timeSubmitted, s.ported],
             expected: { field: "UUID", value: s.UUID },
         });

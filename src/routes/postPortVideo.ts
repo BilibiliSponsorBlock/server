@@ -1,7 +1,7 @@
 import { validateCid } from "../service/validate/validator";
 import { Request, Response } from "express";
 import { HiddenType, Service, VideoDuration, VoteType } from "../types/segments.model";
-import { db, privateDB } from "../databases/databases";
+import { db } from "../databases/databases";
 import { withTransaction } from "../databases/transaction";
 import { HashedUserID } from "../types/user.model";
 import { getHashCache, getHashedIP } from "../utils/HashCacheUtil";
@@ -238,8 +238,8 @@ export async function postPortVideo(req: Request, res: Response): Promise<Respon
         }
         if (ytbSegments.length > 0) await saveVideoInfo(biliVideoDetail);
         await withTransaction(async (connection) => {
-            const publicConnection = connection ?? db;
-            const privateConnection = connection ?? privateDB;
+            const publicConnection = connection;
+            const privateConnection = connection;
             await publicConnection.prepare(
                 "run",
                 `INSERT INTO public."portVideo" ("bvID", "cid", "ytbID", "UUID", "votes", "locked", "userID", "timeSubmitted",

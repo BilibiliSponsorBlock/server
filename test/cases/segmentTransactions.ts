@@ -1,7 +1,6 @@
 import assert from "assert";
 import sinon from "sinon";
 import { db, privateDB } from "../../src/databases/databases";
-import { Postgres } from "../../src/databases/Postgres";
 import * as Votes from "../../src/dao/voteRepository";
 import * as Submissions from "../../src/dao/submissionRepository";
 import * as Cache from "../../src/service/segment/segmentCache";
@@ -14,7 +13,7 @@ import { UserID } from "../../src/types/user.model";
 import { getHash } from "../../src/utils/HashCacheUtil";
 import { videoID, userID, ip, service, insert, useMultiPartFixture } from "../utils/multiPartSegments";
 
-(db instanceof Postgres ? describe : describe.skip)("segment transactions on PostgreSQL", function() {
+describe("segment transactions on PostgreSQL", function() {
     this.timeout(10000);
     const UUID = "transaction-page-1" as SegmentUUID;
     const otherUUID = "transaction-page-2";

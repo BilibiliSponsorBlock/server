@@ -5,7 +5,6 @@ import { config } from "../../src/config";
 
 describe("contribution schema migration", () => {
     for (const precreated of [false, true]) it(`preserves collected rows with index precreated=${precreated}`, async function () {
-        if (!config.postgres?.enabled) return this.skip();
         assert.equal(config.mode, "test");
         const client = new Client({ ...config.postgres, database: config.postgres.db });
         await client.connect();

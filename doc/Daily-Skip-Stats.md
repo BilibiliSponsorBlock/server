@@ -10,8 +10,7 @@ submissions or votes, expose a statistics API, or create contributor rollups.
 ## Storage
 
 Private schema migration 16 creates `private.segment_daily_stats`. PostgreSQL
-keeps it in the same database as `public.sponsorTimes`. SQLite creates it in the
-existing private test database; its connection and transaction behavior is unchanged.
+keeps it in the same database as `public.sponsorTimes`, in both production and tests.
 
 Each row contains:
 
@@ -71,9 +70,9 @@ daily row on the same primary transaction connection. A failure in either write
 rolls back both. An unknown UUID changes neither table. The source row lock and
 atomic upsert prevent lost increments under concurrent reports.
 
-SQLite remains the legacy nontransactional CI path. It tests the resulting daily
-values, not production transaction guarantees. The PostgreSQL tests exercise
-actual database errors on daily inserts and updates and verify rollback.
+Tests use PostgreSQL to exercise actual database errors on daily inserts and
+updates and verify rollback. Run `npm test` with PostgreSQL and Redis available;
+see the [README](../README.MD#目录结构) for the default test connection.
 
 Repeated HTTP requests count repeatedly, as before. The request contains no unique
 event ID, so the endpoint does not promise replay deduplication.

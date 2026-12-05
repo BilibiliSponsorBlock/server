@@ -161,7 +161,6 @@ describe("contribution statistics", () => {
         } finally {spy.restore();}
     });
     it("handles 25000 submissions within the query budget, with lightweight calendar reads", async function () {
-        if (!config.postgres?.enabled) return this.skip();
         this.timeout(20000);
         await seed();
         await db.prepare("run", `INSERT INTO "sponsorTimes"

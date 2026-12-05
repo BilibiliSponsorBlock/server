@@ -13,8 +13,6 @@ migrate(config);
 addDefaults(config, {
     contributionStats: { enabled: false, collectionStartedAt: null },
     port: 8080,
-    db: "./databases/sponsorTimes.db",
-    privateDB: "./databases/private.db",
     createDatabaseIfNotExist: true,
     schemaFolder: "./databases",
     dbSchema: "./databases/_sponsorTimes.db.sql",
@@ -91,9 +89,9 @@ addDefaults(config, {
     maxRewardTimePerSegmentInSeconds: 600,
     poiMinimumStartTime: 2,
     postgres: {
-        enabled: false,
+        enabled: true,
         user: "",
-        host: "",
+        host: "127.0.0.1",
         password: "",
         port: 5432,
         db: "sponsorTimes",
@@ -189,12 +187,6 @@ addDefaults(config, {
         weight: 1,
     },
     redisRateLimit: true,
-    patreon: {
-        clientId: "",
-        clientSecret: "",
-        minPrice: 0,
-        redirectUri: "https://sponsor.ajay.app/api/generateToken/patreon",
-    },
     gumroad: {
         productPermalinks: ["sponsorblock"],
     },

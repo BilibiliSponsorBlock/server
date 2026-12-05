@@ -174,7 +174,7 @@ export class Postgres implements IDatabase {
         await Promise.all([this.pool?.end(), this.poolRead?.end()]);
     }
 
-    async prepare(type: QueryType, query: string, params?: any[], options: QueryOption = {}): Promise<any[]> {
+    async prepare(type: QueryType, query: string, params?: any[], options: QueryOption = {}): Promise<any> {
         if (this.config.readOnly && !this.isReadQuery(type)) {
             throw new Error("Database writes are disabled in read-only mode");
         }

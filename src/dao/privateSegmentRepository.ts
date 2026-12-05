@@ -1,5 +1,4 @@
 import { db, privateDB } from "../databases/databases";
-import { Postgres } from "../databases/Postgres";
 import { shadowHiddenIPKey } from "../service/redis/redisKeys";
 import { HashedIP, Service, VideoID } from "../types/segments.model";
 import { Logger } from "../utils/logger";
@@ -36,8 +35,6 @@ export async function findShadowSegmentIPs(
 }
 
 function logPostgresStats(): void {
-    if (db instanceof Postgres && privateDB instanceof Postgres) {
-        Logger.error(`Postgres stats: ${JSON.stringify(db.getStats())}`);
-        Logger.error(`Postgres private stats: ${JSON.stringify(privateDB.getStats())}`);
-    }
+    Logger.error(`Postgres stats: ${JSON.stringify(db.getStats())}`);
+    Logger.error(`Postgres private stats: ${JSON.stringify(privateDB.getStats())}`);
 }

@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "crypto";
 import { config } from "../../config";
 import { db } from "../../databases/databases";
-import { supportsCidMigrationStorage } from "../../databases/atomicBatch";
 import { commitCidMigration, getLatestMigration, getMigrationCandidates, getMigrationOrigins } from "../../dao/cidMigration";
 import { saveVideoInfo } from "../../dao/videoInfo";
 import { CID_ALGORITHM, CidReplacement, PreviewFingerprint } from "../../types/cidReplacement.model";
@@ -34,7 +33,6 @@ export async function getCidReport(videoID: VideoID, oldCid: string, newCid: str
 export async function reportCidReplacement(videoID: VideoID, oldCid: string, newCid: string): Promise<CidReplacement> {
     if (config.readOnly) throw new CidReportError(405, "read_only");
     if (!config.cidReplacement.enabled) throw new CidReportError(503, "cid_replacement_disabled");
-    if (!supportsCidMigrationStorage()) throw new CidReportError(503, "persistent_storage_required");
 
     const snapshot = await getMigrationCandidates(videoID, oldCid, newCid);
     const candidateSnapshotHash = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");

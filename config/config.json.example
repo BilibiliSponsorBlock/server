@@ -19,8 +19,14 @@
         "cacheMaxEntries": 4096
     },
     "bilibiliFallbackApiURL": "", // Optional relay, e.g. http://relay.example.com:18080
-    "db": "./databases/sponsorTimes.db",
-    "privateDB": "./databases/private.db",
+    "postgres": {
+        "enabled": true,
+        "host": "127.0.0.1",
+        "port": 5432,
+        "user": "bsb_app",
+        "password": "REPLACE_WITH_DATABASE_PASSWORD",
+        "db": "sponsorTimes"
+    },
     "createDatabaseIfNotExist": true, //This will run on startup every time (unless readOnly is true) - so ensure "create table if not exists" is used in the schema
     "schemaFolder": "./databases",
     "dbSchema": "./databases/_sponsorTimes.db.sql",

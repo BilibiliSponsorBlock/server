@@ -4,7 +4,6 @@ import { db } from "../databases/databases";
 import { getServiceRole } from "../utils/serviceMode";
 import { promiseOrTimeout } from "../utils/promise";
 import { MIRROR_HEARTBEAT_KEY } from "../service/mirrorHeartbeat";
-import { supportsCidMigrationStorage } from "../databases/atomicBatch";
 
 export async function getCapabilities(_req: Request, res: Response): Promise<Response> {
     const role = getServiceRole(config.mode);
@@ -33,7 +32,7 @@ export async function getCapabilities(_req: Request, res: Response): Promise<Res
         writePolicy: role === "primary" ? "local" : "upstream-only",
         dataSource: role === "primary" ? "authoritative" : "replica",
         cidReplacement: {
-            reporting: role === "primary" && !config.readOnly && config.cidReplacement.enabled && config.redis.enabled && supportsCidMigrationStorage(),
+            reporting: role === "primary" && !config.readOnly && config.cidReplacement.enabled && config.redis.enabled,
             endpoint: "/api/cidReplacement",
             requiresVIP: true,
             singlePartOnly: true,

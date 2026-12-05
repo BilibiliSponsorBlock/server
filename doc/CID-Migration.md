@@ -199,14 +199,14 @@ Schema 45 只新增一张 `cidMigrationLog`：每次成功迁移一行，保存 
 
 未配置专属代理时，API 请求复用 `bilibiliApiURL` / `bilibiliFallbackApiURL`，中继需放行 `/x/player/pagelist` 和 `/x/player/videoshot`。预览 CDN 只允许 HTTPS 的 `*.hdslb.com`，不跟随重定向。主站可将中继直接设为 `bilibiliApiURL`，镜像可设为官方地址；两者使用相同代码，不按角色硬编码访问方式。备用为空时不会隐式回退至官方接口。配置示例见 [B 站 API 出口](Production-Deployment.md#b-站-api-出口)。
 
-生产使用 PostgreSQL 的跨 schema 事务。SQLite 开发测试需使用实际文件及回滚日志模式；内存库或 WAL 模式不启用该功能，因为它们不能保证跨文件的崩溃原子性，见 [SQLite ATTACH 文档](https://www.sqlite.org/lang_attach.html)。
+生产和开发测试均使用 PostgreSQL 的跨 schema 事务，`public` 和 `private` schema 位于同一个数据库中。
 
 客户端发现片段 CID 与页面当前 CID 不同时，可上报候选；`migrated` 后重新拉取片段。响应片段使用实际存储的当前 CID，UUID 不变，不再附带查询时生成的 `sourceCid`。客户端不得仅凭时长接纳其他 CID 的片段。服务端提交后清理片段、分类、CID 列表及私有索引缓存，并请求 CDN 刷新；镜像受既有复制与缓存延迟影响。
 
 
 ## 验证与本地研究资料
 
-仓库测试使用生成的 RGB 帧验证采样缺失、连续局部变化、重排、低信息画面、边界位移以及逐 UUID 的通过范围；接口测试模拟 B 站响应和图片解码。数据库测试验证完整迁移、部分迁移、来源复核、候选并发修改、租约失效、事务回滚及缓存失效。运行 `npm test` 和 `npm run lint`。SQLite 跨库原子测试需要实际临时文件，默认内存配置会跳过这一组；PostgreSQL 测试使用独立的 `bsb_test_*` 数据库。
+仓库测试使用生成的 RGB 帧验证采样缺失、连续局部变化、重排、低信息画面、边界位移以及逐 UUID 的通过范围；接口测试模拟 B 站响应和图片解码。数据库测试验证完整迁移、部分迁移、来源复核、候选并发修改、租约失效、事务回滚及缓存失效。运行 `npm test`、`npm run tsc` 和 `npm run lint`，需要 PostgreSQL 和 Redis。默认测试配置使用独立的 `bsb_test_ci` 数据库；连接信息及 `TEST_POSTGRES=1` 兼容入口见 [README](../README.MD#目录结构)。
 
 真实实验视频的截图、录制响应、特征、人工标注和历次结果仅保存在被 Git 忽略的 `doc/internal/cid-migration-study/`，不随仓库提交。该目录的 `index.html` 是唯一保留的当前实验报告。标准测试不依赖这些本地资料。
 

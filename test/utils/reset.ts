@@ -1,5 +1,4 @@
-// drop postgres tables
-// reset redis cache
+// reset the isolated PostgreSQL database and Redis cache
 import { config } from "../../src/config";
 import { createClient } from "redis";
 import { Pool } from "pg";
@@ -17,16 +16,17 @@ export async function resetRedis() {
     }
 }
 export async function resetPostgres() {
-    if (process.env.TEST_POSTGRES && config.mode == "test" && config.postgres) {
-        const database = config.postgres.db;
-        if (!/^bsb_test_[a-z0-9_]+$/.test(database)) {
-            throw new Error("Postgres tests require an isolated database named bsb_test_*");
-        }
-        const pool = new Pool({ ...config.postgres, database: "postgres" });
-        try {
-            await pool.query(`DROP DATABASE IF EXISTS "${database}"`);
-        } finally {
-            await pool.end().catch(err => Logger.error(`closing db (postgres): ${err}`));
-        }
+    if (config.mode !== "test" || !config.postgres?.enabled) {
+        throw new Error("Postgres tests require test mode and PostgreSQL enabled");
+    }
+    const database = config.postgres.db;
+    if (!/^bsb_test_[a-z0-9_]+$/.test(database)) {
+        throw new Error("Postgres tests require an isolated database named bsb_test_*");
+    }
+    const pool = new Pool({ ...config.postgres, database: "postgres" });
+    try {
+        await pool.query(`DROP DATABASE IF EXISTS "${database}"`);
+    } finally {
+        await pool.end().catch(err => Logger.error(`closing db (postgres): ${err}`));
     }
 }

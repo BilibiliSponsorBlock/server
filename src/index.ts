@@ -61,7 +61,7 @@ async function init() {
         process.exit(1);
     }
 
-    // edge case clause for creating compatible .db files, do not enable
+    // Initialize PostgreSQL schemas without starting the HTTP server.
     if (config.mode === "init-db-and-exit") process.exit(0);
     if (!config.readOnly && config.cidReplacement.enabled) getCidDiskCache();
     // do not enable init-db-only mode for usage.

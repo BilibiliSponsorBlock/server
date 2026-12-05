@@ -4,7 +4,6 @@ import { Request, Response } from "express";
 import os from "os";
 import redis, { getRedisStats } from "../service/redis/redis";
 import { promiseOrTimeout } from "../utils/promise";
-import { Postgres } from "../databases/Postgres";
 import { Server } from "http";
 import { getServiceRole } from "../utils/serviceMode";
 import { config } from "../config";
@@ -51,8 +50,8 @@ export async function getStatus(req: Request, res: Response, server: Server): Pr
             connections: await new Promise((resolve) => server.getConnections((_, count) => resolve(count))),
             statusRequests,
             hostname: os.hostname(),
-            postgresStats: (db as Postgres)?.getStats?.(),
-            postgresPrivateStats: (privateDB as Postgres)?.getStats?.(),
+            postgresStats: db.getStats(),
+            postgresPrivateStats: privateDB.getStats(),
             redisStats: getRedisStats(),
             role,
         };
