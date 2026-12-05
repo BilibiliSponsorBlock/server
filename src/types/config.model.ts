@@ -58,8 +58,6 @@ export interface SBSConfig {
     globalSalt: string;
     adminUserID: string;
     youtubeDataApiKey?: string;
-    ContentCheckApiKey?: string;
-    ContentCheckApiSecret?: string;
     usernameModerationApiURL?: string;
     usernameModerationApiKey?: string;
     usernameModerationApiModel?: string;

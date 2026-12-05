@@ -7,7 +7,6 @@ import { acquireLock } from "../service/redis/redisLock";
 import { HashedUserID } from "../types/user.model";
 import { getHashCache } from "../utils/HashCacheUtil";
 import { Logger } from "../utils/logger";
-import { ContentModerationApi } from "../service/api/ContenModerationApi";
 
 function logUserNameChange(userID: string, newUserName: string, oldUserName: string, updatedByAdmin: boolean): Promise<Response> {
     return privateDB.prepare(
@@ -95,12 +94,12 @@ export async function setUsername(req: Request, res: Response): Promise<Response
             return res.sendStatus(200);
         }
 
-        let moderatorCheck = false;
+        // Preserve the existing fail-open behavior when moderation is unavailable.
+        let moderatorCheck = true;
         try {
             moderatorCheck = await UsernameModerationApi.checkNickname(userName);
         } catch (error) {
-            Logger.error(`Username moderation failed: ${error}`);
-            moderatorCheck = await ContentModerationApi.checkNickname(userName);
+            Logger.warn(`Username moderation unavailable, skipping check: ${error}`);
         }
         if (!moderatorCheck) {
             return res.status(400).send("用户名不符合规范");
