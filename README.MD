@@ -63,6 +63,26 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 
 接口、判定标准、原子写入、缓存限制及客户端接入见 [CID 迁移说明](doc/CID-Migration.md)。
 
+## 插件版本更新与发布密钥
+
+- `GET /api/update?channel=stable`：公开查询最新稳定版，无需密钥。
+- `POST /api/update`：发布版本信息，必须携带 `Authorization: Bearer <UPDATE_PUBLISH_KEY>`，且服务端不能处于 `readOnly` 模式。
+
+后端从**进程环境变量**读取 `UPDATE_PUBLISH_KEY`，不从 `config.json` 读取。请设置至少 32 字符、不含空白的专用随机密钥，并在插件 GitHub 仓库的 **Settings → Secrets and variables → Actions → Secrets** 中添加同名 Secret，值必须与后端完全一致。
+
+使用生产 Compose 时，将以下配置加入现有部署使用的环境变量文件，再填入实际密钥：
+
+```dotenv
+# 与插件仓库的 UPDATE_PUBLISH_KEY Secret 一致；留空会禁用版本发布。
+UPDATE_PUBLISH_KEY=
+```
+
+`docker/compose.prod.yml` 已将此变量传入后端容器。环境变量文件通过 Compose 的 `--env-file` 指定，或按 Compose 规则加载项目根目录的 `.env`。修改后需按正常部署流程重新创建后端容器，单纯 `docker restart` 不会加载新的环境变量。直接运行 Node.js 时，需由 shell 或进程管理器设置环境变量，应用不会自动读取 `.env` 文件。
+
+插件仓库还需在 Actions 的 **Variables** 中配置 `UPDATE_SERVER_URL`，填写本后端的 HTTPS 根地址，**不包含 `/api/update`**；发布工作流会自动追加接口路径。密钥缺失、少于 32 字符或包含空白时，POST 返回 `503 publishing_disabled`，公开查询不受影响。密钥仅用于发布，不会进入插件包；不要将真实密钥或包含密钥的环境变量文件提交到 Git。
+
+版本数据通过第 46 号数据库迁移持久化保存。完整请求示例、鉴权和版本防回退规则见 [插件版本更新 API](doc/Extension-Update-API.md)。
+
 # 部署文档
 
 - [分类配置](doc/Category-Configuration.md)：统一分类定义、动作、来源和旧配置迁移。
