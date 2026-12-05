@@ -27,18 +27,8 @@ Current goal: preserve segment API behavior while covering extracted services, m
 
 - `getUserInfo.ts` and `shadowBanUser.ts` now use the current segment, warning, ban, and user schema.
 - `voteOnSponsorTime.ts` now mocks the current `getVideoDetails` path and supplies the current `cid` fixture column; all 51 vote cases run.
-- Username route tests stub moderation for deterministic behavior; the API adapter has separate OpenAI-compatible SSE contract tests.
+- Username route tests exercise local validation, persistence, change logs, administrator locking and private-ID protection without an external review service.
 
 ## External integration notes
 
-- The configured OpenAI-compatible endpoint can be checked explicitly with:
-
-  ```powershell
-  $env:TEST_FILE='UsernameModerationApi.ts'
-  $env:TEST_USERNAME_MODERATION_INTEGRATION='1'
-  npm test
-  ```
-
-  It is not registered in the default suite because the remote service has intermittently returned HTTP 502.
 - The direct Bilibili API cases still require network access.
-- Missing Ali ContentModeration credentials currently produce a startup log message in test mode, but do not fail the suite.

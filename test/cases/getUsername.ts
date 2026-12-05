@@ -1,8 +1,6 @@
 import { getHash } from "../../src/utils/HashCacheUtil";
 import { client } from "../utils/httpClient";
 import assert from "assert";
-import sinon from "sinon";
-import { UsernameModerationApi } from "../../src/service/api/UsernameModerationApi";
 
 // helpers
 const getUsername = (userID: string) => client({
@@ -24,14 +22,6 @@ const userOnePublic = getHash(userOnePrivate);
 const userOneUsername = "getUsername_username";
 
 describe("getUsername test", function() {
-    let moderationStub: sinon.SinonStub;
-
-    before(() => {
-        moderationStub = sinon.stub(UsernameModerationApi, "checkNickname").resolves(true);
-    });
-
-    after(() => moderationStub.restore());
-
     it("Should get back publicUserID if not set", (done) => {
         getUsername(userOnePrivate)
             .then(result => {

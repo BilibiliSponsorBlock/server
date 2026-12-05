@@ -2,8 +2,6 @@ import { db, privateDB } from "../../src/databases/databases";
 import { getHash } from "../../src/utils/HashCacheUtil";
 import assert from "assert";
 import { client } from "../utils/httpClient";
-import sinon from "sinon";
-import { UsernameModerationApi } from "../../src/service/api/UsernameModerationApi";
 import redis from "../../src/service/redis/redis";
 
 const adminPrivateUserID = "testUserId";
@@ -84,13 +82,6 @@ const postSetUserNameAdmin = (userID: string, username: string, adminUserID: str
 });
 
 describe("setUsername", function () {
-    let moderationStub: sinon.SinonStub;
-
-    before(() => {
-        moderationStub = sinon.stub(UsernameModerationApi, "checkNickname").resolves(true);
-    });
-
-    after(() => moderationStub.restore());
     before(async () => {
         await addUsername(getHash(user01PrivateUserID), username01, 0);
         await addUsername(getHash(user02PrivateUserID), username02, 0);

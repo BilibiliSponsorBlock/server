@@ -4,7 +4,6 @@ import assert from "assert";
 import { client } from "../utils/httpClient";
 import { config } from "../../src/config";
 import sinon from "sinon";
-import { UsernameModerationApi } from "../../src/service/api/UsernameModerationApi";
 
 const USERID_LIMIT = 30;
 
@@ -39,8 +38,6 @@ const postSetUserName = (userID: string, username: string) => client({
 });
 
 describe("setUsernamePrivate tests", () => {
-    let moderationStub: sinon.SinonStub;
-
     // add preexisitng usernames
     before(async () => {
         await addUsername(getHash(preExisting_underLimit), preExisting_underLimit, 0);
@@ -50,10 +47,8 @@ describe("setUsernamePrivate tests", () => {
     let minUserIDLengthStub: sinon.SinonStub;
     before(() => {
         minUserIDLengthStub = sinon.stub(config, "minUserIDLength").value(USERID_LIMIT);
-        moderationStub = sinon.stub(UsernameModerationApi, "checkNickname").resolves(true);
     });
     after(() => {
-        moderationStub.restore();
         minUserIDLengthStub.restore();
     });
 

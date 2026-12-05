@@ -26,9 +26,6 @@ addDefaults(config, {
     minReputationToSubmitFiller: 0,
     globalSalt: null,
     mode: "",
-    usernameModerationApiURL: "",
-    usernameModerationApiKey: "",
-    usernameModerationApiModel: "",
     bilibiliApiURL: "https://api.bilibili.com",
     bilibiliFallbackApiURL: "",
     cidReplacement: {

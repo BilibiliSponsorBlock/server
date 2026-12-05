@@ -58,9 +58,6 @@ export interface SBSConfig {
     globalSalt: string;
     adminUserID: string;
     youtubeDataApiKey?: string;
-    usernameModerationApiURL?: string;
-    usernameModerationApiKey?: string;
-    usernameModerationApiModel?: string;
     bilibiliApiURL: string;
     bilibiliFallbackApiURL?: string;
     cidReplacement: { apiProxyURL?: string; cdnFallbackProxyURL?: string; cdnTLSMaxVersion?: "" | "TLSv1.2" | "TLSv1.3"; enabled: boolean; cacheDirectory: string; cacheMaxBytes: number; cacheMaxEntries: number };
