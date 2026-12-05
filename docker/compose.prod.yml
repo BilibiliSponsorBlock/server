@@ -18,6 +18,8 @@ services:
       TZ: Asia/Hong_Kong
       mode: production
       DEPLOYMENT_REGION: overseas
+      # Dedicated Actions publishing credential; empty disables publication.
+      UPDATE_PUBLISH_KEY: ${UPDATE_PUBLISH_KEY:-}
       # Empty environment overrides leave the mounted config.json value in effect.
       bilibiliApiURL: ${BILIBILI_API_URL:-}
       bilibiliFallbackApiURL: ${BILIBILI_FALLBACK_API_URL:-}

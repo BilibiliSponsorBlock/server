@@ -87,7 +87,7 @@ NPM_REGISTRY=https://registry.npmmirror.com
 
 ## 配置主站逻辑发布
 
-以下步骤在主站数据库执行。使用一个数据库的 public/private 两个 schema，默认复制下列 12 张公共表及 private.sponsorTimes。private.config 只保存镜像本地结构版本，不加入复制。已有双库镜像需先使用[数据库切换工具](../scripts/database/cutover.cjs)迁移，具体环境的操作清单单独保留。业务表包含用户标识和封禁信息，复制账号仅授予受信节点。
+以下步骤在主站数据库执行。使用一个数据库的 public/private 两个 schema，默认复制下列 13 张公共表及 private.sponsorTimes。private.config 只保存镜像本地结构版本，不加入复制。已有双库镜像需先使用[数据库切换工具](../scripts/database/cutover.cjs)迁移，具体环境的操作清单单独保留。业务表包含用户标识和封禁信息，复制账号仅授予受信节点。
 
 主站 `postgresql.conf` 示例：
 
@@ -117,17 +117,19 @@ GRANT SELECT ON private."sponsorTimes" TO bsb_repl;
 GRANT SELECT ON TABLE
   "sponsorTimes", "userNames", "categoryVotes", "lockCategories",
   "warnings", "vipUsers", "shadowBannedIPs", "shadowBannedUsers",
-  "userFeatures", "portVideo", "config", "mirrors"
+  "userFeatures", "portVideo", "config", "mirrors", "extensionUpdates"
 TO bsb_repl;
 
 CREATE PUBLICATION bsb_publication FOR TABLE
   "sponsorTimes", "userNames", "categoryVotes", "lockCategories",
   "warnings", "vipUsers", "shadowBannedIPs", "shadowBannedUsers",
-  "userFeatures", "portVideo", "config", "mirrors",
+  "userFeatures", "portVideo", "config", "mirrors", "extensionUpdates",
   private."sponsorTimes";
 ```
 
-主站需先完成当前版本的数据库迁移。发布清单显式列出同步表，新增表需单独加入。PostgreSQL 的复制权限不提供按发布清单隔离不受信账号的能力。
+主站需先完成当前版本的数据库迁移。发布清单显式列出同步表，新增表需单独加入。
+
+插件版本查询依赖第 46 号迁移创建的 `public."extensionUpdates"` 表。已有镜像须先导入新表的 schema-only DDL（不导入数据），再在主站运行 `scripts/database/mirror-publish.sql` 扩展发布和复制账号权限，在镜像运行 `scripts/database/mirror-refresh.sql` 授权读取并刷新订阅。逻辑复制不会自动同步 DDL。PostgreSQL 的复制权限不提供按发布清单隔离不受信账号的能力。
 
 为缺少主键或复制标识索引的发布表设置 `REPLICA IDENTITY FULL`，支持 UPDATE 和 DELETE 同步：
 

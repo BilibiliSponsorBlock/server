@@ -22,6 +22,7 @@ import { getLockCategoriesByHash } from "./routes/getLockCategoriesByHash";
 import { getLockReason } from "./routes/getLockReason";
 import { getPortVideo, getPortVideoByHash, updatePortedSegments } from "./routes/getPortVideo";
 import { getReady } from "./routes/getReady";
+import { getUpdate, postUpdate } from "./routes/update";
 import { getOta, warmOtaConfig } from "./routes/getOta";
 import { getSavedTimeForUser } from "./routes/getSavedTimeForUser";
 import { endpoint as getSearchSegments } from "./routes/getSearchSegments";
@@ -64,6 +65,13 @@ export function createServer(callback: () => void): Server {
     //setup CORS correctly
     router.use(corsMiddleware);
     router.use(loggerMiddleware);
+    // Include parser errors in the update endpoint no-store contract.
+    router.use("/api/update", (req, res, next) => {
+        res.setHeader("Cache-Control", "no-store");
+        delete req.headers["if-none-match"];
+        delete req.headers["if-modified-since"];
+        next();
+    });
     router.use(serviceModeMiddleware);
     router.use("/api/", apiCspMiddleware);
     // router.use(hostHeader);
@@ -147,6 +155,8 @@ function setupRoutes(router: Router, server: Server) {
     router.get("/api/status", (req, res) => getStatus(req, res, server));
     router.get("/api/ready", (req, res) => getReady(req, res, server));
     router.get("/api/ota", getOta);
+    router.get("/api/update", getUpdate);
+    router.post("/api/update", postUpdate);
     router.get("/api/capabilities", getCapabilities);
     router.post("/api/mirror/report", postMirrorReport);
     router.get("/api/mirror/status", getMirrorStatus);
