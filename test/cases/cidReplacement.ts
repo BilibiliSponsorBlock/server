@@ -147,7 +147,7 @@ describe("CID replacement atomic migration", function() {
     const ip = "127.0.0.1" as IPAddress;
     const spec = { service: Service.YouTube, categories: ["sponsor", "selfpromo"] as Category[], actionTypes: [ActionType.Skip, ActionType.Full] };
     let sandbox: SinonSandbox, details: SinonStub, fingerprint: SinonStub;
-    let originalMode: typeof config.mode, originalEnabled: boolean, originalRedis: boolean;
+    let originalReadOnly: boolean, originalEnabled: boolean, originalRedis: boolean;
     let originalDirectory: string;
     const metadata = (cid = newCid) => ({ videoId: videoID, authorId: "1", authorName: "test", title: "test", published: 1,
         page: [{ cid, page: 1, duration: 300, part: "test" }] });
@@ -174,7 +174,7 @@ describe("CID replacement atomic migration", function() {
         await invalidateSegmentCaches({ videoID });
     }
     beforeEach(async () => {
-        originalMode = config.mode; originalEnabled = config.cidReplacement.enabled; originalRedis = config.redis.enabled;
+        originalReadOnly = config.readOnly; originalEnabled = config.cidReplacement.enabled; originalRedis = config.redis.enabled;
         originalDirectory = config.cidReplacement.cacheDirectory;
         config.cidReplacement.cacheDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "bsb-cid-migration-test-"));
         config.cidReplacement.enabled = true;
@@ -193,7 +193,7 @@ describe("CID replacement atomic migration", function() {
             VALUES (?, ?, ?, 111, 'YouTube')`, [videoID, oldCid, getHash(ip + config.globalSalt)]);
     });
     afterEach(async () => {
-        config.mode = originalMode; config.cidReplacement.enabled = originalEnabled; config.redis.enabled = originalRedis;
+        config.readOnly = originalReadOnly; config.cidReplacement.enabled = originalEnabled; config.redis.enabled = originalRedis;
         sandbox.restore();
         await clear();
         getCidDiskCache().close();
@@ -574,7 +574,7 @@ describe("CID replacement atomic migration", function() {
     it("honours disabled and read-only service modes", async () => {
         config.cidReplacement.enabled = false;
         assert.strictEqual((await client.post("/api/cidReplacement", report, { validateStatus: () => true })).status, 503);
-        config.cidReplacement.enabled = true; config.mode = "mirror";
+        config.cidReplacement.enabled = true; config.readOnly = true;
         assert.strictEqual((await client.post("/api/cidReplacement", report)).status, 405);
         assert.strictEqual(details.callCount, 0);
     });

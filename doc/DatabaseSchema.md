@@ -204,7 +204,7 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 ### segment_daily_stats
 
 Private schema version 16 adds daily skip collection. This table is not part of
-public exports or mirror replication. See [Daily skip collection](doc/Daily-Skip-Stats.md)
+public exports. See [Daily skip collection](doc/Daily-Skip-Stats.md)
 for counting, transaction and retention rules.
 
 | Name | Type | Description |

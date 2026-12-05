@@ -20,7 +20,7 @@ describe("PostgreSQL schema layout", () => {
             assert.strictEqual(main.db, secret.db);
             assert.strictEqual(main.schema, "public");
             assert.strictEqual(secret.schema, "private");
-            assert.strictEqual(main.value, "45");
+            assert.strictEqual(main.value, "47");
             assert.strictEqual(secret.value, "17");
         });
         await Promise.all(queries);
@@ -124,6 +124,37 @@ describe("PostgreSQL migration startup checks", function() {
             await connection.init(true);
             assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "17");
         } finally { await connection.close(); }
+    });
+
+    it("removes legacy mirror state while preserving unrelated configuration", async () => {
+        const connection = await fixtures.connect();
+        try {
+            await connection.query("CREATE TABLE public.config (key text PRIMARY KEY, value text)");
+            await connection.query("INSERT INTO public.config VALUES ('version', '43'), ('mirrorHeartbeat', '123'), ('retained', 'value')");
+            await connection.query(fs.readFileSync("databases/_upgrade_sponsorTimes_44.sql", "utf8"));
+            await connection.query(`INSERT INTO public.mirrors ("mirrorId", "url", "publicKey", "createdAt")
+                VALUES ('legacy', 'https://legacy.example.invalid', 'legacy-key', 1)`);
+            await connection.query("UPDATE public.config SET value = '46' WHERE key = 'version'");
+            await connection.query("CREATE TABLE private.config (key text PRIMARY KEY, value text)");
+            await connection.query("INSERT INTO private.config VALUES ('version', '17')");
+            await connection.query("SET search_path TO private");
+
+            // The migration targets public explicitly and is safe to repeat.
+            for (let attempt = 0; attempt < 2; attempt++) {
+                await connection.query(fs.readFileSync("databases/_upgrade_sponsorTimes_47.sql", "utf8"));
+                assert.strictEqual((await connection.query("SELECT to_regclass('public.mirrors') AS name")).rows[0].name, null);
+                assert.deepStrictEqual((await connection.query("SELECT key, value FROM public.config ORDER BY key")).rows, [
+                    { key: "retained", value: "value" },
+                    { key: "version", value: "47" },
+                ]);
+                assert.strictEqual((await connection.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "17");
+            }
+        } finally {
+            await connection.query("ROLLBACK");
+            await connection.query("RESET search_path");
+            await connection.query("DROP TABLE IF EXISTS public.mirrors, public.config");
+            connection.release();
+        }
     });
 
     it("upgrades an existing private v15 database without changing votes and restarts safely", async () => {

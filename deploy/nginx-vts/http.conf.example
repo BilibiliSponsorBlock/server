@@ -16,6 +16,6 @@ map $request_uri $bsb_vts_api_total {
 map "$request_method:$request_uri" $bsb_vts_api_kind {
     default "";
     ~^OPTIONS:/api(?:/|\?|$) preflight;
-    ~^[A-Z]+:/api/(?:ready|status|capabilities|mirror/(?:status|report))(?:/|\?|$) monitoring;
+    ~^[A-Z]+:/api/(?:ready|status|capabilities)(?:/|\?|$) monitoring;
     ~^[A-Z]+:/api(?:/|\?|$) business;
 }

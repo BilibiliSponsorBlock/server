@@ -23,7 +23,7 @@ server {
         proxy_set_header Connection "";
         proxy_set_header Host $host;
         # This example assumes clients connect directly to this Nginx.
-        # An upstream CDN / trusted mirror requires an explicit real-IP policy.
+        # An upstream CDN requires an explicit real-IP policy.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;

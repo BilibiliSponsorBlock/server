@@ -80,14 +80,12 @@ async function verify(source, sourceSchema, target, targetSchema) {
 async function main() {
     const [mode, ...args] = process.argv.slice(2);
     if (mode === 'verify' && args.length === 4) return verify(...args);
-    if (!['merge', 'rollback', 'mirror-schema'].includes(mode) || args.length !== (mode === 'mirror-schema' ? 3 : 4)) {
-        throw new Error('Usage: cutover.cjs merge PRIVATE_DUMP TARGET_DB STAGE_DB OWNER | rollback SOURCE_DB NEW_PRIVATE_DB STAGE_DB OWNER | mirror-schema SOURCE_DB MIRROR_DB OWNER | verify SOURCE_DB SOURCE_SCHEMA TARGET_DB TARGET_SCHEMA');
+    if (!['merge', 'rollback'].includes(mode) || args.length !== 4) {
+        throw new Error('Usage: cutover.cjs merge PRIVATE_DUMP TARGET_DB STAGE_DB OWNER | rollback SOURCE_DB NEW_PRIVATE_DB STAGE_DB OWNER | verify SOURCE_DB SOURCE_SCHEMA TARGET_DB TARGET_SCHEMA');
     }
-    const [source, target] = args;
-    const stage = mode === 'mirror-schema' ? null : args[2];
-    const owner = args[mode === 'mirror-schema' ? 2 : 3];
-    [target, owner, ...(stage ? [stage] : [])].forEach(ident);
-    if (stage && !stage.startsWith('bsb_cutover_')) throw new Error('STAGE_DB must start with bsb_cutover_');
+    const [source, target, stage, owner] = args;
+    [target, owner, stage].forEach(ident);
+    if (!stage.startsWith('bsb_cutover_')) throw new Error('STAGE_DB must start with bsb_cutover_');
     if (new Set([source, target, stage]).size !== 3) throw new Error('Source, target and staging must be different');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsb-cutover-'));
     const archive = path.join(dir, 'schema.dump');
@@ -118,16 +116,6 @@ async function main() {
             await withDB(target, (c) => c.query('DROP SCHEMA public')); // Fresh target only.
             restore(archive, target, owner);
             await verify(source, 'private', target, 'public');
-        } else {
-            // Copy DDL and its version only; private business replication is sponsorTimes alone.
-            const version = await withDB(source, async (c) =>
-                (await c.query("SELECT value FROM private.config WHERE key='version'")).rows[0]?.value);
-            if (!/^\d+$/.test(version || '')) throw new Error('Missing or invalid private schema version');
-            await absent(target, 'private');
-            dump(source, 'private', archive, true);
-            restore(archive, target, owner);
-            await withDB(target, (c) => c.query("INSERT INTO private.config (key,value) VALUES ('version',$1)", [version]));
-            console.log('Mirror private schema created. Copy subscribed tables before starting the app.');
         }
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });

@@ -2,7 +2,7 @@
 
 `GET /api/contributionStats?publicUserID=<64 lowercase hex characters>&year=2026`
 
-Primary only. Enable explicitly with `contributionStats.enabled=true` and an ISO `contributionStats.collectionStartedAt` timestamp describing the actual beginning of continuous collection. Defaults are disabled/null. Missing configuration and read-only/mirror roles return 503, not fabricated zeroes. Do not set the timestamp to an earlier date to manufacture history.
+Primary only. Enable explicitly with `contributionStats.enabled=true` and an ISO `contributionStats.collectionStartedAt` timestamp describing the actual beginning of continuous collection. Defaults are disabled/null. Missing configuration and read-only instances return 503, not fabricated zeroes. Do not set the timestamp to an earlier date to manufacture history.
 
 The versioned response (`apiVersion: 1`) contains `todaySubmissions` independently of the selected calendar year, a year of sparse submission counts, 90 calendar days of skips and saved milliseconds, and seven days of category totals. Dates use Asia/Shanghai. `generatedAt` is the snapshot generation time; `today`, `detailStart`, `collectionStartedAt`, `submissionBasis` and daily `status` describe coverage. Before collection starts, values are null. The first date and today are partial. Missing rows inside configured coverage are zero. The requested public-user dashboard also returns `topSegments.bySkips` and `topSegments.bySavedMs`: separately ranked seven-day Top 10 lists. Each includes UUID, video ID, CID, current segment range/category and period skip/saved-ms totals. Stored videoInfo metadata supplies the title and part number in one bounded lookup; missing metadata returns null, never an assumed first part. Viewer identity and private user tokens are never returned.
 
@@ -24,7 +24,7 @@ Successful responses use the generic `src/utils/cacheHeaders.ts` helper:
 
 Here remaining is the number of seconds until the original five-minute window ends, calculated after the query. It is not reset to 300 on a cache hit. Browser and edge caches therefore cannot add another full window to old data. If a query crosses the boundary, return its result with no-store. Validation errors, unavailable configuration, 429 and 503 responses receive `Cache-Control: no-store`. The route bypasses the unrelated segment ETag middleware.
 
-This is not the long-term aggregation and retention worker. No rows are deleted. Before retention is enabled, publish durable per-user daily aggregates and prove those survive source expiry. Keep private segment details excluded from bulk public exports/replication. The mirror Nginx example now routes GET/HEAD contributionStats to primary. Applying it to the actual mirror remains part of deployment.
+This is not the long-term aggregation and retention worker. No rows are deleted. Before retention is enabled, publish durable per-user daily aggregates and prove those survive source expiry. Keep private segment details excluded from bulk public exports.
 
 ## Shared HTTP caches
 
@@ -59,7 +59,7 @@ The feature remains disabled by default. A release must use the normal CI image 
 
 - Verify migration 17 and the contributor/service/date index are valid. For a large populated table, the same named index may be created CONCURRENTLY before application restart; inspect `pg_index.indisvalid` before proceeding. Migration 17 uses IF NOT EXISTS and preserves all collected data. Do not treat an existing invalid index as success.
 - Set contributionStats.enabled and a timezone-qualified, nonfuture collectionStartedAt from the actual collection rollout record. Do not infer an earlier start from lifetime counters. Keep the existing Redis disableOfflineQueue=true configuration so store failure rejects rather than waiting indefinitely.
-- Apply the mirror primary routing rule and the CF rule extension above. Confirm the new endpoint on primary and mirror with the same public ID/year, and ensure another ID/year cannot hit the wrong edge response.
+- Apply the shared-cache rules above. Confirm the endpoint with a public ID/year, and ensure another ID/year cannot hit the wrong edge response.
 - Validate first-day partial coverage, an empty user, a heavy contributor, metadata missing a part number, both Top 10 orders, and HTTP error no-store headers against the deployed image.
 - Observe origin readiness, core skip/query latency, DB pool waits and statistics 429/503 rates under natural traffic. Do not generate production skip reports as a load test.
 - Roll back the application image or disable contributionStats if origin pressure is excessive. Keep schema 17 and all collected rows. Edge responses can remain visible only until their current five-minute deadline; explicitly purge the endpoint if immediate disappearance is required.
@@ -75,7 +75,7 @@ The versioned response contains today/timezone/generatedAt/collectionStartedAt, 
 
 Totals exclude active and archived shadow-hidden segments, while preserving other recorded skips including removed segments. Contributors counts owners with positive skip counts today. Public rankings filter current hidden, shadow-hidden and low-vote segments; saved ranking additionally checks skip action and ownership/service. The submission ranking counts retained current public submissions within today's Beijing midnight-to-snapshot range. No per-viewer identity is collected. No retention or deletion is introduced.
 
-The mirror example routes this endpoint to primary, and the endpoint bypasses the segment ETag middleware. Deployment must additionally bypass inherited Nginx caches that ignore origin TTLs, and extend the existing CF eligibility rules while honoring no-store and the origin deadline. Neither live gateway nor CF configuration is changed by this local implementation.
+The endpoint bypasses the segment ETag middleware. Deployment must additionally bypass inherited Nginx caches that ignore origin TTLs, and extend the existing CF eligibility rules while honoring no-store and the origin deadline. Neither live gateway nor CF configuration is changed by this local implementation.
 
 ## Lifetime and submission feedback
 

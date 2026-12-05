@@ -7,8 +7,6 @@ import { getCommit } from "./utils/getCommit";
 import { connectionPromise } from "./service/redis/redis";
 import redis from "./service/redis/redis";
 import { Server } from "http";
-import { getServiceRole } from "./utils/serviceMode";
-import { stopMirrorStatusReporter } from "./service/mirrorStatus";
 import { getCidDiskCache } from "./service/cid/cidDiskCache";
 
 let server: Server | undefined;
@@ -25,7 +23,6 @@ async function shutdown(reason: string, exitCode: number): Promise<void> {
     if (server) {
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-    stopMirrorStatusReporter();
     await redis.quit().catch((error) => Logger.error(error));
 
     clearTimeout(forceExit);
@@ -47,7 +44,6 @@ process.on("SIGINT", () => void shutdown("SIGINT", 0));
 async function init() {
     Logger.info("Service mode configured", {
         mode: config.mode,
-        role: getServiceRole(config.mode),
         readOnly: config.readOnly,
         cronsEnabled: config.crons?.enabled === true,
         databaseExportEnabled: config.dumpDatabase?.enabled === true,

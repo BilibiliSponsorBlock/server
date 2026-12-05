@@ -165,7 +165,7 @@ describe("community statistics", () => {
             const r=await read(); assert.equal(r.status,503);assert.equal(r.headers["cache-control"],"no-store");
         }
     });
-    it("keeps mirror roles unavailable",async () => {
+    it("keeps statistics unavailable when read-only is enabled",async () => {
         const before=config.readOnly;config.readOnly=true;
         try {assert.equal((await read()).status,503);} finally {config.readOnly=before;}
     });

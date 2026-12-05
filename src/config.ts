@@ -1,7 +1,7 @@
 import fs from "fs";
 import { SBSConfig } from "./types/config.model";
 import packageJson from "../package.json";
-import { applyServiceMode } from "./utils/serviceMode";
+import { validateServiceMode } from "./utils/serviceMode";
 import { resolveCategories } from "./config/categoryDefinitions";
 
 const isTestMode = process.env.npm_lifecycle_script === packageJson.scripts.test;
@@ -26,33 +26,6 @@ addDefaults(config, {
     minReputationToSubmitFiller: 0,
     globalSalt: null,
     mode: "",
-    mirror: {
-        maxStalenessSeconds: 300,
-    },
-    mirrorStatus: {
-        reporter: {
-            enabled: false,
-            mirrorId: "",
-            privateKey: "",
-            collectors: [],
-            subscriptionName: "",
-            intervalSeconds: 60,
-            egressLimitMbps: null,
-            nginxVts: {
-                enabled: false,
-                url: "http://127.0.0.1:9913/vts/format/json",
-                socketPath: "",
-            },
-        },
-        collector: {
-            enabled: false,
-            reportTtlSeconds: 180,
-            sequenceTtlSeconds: 300,
-            clockSkewSeconds: 120,
-            maxBodyBytes: 16384,
-            rateLimitPerMinute: 10,
-        },
-    },
     neuralBlockURL: null,
     usernameModerationApiURL: "",
     usernameModerationApiKey: "",
@@ -212,7 +185,7 @@ config.categories = resolveCategories(config);
 // Compatibility snapshots for integrations still reading the legacy fields.
 config.categoryList = Object.keys(config.categories).filter((name) => config.categories[name].enabled);
 config.categorySupport = Object.fromEntries(Object.entries(config.categories).map(([name, definition]) => [name, [...definition.actions]]));
-applyServiceMode(config);
+validateServiceMode(config.mode);
 
 // Add defaults
 function addDefaults(config: Record<string, any>, defaults: Record<string, any>) {
@@ -251,12 +224,6 @@ function migrate(config: SBSConfig) {
         config.postgres.enabled = true;
     }
 
-    if (typeof config.mirrorStatus?.reporter?.collectors === "string") {
-        config.mirrorStatus.reporter.collectors = (config.mirrorStatus.reporter.collectors as unknown as string)
-            .split(",")
-            .map((collector) => collector.trim())
-            .filter(Boolean);
-    }
 }
 
 function loadFromEnv(config: SBSConfig, prefix = "") {

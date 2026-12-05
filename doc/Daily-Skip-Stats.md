@@ -32,8 +32,8 @@ The collector snapshots ownership and metadata without a cascading foreign key t
 Ownership is assumed to be fixed for a segment UUID. Any future
 reassignment feature must explicitly handle this assumption.
 
-The table is absent from the repository's explicit mirror publication and public
-export lists. It must remain excluded from them. No viewer IDs, IP addresses,
+The table is absent from the repository's public export lists. It must remain
+excluded from them. No viewer IDs, IP addresses,
 client event timestamps or per-view logs are stored.
 
 ## Counting rules

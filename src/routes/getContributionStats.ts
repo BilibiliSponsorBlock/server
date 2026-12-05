@@ -9,7 +9,6 @@ import { contributionStatsKey } from "../service/redis/redisKeys";
 import { config } from "../config";
 import { db } from "../databases/databases";
 import { withTransaction } from "../databases/transaction";
-import { isMirrorMode } from "../utils/serviceMode";
 
 const DAY = 86400000;
 export const contributionDate = (time: number): string => new Date(time + 8 * 3600000).toISOString().slice(0, 10);
@@ -189,7 +188,6 @@ async function readStats(user: string, year: number, now: number, startedAt: str
 export function contributionStatsAvailable(): boolean {
     const settings = config.contributionStats;
     return !(
-        isMirrorMode(config.mode) ||
         config.readOnly ||
         settings?.enabled !== true ||
         typeof settings.collectionStartedAt !== "string" ||

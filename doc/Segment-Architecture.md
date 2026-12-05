@@ -35,7 +35,7 @@ Responses that can differ by requester IP must not be stored in a shared CDN cac
 
 If ETag validation cannot read its cache, the request continues through the normal query. It must not return a 304 without validation, or turn a cache outage into a query failure. Failures in the actual database query still return an error.
 
-Candidate, segment-group and hash-label caches each expire after five minutes. Writes still invalidate caches immediately, but an in-flight read may briefly restore old data. Redis expiry and a five-minute process-local cache limit provide eventual convergence, including on mirrors with independent Redis instances. Cache layers and CDN freshness windows can add together; five minutes is a per-layer TTL, not an end-to-end freshness guarantee. Existing keys keep their previous TTL until replaced or expired.
+Candidate, segment-group and hash-label caches each expire after five minutes. Writes still invalidate caches immediately, but an in-flight read may briefly restore old data. Redis expiry and a five-minute process-local cache limit provide eventual convergence. Cache layers and CDN freshness windows can add together; five minutes is a per-layer TTL, not an end-to-end freshness guarantee. Existing keys keep their previous TTL until replaced or expired.
 
 ## Submission flow
 
@@ -59,7 +59,7 @@ Submission forwards an exact duplicate full-video segment to `voteService.ts`; i
 
 Each vote transaction locks its segment row with `FOR UPDATE`, rereads the segment and previous vote from the primary, then writes through the same connection. This serializes votes on a segment even if the Redis lock expires. Ordinary vote details, public score changes and VIP approval, visibility and duration updates commit together. Category totals, private category votes, the submitter baseline and the segment category also commit together.
 
-Permission prechecks and remote video lookups run before the transaction. Cache invalidation and the background duration check run after commit. A cache invalidation failure is logged and does not turn a committed write into an HTTP failure. Mirrors and caches retain eventual consistency.
+Permission prechecks and remote video lookups run before the transaction. Cache invalidation and the background duration check run after commit. A cache invalidation failure is logged and does not turn a committed write into an HTTP failure. Caches retain eventual consistency.
 
 `withTransaction` supplies a small query executor to participating repository functions. Those functions use explicitly qualified schema names. Every database operation inside the callback must use that executor; calling the default database adapters would use another connection. Individual statements are not retried inside a transaction. Errors propagate to roll back the whole transaction.
 

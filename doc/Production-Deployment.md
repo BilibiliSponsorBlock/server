@@ -47,20 +47,26 @@ openssl rand -hex 32
 | `globalSalt` | 使用生成的随机值；部署更新时保持不变 |
 | `adminUserID` | 管理员的哈希用户 ID；未配置时留空 |
 
-[主站配置示例](../deploy/primary/config.json.example)启用业务定时任务，默认关闭数据库导出和镜像状态上报。配置文件必须是合法 JSON。
+[主站配置示例](../deploy/primary/config.json.example)启用业务定时任务，默认关闭数据库导出。配置文件必须是合法 JSON。
 
 首次安装空库会初始化两个 schema，后续启动执行结构升级。已有双库部署必须先使用[数据库切换工具](../scripts/database/cutover.cjs)完成迁移，并在内部操作清单中明确切换与回退步骤，不能直接升级镜像并删除旧配置。迁移后设置 `createDatabaseIfNotExist=false`。
 
+## 升级旧版镜像节点配置
+
+本版本已移除 `mirror` / `community-mirror` 角色、节点状态接口和心跳任务。旧角色配置会在启动时被拒绝；不要仅修改 `mode` 就把原只读副本当作主站部署。通用 `readOnly` 和 PostgreSQL 只读连接配置仍保留。
+
+公共库第 47 号迁移删除 `public.mirrors` 注册表和 `public.config` 中的 `mirrorHeartbeat`，保留其他业务数据。历史第 44 号建表迁移保留，以便既有数据库按顺序升级。部署前保留这些已废弃数据的备份，以支持旧版本回滚。应用升级不会替部署环境删除已有 PostgreSQL 订阅、复制槽或 Nginx 分流规则，这些设施需在确认无使用方后单独退役。
+
 ## B 站 API 出口
 
-主站和镜像使用相同的 Node 服务代码。`mode` 控制读写角色，B 站 API 的访问入口由下列配置独立控制，普通视频信息请求使用这两个字段，CID 迁移未配置专属代理时也复用它们：
+B 站 API 的访问入口由下列配置控制，普通视频信息请求使用这两个字段，CID 迁移未配置专属代理时也复用它们：
 
 | 配置项 | 行为 |
 | --- | --- |
 | `bilibiliApiURL` | 首选 API 基础地址，既可以是官方地址，也可以是已部署的内网中继 |
 | `bilibiliFallbackApiURL` | 首选请求失败后尝试的备用基础地址；空字符串表示没有备用入口 |
 
-主站配置示例使用镜像机器上的内网中继作为唯一 B 站 API 入口。部署时必须将 `BILIBILI_RELAY_HOST` 替换为已部署中继的实际内网地址，备用入口留空，避免先从主站直连失败再 fallback：
+主站配置示例使用内网中继作为唯一 B 站 API 入口。部署时必须将 `BILIBILI_RELAY_HOST` 替换为已部署中继的实际内网地址，备用入口留空，避免先从主站直连失败再 fallback：
 
 ```json
 {
@@ -70,19 +76,19 @@ openssl rand -hex 32
 }
 ```
 
-镜像能直连 B 站时使用：
+服务能直连 B 站时使用：
 
 ```json
 {
-  "mode": "mirror",
+  "mode": "production",
   "bilibiliApiURL": "https://api.bilibili.com",
   "bilibiliFallbackApiURL": ""
 }
 ```
 
-Node 服务的 fallback 是出站请求的备用选择；现有中继由镜像机器上的 Nginx 转发到 B 站，不是镜像的片段查询接口。仅设置 `mode: mirror` 不会自动开启代理接口。基础地址后由代码附加普通视频信息的 `/x/web-interface/view`，或 CID 迁移的 `/x/player/pagelist`、`/x/player/videoshot`，不要填写视频页或本项目的 `/api` 地址。预览拼图与二进制时间索引仍从校验过的 B 站 CDN 地址读取。
+Node 服务的 fallback 是出站请求的备用选择；中继由独立的 Nginx 转发到 B 站。基础地址后由代码附加普通视频信息的 `/x/web-interface/view`，或 CID 迁移的 `/x/player/pagelist`、`/x/player/videoshot`，不要填写视频页或本项目的 `/api` 地址。预览拼图与二进制时间索引仍从校验过的 B 站 CDN 地址读取。
 
-两套 Compose 都支持 `BILIBILI_API_URL` / `BILIBILI_FALLBACK_API_URL` 环境变量；非空值覆盖 `config.json`，未设置或为空时保留文件配置，再使用应用默认值。若原来在文件中设置过备用入口，要禁用它需在文件中改为空字符串，空环境变量不会清除已有配置。只配置中继且备用为空时，中继失败即返回失败，不会自动尝试官方地址。
+生产 Compose 支持 `BILIBILI_API_URL` / `BILIBILI_FALLBACK_API_URL` 环境变量；非空值覆盖 `config.json`，未设置或为空时保留文件配置，再使用应用默认值。若原来在文件中设置过备用入口，要禁用它需在文件中改为空字符串，空环境变量不会清除已有配置。只配置中继且备用为空时，中继失败即返回失败，不会自动尝试官方地址。
 
 更新已有部署时，同时核对配置文件和实际使用的 Compose 环境文件：移除或修改将 `BILIBILI_API_URL` 指向官方地址的旧覆盖值，并将配置文件中的 `bilibiliFallbackApiURL` 清空。容器启动后核对生效配置，确保首选为中继、备用为空；不能仅凭仓库示例判断线上出口。未启用 CID 专属代理时，视频信息及 CID 预览清单共用这组配置，CDN 文件下载不受影响。运行配置变更也须随提交通过正常 CI/CD，再部署对应产物。
 
@@ -90,7 +96,7 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 ## CI 产物部署
 
-应用代码、Dockerfile、Compose 和运行配置的变更均按以下顺序上线：提交并推送到 `master`，等待 `Build and publish server` 工作流的检查和镜像构建全部成功，再部署该提交对应的 CI 产物。主站与官方镜像使用同一份已核验产物，不在本机或服务器重新构建生产镜像。
+应用代码、Dockerfile、Compose 和运行配置的变更均按以下顺序上线：提交并推送到 `master`，等待 `Build and publish server` 工作流的检查和镜像构建全部成功，再部署该提交对应的 CI 产物。主站使用已核验产物，不在本机或服务器重新构建生产镜像。
 
 工作流定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。推送 `master` 或在该分支手动触发会执行检查并发布；PR 和其他分支的手动运行只检查。检查使用 Node.js 22、PostgreSQL 16、Redis 7，并运行 `npm run lint` 和 `npm test`，任何失败都会阻止发布。
 
@@ -111,7 +117,7 @@ services:
 
 复用当前部署的 project、环境文件和全部 Compose 文件，再追加本次 override。先执行 `config --quiet`，然后执行 `up -d --no-build --no-deps server`。保持现有 `EXPORT_PATH` 和挂载，不为更新版本切换到空导出目录。使用 host 网络的应用可通过回环地址连接主站 Mihomo。
 
-镜像节点若无法直接拉取产物，可原样传输已核验的 CI 镜像；导入后再比较内容 ID、全部 RootFS 层和 OCI revision。传输不能用重新构建替代。CI 尚未成功或产物不可用时，不进入应用切换。
+部署机器若无法直接拉取产物，可原样传输已核验的 CI 镜像；导入后再比较内容 ID、全部 RootFS 层和 OCI revision。传输不能用重新构建替代。CI 尚未成功或产物不可用时，不进入应用切换。
 
 健康检查示例：
 
@@ -121,11 +127,11 @@ curl --fail http://127.0.0.1:9876/api/ready
 curl --fail http://127.0.0.1:9876/api/capabilities
 ```
 
-同时核对实际运行版本、重启计数、关键接口、角色和复制心跳。主站保持可写，镜像保持只读；CID 迁移需验证 VIP 鉴权、真实上游请求及状态查询。失败时恢复旧配置和旧 CI 产物，不回退已产生的业务数据。
+同时核对实际运行版本、重启计数和关键接口。主站保持可写；CID 迁移需验证 VIP 鉴权、真实上游请求及状态查询。失败时恢复旧配置和旧 CI 产物，不回退已产生的业务数据。
 
 旧版 `scripts/deploy-production.sh` 会自行构建镜像，不能直接用于上述生产发布。服务器上的配置、产物核验、切换及回滚记录保存在受限的 `.deploy/` 或内部发布目录，公开提交只保留通用说明。完整流程见 [服务迁移与升级](Service-Migration-and-Upgrade-Workflow.md)。
 
-反向代理可参考 [Nginx 配置示例](../deploy/primary/nginx.conf.example)。接入镜像所需的数据库复制和请求回源配置见[镜像部署](Mirror-Deployment.md)。
+反向代理可参考 [Nginx 配置示例](../deploy/primary/nginx.conf.example)。
 
 CID 验证的预览特征和临时判定存入独立的 `cid-verification-cache` volume，默认文件内容总量不超过 256 MiB、文件数不超过 4096，过期文件启动时及每小时清理。该缓存可以丢弃，不需要随数据库备份；成功迁移记录保存在 SQL。自定义 `cidReplacement.cacheDirectory` 时同步调整 Compose 挂载目标。缓存目录由单个主站进程使用。
 

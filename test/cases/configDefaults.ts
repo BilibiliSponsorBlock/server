@@ -26,25 +26,23 @@ describe("nested configuration defaults", () => {
         assert.strictEqual(result.bilibiliApiURL, "http://relay.example.test:18080");
         assert.strictEqual(result.bilibiliFallbackApiURL, "");
     });
-    it("uses explicit API environment overrides in both deployment modes", () => {
-        for (const mode of ["production", "mirror"]) {
+    it("uses explicit API environment overrides in supported runtime modes", () => {
+        for (const mode of ["production", "development", "test"]) {
             const result = loadConfig({ mode, bilibiliApiURL: "https://api.bilibili.com" },
                 { bilibiliApiURL: "http://relay.example.test:18080" });
             assert.strictEqual(result.bilibiliApiURL, "http://relay.example.test:18080");
             assert.strictEqual(result.bilibiliFallbackApiURL, "");
         }
     });
-    for (const role of ["primary", "mirror"]) {
-        it(`loads usable Redis defaults from the ${role} deployment example`, () => {
-            const input = JSON.parse(fs.readFileSync(`deploy/${role}/config.json.example`, "utf8"));
-            const result = loadConfig(input);
-            assert.strictEqual(result.redis.expiryTime, 86400);
-            assert.strictEqual(result.redis.maxConnections, 15000);
-            assert.strictEqual(result.redis.clientCacheSize, 2000);
-            assert.strictEqual(result.redis.socket.host, input.redis.socket.host);
-            assert.strictEqual(result.postgres.host, input.postgres.host);
-        });
-    }
+    it("loads usable Redis defaults from the primary deployment example", () => {
+        const input = JSON.parse(fs.readFileSync("deploy/primary/config.json.example", "utf8"));
+        const result = loadConfig(input);
+        assert.strictEqual(result.redis.expiryTime, 86400);
+        assert.strictEqual(result.redis.maxConnections, 15000);
+        assert.strictEqual(result.redis.clientCacheSize, 2000);
+        assert.strictEqual(result.redis.socket.host, input.redis.socket.host);
+        assert.strictEqual(result.postgres.host, input.postgres.host);
+    });
     it("preserves explicit values, arrays and disabled optional configuration", () => {
         const result = loadConfig({ mode: "test", redis: { enabled: false, expiryTime: 10, clientCacheSize: 0 }, categoryList: ["sponsor"], crons: null });
         assert.strictEqual(result.redis.expiryTime, 10);

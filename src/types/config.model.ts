@@ -6,36 +6,7 @@ export type RuntimeMode = ""
     | "development"
     | "test"
     | "production"
-    | "mirror"
-    | "community-mirror"
     | "init-db-and-exit";
-
-export type ServiceRole = "primary" | "mirror" | "community-mirror";
-
-export interface MirrorStatusConfig {
-    reporter: {
-        enabled: boolean;
-        mirrorId: string;
-        privateKey: string;
-        collectors: string[];
-        subscriptionName?: string;
-        intervalSeconds: number;
-        egressLimitMbps: number | null;
-        nginxVts: {
-            enabled: boolean;
-            url: string;
-            socketPath: string;
-        };
-    };
-    collector: {
-        enabled: boolean;
-        reportTtlSeconds: number;
-        sequenceTtlSeconds: number;
-        clockSkewSeconds: number;
-        maxBodyBytes: number;
-        rateLimitPerMinute: number;
-    };
-}
 
 interface RedisConfig extends redis.RedisClientOptions {
     enabled: boolean;
@@ -106,10 +77,6 @@ export interface SBSConfig {
     privateDBSchema: string;
     mode: RuntimeMode;
     readOnly: boolean;
-    mirror: {
-        maxStalenessSeconds: number;
-    };
-    mirrorStatus: MirrorStatusConfig;
     categories: CategoryRegistry;
     /** @deprecated Compatibility snapshot; configure categories instead. */
     categoryList: string[];

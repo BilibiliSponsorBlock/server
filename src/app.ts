@@ -11,7 +11,6 @@ import { cacheMiddleware } from "./middleware/etag";
 import { loggerMiddleware } from "./middleware/logger";
 import { rateLimitMiddleware } from "./middleware/requestRateLimit";
 import { userCounter } from "./middleware/userCounter";
-import { serviceModeMiddleware } from "./middleware/serviceMode";
 import { addUserAsTempVIP } from "./routes/addUserAsTempVIP";
 import { addUserAsVIP } from "./routes/addUserAsVIP";
 import { deleteLockCategoriesEndpoint } from "./routes/deleteLockCategories";
@@ -37,7 +36,6 @@ import { endpoint as getVideoLabels } from "./routes/getVideoLabel";
 import { getVideoLabelsByHash } from "./routes/getVideoLabelByHash";
 import { getViewsForUser } from "./routes/getViewsForUser";
 import { getCapabilities } from "./routes/getCapabilities";
-import { getMirrorStatus, postMirrorReport } from "./routes/mirrorStatus";
 import { postClearCache } from "./routes/postClearCache";
 import { postLockCategories } from "./routes/postLockCategories";
 import { postPortVideo } from "./routes/postPortVideo";
@@ -72,17 +70,10 @@ export function createServer(callback: () => void): Server {
         delete req.headers["if-modified-since"];
         next();
     });
-    router.use(serviceModeMiddleware);
     router.use("/api/", apiCspMiddleware);
     // router.use(hostHeader);
     router.use(cacheMiddleware);
-    router.use(express.json({
-        verify: (req, _res, body) => {
-            if (req.method === "POST" && req.url.split("?", 1)[0] === "/api/mirror/report") {
-                (req as typeof req & { rawBody?: Buffer }).rawBody = Buffer.from(body);
-            }
-        },
-    }));
+    router.use(express.json());
 
     if (config.userCounterURL) router.use(userCounter);
 
@@ -158,8 +149,6 @@ function setupRoutes(router: Router, server: Server) {
     router.get("/api/update", getUpdate);
     router.post("/api/update", postUpdate);
     router.get("/api/capabilities", getCapabilities);
-    router.post("/api/mirror/report", postMirrorReport);
-    router.get("/api/mirror/status", getMirrorStatus);
 
     //submit video to lock categories
     router.post("/api/lockCategories", postLockCategories);

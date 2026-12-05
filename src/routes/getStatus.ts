@@ -5,12 +5,9 @@ import os from "os";
 import redis, { getRedisStats } from "../service/redis/redis";
 import { promiseOrTimeout } from "../utils/promise";
 import { Server } from "http";
-import { getServiceRole } from "../utils/serviceMode";
-import { config } from "../config";
 
 export async function getStatus(req: Request, res: Response, server: Server): Promise<Response> {
     const startTime = Date.now();
-    const role = getServiceRole(config.mode);
     let value = req.params.value as string[] | string;
     value = Array.isArray(value) ? value[0] : value;
     let processTime, redisProcessTime = -1;
@@ -25,19 +22,15 @@ export async function getStatus(req: Request, res: Response, server: Server): Pr
                 Logger.error(`status: SQL query timed out: ${e}`);
                 return -1;
             });
-        let statusRequests: unknown = 0;
-        if (role === "primary") {
-            const redisStartTime = Date.now();
-            const numberRequests = await promiseOrTimeout(redis.increment("statusRequest"), 1000)
-                .then(e => {
-                    redisProcessTime = Date.now() - redisStartTime;
-                    return e;
-                }).catch(e => /* istanbul ignore next */ {
-                    Logger.error(`status: redis increment timed out ${e}`);
-                    return [-1];
-                });
-            statusRequests = numberRequests?.[0];
-        }
+        const redisStartTime = Date.now();
+        const numberRequests = await promiseOrTimeout(redis.increment("statusRequest"), 1000)
+            .then(e => {
+                redisProcessTime = Date.now() - redisStartTime;
+                return e;
+            }).catch(e => /* istanbul ignore next */ {
+                Logger.error(`status: redis increment timed out ${e}`);
+                return [-1];
+            });
 
         const statusValues: Record<string, any> = {
             uptime: process.uptime(),
@@ -48,26 +41,13 @@ export async function getStatus(req: Request, res: Response, server: Server): Pr
             redisProcessTime,
             loadavg: os.loadavg().slice(1), // only return 5 & 15 minute load average
             connections: await new Promise((resolve) => server.getConnections((_, count) => resolve(count))),
-            statusRequests,
+            statusRequests: numberRequests?.[0],
             hostname: os.hostname(),
             postgresStats: db.getStats(),
             postgresPrivateStats: privateDB.getStats(),
             redisStats: getRedisStats(),
-            role,
+            role: "primary",
         };
-        if (role !== "primary") {
-            const mirrorStatusValues: Record<string, unknown> = {
-                uptime: statusValues.uptime,
-                commit: statusValues.commit,
-                db: statusValues.db,
-                startTime: statusValues.startTime,
-                processTime: statusValues.processTime,
-                connections: statusValues.connections,
-                role,
-            };
-            if (value && !Object.prototype.hasOwnProperty.call(mirrorStatusValues, value)) return res.sendStatus(404);
-            return value ? res.send(JSON.stringify(mirrorStatusValues[value])) : res.send(mirrorStatusValues);
-        }
 
         return value ? res.send(JSON.stringify(statusValues[value])) : res.send(statusValues);
     } catch (err) /* istanbul ignore next */ {

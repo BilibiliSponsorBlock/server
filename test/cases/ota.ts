@@ -3,7 +3,6 @@ import sinon from "sinon";
 import { downloadOtaConfig, OtaCache } from "../../src/service/ota";
 import { getOta, warmOtaConfig } from "../../src/routes/getOta";
 import { config } from "../../src/config";
-import { serviceModeMiddleware } from "../../src/middleware/serviceMode";
 import express from "express";
 import { AddressInfo } from "net";
 
@@ -193,11 +192,9 @@ describe("OTA directory proxy", () => {
         }
     });
 
-    it("returns 503 when disabled, and serves cached JSON in mirror mode", async () => {
+    it("returns 503 when disabled, and serves cached JSON when enabled", async () => {
         const enabled = config.ota.enabled;
-        const mode = config.mode;
-        config.mode = "mirror";
-        const app = express(); app.use(serviceModeMiddleware); app.get("/api/ota", getOta);
+        const app = express(); app.get("/api/ota", getOta);
         const server = app.listen(0, "127.0.0.1");
         await new Promise<void>((resolve) => server.once("listening", resolve));
         // Use the original native fetch for local HTTP calls; only GitHub is stubbed.
@@ -213,12 +210,10 @@ describe("OTA directory proxy", () => {
             warmOtaConfig();
             const response = await nativeFetch(`${url  }?url=http://127.0.0.1/private`);
             assert.strictEqual(response.status, 200);
-            assert.strictEqual(response.headers.get("x-bsb-service-role"), "mirror");
             assert.deepStrictEqual(await response.json(), { schemaVersion: 1, configs: { otherConfig: JSON.parse(FILE_TEXT) } });
             assert.strictEqual(fetchStub.callCount, 3);
         } finally {
             config.ota.enabled = enabled;
-            config.mode = mode;
             server.closeAllConnections();
             await new Promise<void>((resolve) => server.close(() => resolve()));
         }

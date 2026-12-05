@@ -35,8 +35,8 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | `config/` | 本地配置样例、PostgreSQL 测试配置、Nodemon 和覆盖率配置 |
 | `databases/` | 数据库建表与升级 SQL |
 | `docker/` | 应用 Dockerfile、生产 Compose、容器入口脚本和本地依赖服务配置 |
-| `containers/` | 备份、错误页、rsync 等辅助镜像 |
-| `deploy/` | 主站、独立镜像的部署配置样例及 Nginx 配置 |
+| `containers/` | 备份、错误页等辅助镜像 |
+| `deploy/` | 主站部署配置样例及 Nginx 配置 |
 | `scripts/` | 运维、数据库迁移和基准测试脚本 |
 | `doc/` | 接口、部署和[数据库结构](doc/DatabaseSchema.md)文档 |
 | `plan/` | 重构与工程化计划 |
@@ -67,8 +67,6 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 
 - [分类配置](doc/Category-Configuration.md)：统一分类定义、动作、来源和旧配置迁移。
 - [主站构建与部署](doc/Production-Deployment.md)：环境依赖、应用配置、构建发布和运行检查。
-- [镜像部署](doc/Mirror-Deployment.md)：网络要求、PostgreSQL 逻辑复制、Redis、Nginx 提交回源和验收。
-- [镜像状态协议](doc/Mirror-Status.md)：可选的节点注册、签名上报和公开状态接口。
 
 
 # 自动构建 Docker 镜像

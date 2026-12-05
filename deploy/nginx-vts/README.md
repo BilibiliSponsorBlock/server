@@ -20,12 +20,12 @@ VTS 在 Nginx 共享内存中累计请求数、状态码、缓存结果和 HTTP 
 | --- | --- |
 | `filterZones.bsb_api_total.api` | 原始路径为 `/api` 或 `/api/…` 的全部请求，包含预检、监控、缓存响应和回源请求 |
 | `filterZones.bsb_api_kind.business` | 排除监控和 OPTIONS 后的 API 请求 |
-| `filterZones.bsb_api_kind.monitoring` | ready、status、capabilities 和镜像状态接口 |
+| `filterZones.bsb_api_kind.monitoring` | ready、status 和 capabilities 接口 |
 | `filterZones.bsb_api_kind.preflight` | API 的 OPTIONS 请求 |
 
 总组与分类组描述同一批请求，不能把它们相加。请求结束时计数；内部回源跳转仍按原始路径归组。固定标签不包含原始 URL、查询参数、客户端 Host、视频 ID 或用户 ID。
 
-只统计抵达这台 Nginx 的请求，CDN 直接响应的请求不包含在内。主站与镜像的入口数量也不能相加当作独立用户请求数，因为回源请求会经过两个入口。
+只统计抵达这台 Nginx 的请求，CDN 直接响应的请求不包含在内。多层代理的入口请求数量不能相加当作独立用户请求数，同一次请求可能经过多个入口。
 
 ## 采样
 
@@ -54,21 +54,6 @@ REVALIDATED 不计入严格 HIT 比例，它表示缓存经过回源验证。HTT
 采样区间内发生 Nginx 重载、重启或计数倒退时，返回 `valid: false`。VTS 的共享计数在平滑重载后保留，完整重启会重置；当前配置不做长期持久化。
 
 ## 构建和升级
-
-### 接入节点上报
-
-将 `mirrorStatus.reporter.nginxVts.enabled` 设为 `true`，上报间隔保持 60 秒。host 网络的应用可直接使用默认回环 URL。
-
-Docker bridge 网络通过 Unix socket 读取统计，保留统计接口的本机访问范围：
-
-1. 将 `tmpfiles.conf.example` 安装到 `/etc/tmpfiles.d/bsb-nginx-vts.conf`，执行 `systemd-tmpfiles --create /etc/tmpfiles.d/bsb-nginx-vts.conf`。
-2. 在 VTS 的 server 中启用 `listen unix:/run/bsb-nginx-vts/status.sock;`，并在统计 location 保留 `allow unix:;`。
-3. 执行 `nginx -t` 和平滑重载，确认 socket 文件存在。
-4. 在应用配置中将 `mirrorStatus.reporter.nginxVts.enabled` 设为 `true`，`socketPath` 设为 `/run/bsb-nginx-vts/status.sock`。URL 保留默认值，连接由 socket 承载。
-
-使用 Unix socket 时，在实际部署的 Compose 中添加只读挂载 `/run/bsb-nginx-vts:/run/bsb-nginx-vts:ro`。官方镜像按[CI 产物部署流程](../../doc/Production-Deployment.md#ci-产物部署)更新。
-
-首次上报只建立采样基准，下一分钟开始携带 QPS。协议字段见 [节点状态上报](../../doc/Mirror-Status.md)。
 
 ### 模块版本
 

@@ -12,7 +12,7 @@ const { config } = require('../../dist/src/config');
 const { Postgres } = require('../../dist/src/databases/Postgres');
 const prefix = `bsb_cutover_${Date.now()}`;
 const owner = process.env.PGUSER;
-const names = { oldMain: `${prefix}_oldmain`, oldPrivate: `${prefix}_oldprivate`, main: `${prefix}_main`, stage: `${prefix}_stage`, restored: `${prefix}_restored`, reverse: `${prefix}_reverse`, rollback: `${prefix}_rollback`, mirror: `${prefix}_mirror` };
+const names = { oldMain: `${prefix}_oldmain`, oldPrivate: `${prefix}_oldprivate`, main: `${prefix}_main`, stage: `${prefix}_stage`, restored: `${prefix}_restored`, reverse: `${prefix}_reverse`, rollback: `${prefix}_rollback` };
 const dir = path.resolve(process.env.LAB_DIR || `/tmp/${prefix}`);
 fs.mkdirSync(dir, { mode: 0o700 });
 fs.writeFileSync(path.join(dir, 'databases.json'), JSON.stringify(names, null, 2));
@@ -24,7 +24,7 @@ function adapter(database, schema, privateTables, readOnly = false, create = tru
 }
 function cutover(...args) { command(process.execPath, [path.join(__dirname, 'cutover.cjs'), ...args]); }
 async function main() {
-    for (const name of [names.oldMain, names.oldPrivate, names.main, names.restored, names.mirror]) await fresh(name, owner);
+    for (const name of [names.oldMain, names.oldPrivate, names.main, names.restored]) await fresh(name, owner);
     const main = adapter(names.oldMain, 'public', false);
     const secret = adapter(names.oldPrivate, 'public', true);
     try {
@@ -109,29 +109,6 @@ async function main() {
     } finally { await rollback.close(); }
     console.log('PASS reverse migration preserves post-cutover writes and next sequence value');
 
-    command('pg_dump', ['-Fc','--exclude-schema=private','-d',names.main,'-f',path.join(dir,'public.dump')]);
-    restore(path.join(dir,'public.dump'),names.mirror,owner);
-    cutover('mirror-schema', names.main, names.mirror, owner);
-    const initialized = adapter(names.mirror,'private',true,true,false);
-    try {
-        await initialized.init();
-        assert.equal((await initialized.prepare('get', "SELECT value FROM config WHERE key='version'")).value, '15');
-        assert.equal(await initialized.prepare('get', "SELECT value FROM config WHERE key='cutover-marker'"), undefined);
-    } finally { await initialized.close(); }
-    // Offline schema/reader test here. Logical replication is exercised separately with wal_level=logical.
-    for (const [schema, privateTables] of [['public',false],['private',true]]) {
-        const reader = adapter(names.mirror,schema,privateTables,true,false);
-        try {
-            await reader.init();
-            await assert.rejects(reader.prepare('run', "DELETE FROM config"), /read-only/);
-            await assert.rejects(reader.prepare('get', "INSERT INTO config VALUES ('reader-write','no') RETURNING *"));
-            await assert.rejects(reader.transaction(async () => {}), /read-only/);
-        } finally { await reader.close(); }
-    }
-    await withDB(names.mirror, c => c.query('DROP TABLE private.config'));
-    const missing = adapter(names.mirror,'private',true,true,false);
-    try { await assert.rejects(missing.init(), /does not exist/); } finally { await missing.close(); }
-    console.log('PASS mirror readonly connections, missing private table fails closed');
     console.log(`Lab retained for inspection: ${dir}`);
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });
