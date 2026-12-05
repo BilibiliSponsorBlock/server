@@ -1,2 +1,0 @@
-# Install as /etc/tmpfiles.d/bsb-nginx-vts.conf for a persistent socket directory.
-d /run/bsb-nginx-vts 0755 root root -

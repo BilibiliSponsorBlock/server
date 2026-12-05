@@ -22,14 +22,6 @@ services:
       - net.core.somaxconn=324000
       - net.ipv4.tcp_max_syn_backlog=3240000
     restart: always
-  newleaf:
-    image: abeltramo/newleaf:latest
-    container_name: newleaf
-    restart: always
-    ports:
-      - 3241:3000
-    volumes:
-      - ./newleaf/configuration.py:/workdir/configuration.py
 
 volumes:
   database-data:

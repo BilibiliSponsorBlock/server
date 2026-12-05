@@ -1,62 +1,11 @@
 import axios from "axios";
 import { config } from "../../config";
 import { VideoDuration } from "../../types/segments.model";
-import { APIVideoData, APIVideoInfo } from "../../types/youtubeApi.model";
-import DiskCache from "../redis/diskCache";
 import { ISODurationRegex, parseISODurationToVideoDuration } from "../../utils/durationUtil";
 import { Logger } from "../../utils/logger";
 
 export class YouTubeAPI {
     static ytbTimeRegex = new RegExp(`"duration: ?(${ISODurationRegex.source}|no result)"`);
-
-    static async listVideos(videoID: string, ignoreCache = false): Promise<APIVideoInfo> {
-        if (!videoID || videoID.length !== 11 || videoID.includes(".")) {
-            return { err: "Invalid video ID" };
-        }
-
-        const cacheKey = `yt.newleaf.video.${videoID}`;
-        if (!ignoreCache) {
-            try {
-                const data = await DiskCache.get(cacheKey);
-
-                if (data) {
-                    Logger.debug(`YouTube API: cache used for video information: ${videoID}`);
-                    return { err: null, data: data as APIVideoData };
-                }
-            } catch (err) {
-                return { err: err as string | boolean, data: null };
-            }
-        }
-
-        if (!config.newLeafURLs || config.newLeafURLs.length <= 0) return { err: "NewLeaf URL not found", data: null };
-
-        try {
-            const result = await axios.get(
-                `${config.newLeafURLs[Math.floor(Math.random() * config.newLeafURLs.length)]}/api/v1/videos/${videoID}`,
-                {
-                    timeout: 3500,
-                }
-            );
-
-            if (result.status === 200) {
-                const data = result.data;
-                if (data.error) {
-                    Logger.warn(`NewLeaf API Error for ${videoID}: ${data.error}`);
-                    return { err: data.error, data: null };
-                }
-                const apiResult = data as APIVideoData;
-                DiskCache.set(cacheKey, apiResult)
-                    .then(() => Logger.debug(`YouTube API: video information cache set for: ${videoID}`))
-                    .catch((err: any) => Logger.warn(err));
-
-                return { err: false, data: apiResult };
-            } else {
-                return { err: result.statusText, data: null };
-            }
-        } catch (err) {
-            return { err: err as string | boolean, data: null };
-        }
-    }
 
     /**
      * use YouTube Data API to get video information via shield.io

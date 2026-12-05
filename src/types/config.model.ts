@@ -57,9 +57,7 @@ export interface SBSConfig {
     mockPort?: number;
     globalSalt: string;
     adminUserID: string;
-    newLeafURLs?: string[];
     youtubeDataApiKey?: string;
-    neuralBlockURL?: string;
     ContentCheckApiKey?: string;
     ContentCheckApiSecret?: string;
     usernameModerationApiURL?: string;

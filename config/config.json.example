@@ -5,8 +5,6 @@
     "ota": { "enabled": false }, // Enable /api/ota on the HTTPS API
     "globalSalt": "[global salt (pepper) that is added to every ip before hashing to make it even harder for someone to decode the ip]",
     "adminUserID": "[the hashed id of the user who can perform admin actions]",
-    "newLeafURLs": ["http://localhost:3241"],
-    "neuralBlockURL": null, // URL to check submissions against neural block. Ex. https://ai.neuralblock.app
     "userCounterURL": null, // For user counting. URL to instance of https://github.com/ajayyy/PrivacyUserCount
     "bilibiliApiURL": "https://api.bilibili.com",
     "cidReplacement": {

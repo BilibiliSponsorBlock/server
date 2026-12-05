@@ -26,7 +26,6 @@ addDefaults(config, {
     minReputationToSubmitFiller: 0,
     globalSalt: null,
     mode: "",
-    neuralBlockURL: null,
     usernameModerationApiURL: "",
     usernameModerationApiKey: "",
     usernameModerationApiModel: "",
@@ -57,7 +56,6 @@ addDefaults(config, {
     },
     userCounterURL: null,
     userCounterRatio: 10,
-    newLeafURLs: null,
     maxRewardTimePerSegmentInSeconds: 600,
     poiMinimumStartTime: 2,
     postgres: {
@@ -239,8 +237,6 @@ function loadFromEnv(config: SBSConfig, prefix = "") {
                 config[key] = parseFloat(value);
             } else if (value.toLowerCase() === "true" || value.toLowerCase() === "false") {
                 config[key] = value === "true";
-            } else if (key === "newLeafURLs") {
-                config[key] = [value];
             } else {
                 config[key] = value;
             }
