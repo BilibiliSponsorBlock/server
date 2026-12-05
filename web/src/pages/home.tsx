@@ -1,4 +1,4 @@
-import { ArrowRight, Sparkles, Zap, ShieldCheck, Users } from "lucide-react";
+import { ArrowRight, ExternalLink, Globe2, Sparkles, Zap, ShieldCheck, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -8,6 +8,8 @@ import { GITHUB_PLUGIN, isOverview } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 import { useApi } from "@/hooks/use-api";
 
+const EDGE_STORE_URL = "https://microsoftedge.microsoft.com/addons/detail/%E5%B0%8F%E7%94%B5%E8%A7%86%E7%A9%BA%E9%99%8D%E5%8A%A9%E6%89%8B/cijfppphclkccmodoeibogbfdmheojae";
+
 export function HomePage() {
   const overview = useApi("/api/overview", isOverview);
   return <>
@@ -16,6 +18,7 @@ export function HomePage() {
       <h1>跳过<span className="gradient-text">恰饭广告</span>，<br />把时间还给自己。</h1>
       <p className="hero-copy">小电视空降助手，帮你精准空降到广告之后。<br className="hidden sm:block" />社区一起标记，自动跳过广告、片头片尾和互动提醒，让精彩继续。</p>
       <div className="hero-promises"><span><ShieldCheck />自由开源</span><span><Users />社区共建</span><span><Zap />即刻生效</span></div>
+      <div className="hero-store-action"><Button asChild size="lg"><a href={EDGE_STORE_URL} target="_blank" rel="noreferrer"><Globe2 />Edge 应用商店安装<ExternalLink /></a></Button></div>
     </section>
     <section className="page-width" aria-label="全站累计数据">
       <StatsGrid data={overview.data} loading={overview.loading} />
