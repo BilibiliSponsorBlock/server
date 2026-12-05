@@ -5,7 +5,7 @@ import { applyServiceMode } from "./utils/serviceMode";
 import { resolveCategories } from "./config/categoryDefinitions";
 
 const isTestMode = process.env.npm_lifecycle_script === packageJson.scripts.test;
-const configFile = process.env.TEST_POSTGRES ? "ci.json" : isTestMode ? "test.json" : "config.json";
+const configFile = process.env.TEST_POSTGRES ? "config/ci.json" : isTestMode ? "config/test.json" : "config.json";
 export const config: SBSConfig = JSON.parse(fs.readFileSync(configFile).toString("utf8"));
 
 // Normalize legacy connection settings before filling nested defaults.

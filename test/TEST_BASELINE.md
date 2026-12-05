@@ -10,7 +10,7 @@ Current goal: preserve segment API behavior while covering extracted services, m
 - No test case file is excluded by the test runner.
 - TypeScript compilation and ESLint complete with no errors; two existing unused-import warnings remain.
 - The runner supports `TEST_FILE=<case file>` for focused runs.
-- Redis is enabled in `test.json`; ETag, cache, lock, status, hash-cache, and TempVIP tests run in the default suite.
+- Redis is enabled in `config/test.json`; ETag, cache, lock, status, hash-cache, and TempVIP tests run in the default suite.
 - Route tests use a current `getVideoDetails` fixture with `cid`; the direct Bilibili API suite still verifies the real API.
 - Submit helpers live under `test/utils`; test case files no longer import `postSkipSegments.ts` for helpers.
 

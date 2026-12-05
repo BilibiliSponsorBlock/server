@@ -341,7 +341,7 @@ HTTP 镜像需要用户主动选择；查询和响应没有传输保护，HTTPS 
 
 独立部署更新时选择提交，更新 env 中的 commit/tag，执行 `dc build server`、`dc up -d --no-build server`，再做本地与公网验收。保留旧镜像及 env 以便回滚，不删除 PostgreSQL volume。此流程没有自动回滚，需要部署方在失败时恢复旧 tag 并重新启动应用。
 
-`compose.china.yml` 是另一套部署配置，使用宿主机 PostgreSQL 和外部 Docker 网络，对应 `scripts/deploy-production.sh china`。独立 Compose 包含自己的 PostgreSQL 容器，更新时继续使用 `dc` 命令。
+仓库的生产 Compose `docker/compose.prod.yml` 用于海外主站。独立镜像使用 `deploy/mirror/compose.yml.example`，继续使用本文的 `dc` 命令。官方镜像按[CI 产物部署流程](Production-Deployment.md#ci-产物部署)更新。
 
 逻辑复制不会同步 DDL 和序列状态。新增表时先创建镜像结构和只读授权，再在主站授权复制账号并加入 publication，最后在镜像执行：
 

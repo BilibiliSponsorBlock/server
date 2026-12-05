@@ -66,13 +66,9 @@ Docker bridge 网络通过 Unix socket 读取统计，保留统计接口的本�
 3. 执行 `nginx -t` 和平滑重载，确认 socket 文件存在。
 4. 在应用配置中将 `mirrorStatus.reporter.nginxVts.enabled` 设为 `true`，`socketPath` 设为 `/run/bsb-nginx-vts/status.sock`。URL 保留默认值，连接由 socket 承载。
 
-`compose.china.yml` 已只读挂载 `/run/bsb-nginx-vts`，使用原部署流程更新即可：
+使用 Unix socket 时，在实际部署的 Compose 中添加只读挂载 `/run/bsb-nginx-vts:/run/bsb-nginx-vts:ro`。官方镜像按[CI 产物部署流程](../../doc/Production-Deployment.md#ci-产物部署)更新。
 
-```sh
-sh scripts/deploy-production.sh china
-```
-
-自定义 Compose 时添加同样的只读目录挂载。首次上报只建立采样基准，下一分钟开始携带 QPS。协议字段见 [节点状态上报](../../doc/Mirror-Status.md)。
+首次上报只建立采样基准，下一分钟开始携带 QPS。协议字段见 [节点状态上报](../../doc/Mirror-Status.md)。
 
 ### 模块版本
 

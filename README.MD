@@ -16,7 +16,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 1. 执行 `npm install` 安装依赖。
 
-2. 将 `config.json.example` 重命名为 `config.json`，并且调整里面的参数。记得删除所有的注释。
+2. 将 `config/config.json.example` 复制到项目根目录，命名为 `config.json`，并且调整里面的参数。记得删除所有的注释。
 
     如果您想要链接postgres数据库，需要在`config.json`文件中配置数据库地址；如果没有配置数据库，那么将会在`database`文件夹中自动创建一个sqlite数据库。
 
@@ -25,6 +25,33 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 # 开发
 
 使用命令 `npm run dev` 启动服务，可以在项目文件发生变化的时候自动重启服务。
+
+# 目录结构
+
+| 目录 | 用途 |
+| --- | --- |
+| `src/` | 服务端业务代码 |
+| `test/` | 测试用例、Mock 和测试工具 |
+| `config/` | 本地配置样例、SQLite/PostgreSQL 测试配置、Nodemon 和覆盖率配置 |
+| `databases/` | 数据库建表与升级 SQL |
+| `docker/` | 应用 Dockerfile、生产 Compose、容器入口脚本和本地依赖服务配置 |
+| `containers/` | 备份、错误页、rsync 等辅助镜像 |
+| `deploy/` | 主站、独立镜像的部署配置样例及 Nginx 配置 |
+| `scripts/` | 运维、数据库迁移和基准测试脚本 |
+| `doc/` | 接口、部署和[数据库结构](doc/DatabaseSchema.md)文档 |
+| `plan/` | 重构与工程化计划 |
+
+所有 npm 命令从项目根目录执行。实际运行配置仍为根目录的 `config.json`（不提交到 Git）；测试自动读取 `config/test.json`，设置 `TEST_POSTGRES` 后读取 `config/ci.json`。
+
+应用镜像的构建上下文仍是项目根目录，Dockerfile 路径改为 `docker/Dockerfile`。CI 构建工具需显式指定该路径。
+
+生产 Compose 保留海外版，统一命名为 `docker/compose.prod.yml`。从根目录调用时须带 `--project-directory .`，保持构建上下文、配置挂载和相对环境变量路径不变，例如：
+
+```sh
+docker compose --project-directory . -f docker/compose.prod.yml config --quiet
+```
+
+此命令需要先提供 Compose 要求的环境变量。生产发布须遵循[CI 产物部署流程](doc/Production-Deployment.md#ci-产物部署)。
 
 # API 文档
 

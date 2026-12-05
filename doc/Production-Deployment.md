@@ -1,6 +1,8 @@
 # 主站构建与部署
 
-主站以 `mode: production` 运行，处理查询、提交、投票和管理请求。生产应用使用 [compose.overseas.yml](../compose.overseas.yml) 构建和部署。
+主站以 `mode: production` 运行，处理查询、提交、投票和管理请求。生产应用使用 [compose.prod.yml](../docker/compose.prod.yml) 配置。
+
+从仓库根目录调用此文件时，使用 `docker compose --project-directory . -f docker/compose.prod.yml ...`，确保相对路径仍以仓库根目录为基准。应用 Dockerfile 位于 `docker/Dockerfile`，CI 构建须以仓库根目录为 context 并显式指定该文件。
 
 ## 环境依赖
 
