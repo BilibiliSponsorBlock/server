@@ -71,11 +71,20 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 
 # 自动构建 Docker 镜像
 
-[Build and publish server](.github/workflows/build-and-publish.yml) 工作流在推送到 `master` 后自动运行，也可从 GitHub Actions 页面手动触发。针对 `master` 的 PR 只运行检查，不发布镜像。
+[Build and publish server](.github/workflows/build-and-publish.yml) 工作流在推送到 `master` 或推送 Git tag 时自动运行，也可从 GitHub Actions 页面手动触发。所有发布都必须先通过检查。
+
+| 触发方式 | 发布的镜像标签 |
+| --- | --- |
+| 推送到 `master`，或在 `master` 手动运行 | `dev`、`sha-<完整提交号>` |
+| 推送新建的 Git tag（例如 `v0.2.0`） | `latest`、`sha-<完整提交号>` |
+| PR、其他分支或 tag 的手动运行 | 只检查，不发布 |
+
+更新已有 tag 或删除 tag 不发布镜像；只有新 tag 的推送工作流会更新 `latest`。创建本地 tag 后需要将该 tag 推送到 GitHub 才会触发发布。
 
 工作流使用 Node.js 22、PostgreSQL 16 和 Redis 7，依次安装依赖、运行 ESLint、编译及完整测试。全部通过后，以仓库根目录为构建上下文，使用 `docker/Dockerfile` 构建 `linux/amd64` 镜像并推送到 GitHub Container Registry：
 
 ```text
+ghcr.io/bilibilisponsorblock/server:dev
 ghcr.io/bilibilisponsorblock/server:latest
 ghcr.io/bilibilisponsorblock/server:sha-<完整提交号>
 ```

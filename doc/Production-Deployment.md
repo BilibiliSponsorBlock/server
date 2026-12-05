@@ -98,9 +98,9 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 应用代码、Dockerfile、Compose 和运行配置的变更均按以下顺序上线：提交并推送到 `master`，等待 `Build and publish server` 工作流的检查和镜像构建全部成功，再部署该提交对应的 CI 产物。主站使用已核验产物，不在本机或服务器重新构建生产镜像。
 
-工作流定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。推送 `master` 或在该分支手动触发会执行检查并发布；PR 和其他分支的手动运行只检查。检查使用 Node.js 22、PostgreSQL 16、Redis 7，并运行 `npm run lint` 和 `npm test`，任何失败都会阻止发布。
+工作流定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。推送 `master` 或在该分支手动触发会检查并发布 `dev`；推送新建的 Git tag 会检查并发布 `latest`。PR、其他分支和 tag 的手动运行只检查；更新已有 tag 或删除 tag 不发布镜像。检查使用 Node.js 22、PostgreSQL 16、Redis 7，并运行 `npm run lint` 和 `npm test`，任何失败都会阻止发布。
 
-当前仓库发布 `linux/amd64` 镜像到 `ghcr.io/bilibilisponsorblock/server`，标签为 `latest` 和 `sha-<完整提交号>`。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出本次镜像的完整 digest。
+当前仓库发布 `linux/amd64` 镜像到 `ghcr.io/bilibilisponsorblock/server`。每次发布同时附带 `sha-<完整提交号>` 标签，`dev` 与 `latest` 分别对应开发构建和新 tag 发布。正式版本应先将提交合并到 `master`，再创建并推送对应 Git tag，等待该 tag 的工作流全部成功。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出本次镜像的完整 digest。
 
 部署前记录目标完整提交号、成功的 CI 运行链接和镜像 digest。CI 会发布 `sha-<完整提交号>` 标签；拉取后固定 digest，核对镜像的 `org.opencontainers.image.revision` 与目标提交一致。仅镜像可拉取不代表测试已经全部通过。
 

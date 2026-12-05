@@ -3,6 +3,7 @@ name: Build and publish server
 on:
   push:
     branches: [master]
+    tags: ['**']
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -70,7 +71,10 @@ jobs:
   publish:
     name: Build and push to GHCR
     needs: checks
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    if: >-
+      github.event_name != 'pull_request' && !github.event.deleted &&
+      (github.ref == 'refs/heads/master' ||
+      (github.event_name == 'push' && github.event.created && startsWith(github.ref, 'refs/tags/')))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -81,10 +85,16 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Determine image name
+      - name: Determine image name and channel
         id: image
         shell: bash
-        run: printf 'name=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        run: |
+          channel=dev
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == refs/tags/* ]]; then
+            channel=latest
+          fi
+          printf 'name=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          printf 'channel=%s\n' "$channel" >> "$GITHUB_OUTPUT"
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Log in to GHCR
@@ -102,7 +112,7 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ${{ steps.image.outputs.name }}:latest
+            ${{ steps.image.outputs.name }}:${{ steps.image.outputs.channel }}
             ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
           build-args: |
             GIT_COMMIT=${{ github.sha }}
@@ -114,6 +124,7 @@ jobs:
       - name: Record published image
         env:
           IMAGE: ${{ steps.image.outputs.name }}
+          CHANNEL: ${{ steps.image.outputs.channel }}
           DIGEST: ${{ steps.build.outputs.digest }}
           REVISION: ${{ github.sha }}
         shell: bash
@@ -121,7 +132,7 @@ jobs:
           {
             printf '### Published server image\n\n'
             printf -- '- Commit: `%s`\n' "$REVISION"
-            printf -- '- Tags: `%s:latest`, `%s:sha-%s`\n' "$IMAGE" "$IMAGE" "$REVISION"
+            printf -- '- Tags: `%s:%s`, `%s:sha-%s`\n' "$IMAGE" "$CHANNEL" "$IMAGE" "$REVISION"
             printf -- '- Digest: `%s@%s`\n' "$IMAGE" "$DIGEST"
             printf -- '- Platform: `linux/amd64`\n'
           } >> "$GITHUB_STEP_SUMMARY"
