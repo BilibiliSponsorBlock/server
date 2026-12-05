@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, BarChart3, CalendarDays, Layers3, RefreshCw, Table2, TrendingUp } from "lucide-react";
+import { ArrowLeft, BarChart3, Layers3, RefreshCw, Table2, TrendingUp } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { DataError, EmptyState } from "@/components/data-state";
 import { StatsGrid } from "@/components/stats-grid";
 import { isOverview } from "@/lib/api";
-import { categoryNames, compactNumber, formatDuration, formatNumber, formatUpdated } from "@/lib/format";
+import { categoryNames, compactNumber, formatDuration, formatNumber } from "@/lib/format";
 import { useApi } from "@/hooks/use-api";
 
 type Metric = "submissions" | "skips" | "savedMs";
@@ -39,7 +39,6 @@ export function CommunityPage() {
     </section>
     <div className="community-grid">
       <Card><CardHeader><CardTitle className="flex items-center gap-2"><Layers3 size={18} />累计片段分类</CardTitle><CardDescription>公开有效片段的分类分布，与上方每日统计独立。</CardDescription></CardHeader><CardContent>{result.loading && !data ? <div className="space-y-5">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-8 w-full" />)}</div> : categories.length === 0 ? <EmptyState /> : <div className="category-list">{categories.map(item => <div className="category-entry" key={item.category}><div className="category-row"><span>{categoryNames[item.category] ?? item.category}</span><strong>{formatNumber(item.segments)} <small>个</small></strong></div><div className="category-track" role="img" aria-label={`${categoryNames[item.category] ?? item.category}：${formatNumber(item.segments)}个片段`} title={`${categoryNames[item.category] ?? item.category}：${formatNumber(item.segments)}个片段`}><div className="category-fill" style={{ width: `${item.segments / largestCategory * 100}%` }} /></div></div>)}</div>}</CardContent></Card>
-      <Card className="collection-note"><CardHeader><CardTitle className="flex items-center gap-2"><CalendarDays size={18} />关于这些数字</CardTitle></CardHeader><CardContent><div className="method-item"><span>01</span><div><h3>来自社区的真实贡献</h3><p>累计统计基于当前公开有效的片段。跳过次数由插件上报，不代表 B 站播放量或独立用户数。</p></div></div><div className="method-item"><span>02</span><div><h3>时间不会被凭空补齐</h3><p>{data?.collection.enabled ? `每日使用记录从 ${data.collection.startedAt?.slice(0, 10) ?? "采集开始"} 起采集，未覆盖的日期显示为空。` : "每日使用统计尚未开启。累计数据和投稿趋势仍然可以正常查看。"}</p></div></div><div className="method-item"><span>03</span><div><h3>每一份贡献都会被珍惜</h3><p>数据定期更新，隐藏或无效片段不会进入公开榜单。累计记录与每日采集的统计范围可能不同。</p></div></div>{data && <p className="updated-note">数据更新于 {formatUpdated(data.generatedAt)}（北京时间）</p>}</CardContent></Card>
     </div>
   </section>;
 }
