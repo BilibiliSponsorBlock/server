@@ -91,17 +91,20 @@ UPDATE_PUBLISH_KEY=
 
 # 自动构建 Docker 镜像
 
-[Build and publish server](.github/workflows/build-and-publish.yml) 工作流在推送到 `master` 或推送 Git tag 时自动运行，也可从 GitHub Actions 页面手动触发。所有发布都必须先通过检查。
+后端使用两个独立工作流：
 
-| 触发方式 | 发布的镜像标签 |
-| --- | --- |
-| 推送到 `master`，或在 `master` 手动运行 | `dev`、`sha-<完整提交号>` |
-| 推送新建的 Git tag（例如 `v0.2.0`） | `latest`、`sha-<完整提交号>` |
-| PR、其他分支或 tag 的手动运行 | 只检查，不发布 |
+- [Server checks](.github/workflows/checks.yml)：使用 Node.js 22、PostgreSQL 16 和 Redis 7，安装依赖后运行 ESLint、TypeScript 编译及完整测试。
+- [Build and publish server](.github/workflows/build-and-publish.yml)：构建并发布 Docker 镜像，不依赖检查工作流的结果。
 
-更新已有 tag 或删除 tag 不发布镜像；只有新 tag 的推送工作流会更新 `latest`。创建本地 tag 后需要将该 tag 推送到 GitHub 才会触发发布。
+| 触发方式 | 检查 | 镜像构建与发布 |
+| --- | --- | --- |
+| 推送到 `master` | 运行 | 独立运行，发布 `dev`、`sha-<完整提交号>` |
+| 推送新建的 Git tag（例如 `v0.2.0`） | 不运行 | 发布 `latest`、`sha-<完整提交号>` |
+| 针对 `master` 的 PR | 运行 | 不运行 |
 
-工作流使用 Node.js 22、PostgreSQL 16 和 Redis 7，依次安装依赖、运行 ESLint、编译及完整测试。全部通过后，以仓库根目录为构建上下文，使用 `docker/Dockerfile` 构建 `linux/amd64` 镜像并推送到 GitHub Container Registry：
+`master` 每次推送会分别启动检查和构建，检查失败不会阻止镜像构建或发布。需要手动执行时，在 Actions 中选择对应工作流：检查可在分支上单独运行，镜像发布仅支持在 `master` 手动运行。tag 上手动触发检查会跳过；手动运行 tag 的构建、更新已有 tag 或删除 tag 均不发布镜像。只有新 tag 的推送工作流会更新 `latest`。
+
+镜像构建以仓库根目录为上下文，使用 `docker/Dockerfile` 生成 `linux/amd64` 镜像。Dockerfile 仍会执行生成运行代码所需的 TypeScript 编译，但不运行 ESLint 或 PostgreSQL 测试。镜像推送到 GitHub Container Registry：
 
 ```text
 ghcr.io/bilibilisponsorblock/server:dev

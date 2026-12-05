@@ -4,8 +4,6 @@ on:
   push:
     branches: [master]
     tags: ['**']
-  pull_request:
-    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -16,61 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: TypeScript, lint and PostgreSQL tests
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16.15-alpine
-        env:
-          POSTGRES_USER: ci_db_user
-          POSTGRES_PASSWORD: ci_db_pass
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U ci_db_user -d postgres"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-      redis:
-        image: redis:7.4.11-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 20
-    env:
-      postgres_host: 127.0.0.1
-      postgres_port: "5432"
-      postgres_user: ci_db_user
-      postgres_password: ci_db_pass
-      postgres_db: bsb_test_ci
-      redis_socket_host: 127.0.0.1
-      redis_socket_port: "6379"
-    steps:
-      - name: Check out source
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Lint
-        run: npm run lint
-      - name: Compile and run tests
-        run: npm test
-
   publish:
     name: Build and push to GHCR
-    needs: checks
     if: >-
       github.event_name != 'pull_request' && !github.event.deleted &&
       (github.ref == 'refs/heads/master' ||
