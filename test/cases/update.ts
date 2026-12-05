@@ -12,6 +12,8 @@ const release = (version = "0.19.0", tag = version) => ({ channel: "stable", ver
 const publish = (version = "0.19.0", tag = version) => client.post("/api/update", release(version, tag), options);
 
 describe("extension update API", () => {
+    // The runner owns shared video/limiter stubs; restore only this suite's stubs.
+    const sandbox = sinon.createSandbox();
     const originalKey = process.env.UPDATE_PUBLISH_KEY;
     const originalMode = config.mode;
     const originalReadOnly = config.readOnly;
@@ -27,7 +29,7 @@ describe("extension update API", () => {
         config.readOnly = originalReadOnly;
         if (originalKey === undefined) delete process.env.UPDATE_PUBLISH_KEY;
         else process.env.UPDATE_PUBLISH_KEY = originalKey;
-        sinon.restore();
+        sandbox.restore();
     });
     after(async () => { await db.prepare("run", `DELETE FROM public."extensionUpdates"`); });
 
@@ -167,11 +169,11 @@ describe("extension update API", () => {
     });
 
     it("returns uncached 503 when persistence is unavailable", async () => {
-        sinon.stub(db, "transaction").rejects(new Error("synthetic outage"));
+        sandbox.stub(db, "transaction").rejects(new Error("synthetic outage"));
         const response = await publish();
         assert.strictEqual(response.status, 503);
         assert.strictEqual(response.headers["cache-control"], "no-store");
-        sinon.stub(db, "prepare").rejects(new Error("synthetic outage"));
+        sandbox.stub(db, "prepare").rejects(new Error("synthetic outage"));
         const fetched = await client.get("/api/update", { validateStatus: () => true });
         assert.strictEqual(fetched.status, 503);
         assert.strictEqual(fetched.headers["cache-control"], "no-store");
