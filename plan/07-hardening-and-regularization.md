@@ -8,7 +8,7 @@
 
 问题：
 
-- `config.json.example` 带注释，不是合法 JSON。
+- `config/config.json.example` 带注释，不是合法 JSON。
 - `config.ts` 运行时类型校验较弱。
 - 默认值、迁移逻辑、环境变量覆盖混在一个文件。
 

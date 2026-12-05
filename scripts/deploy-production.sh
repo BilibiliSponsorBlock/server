@@ -4,23 +4,15 @@ set -eu
 profile="${1:-}"
 case "$profile" in
     overseas)
-        compose_file="compose.overseas.yml"
+        compose_file="docker/compose.prod.yml"
         container="bsb-server"
         ready_url="http://127.0.0.1:9876/api/ready"
         status_url="http://127.0.0.1:9876/api/status"
         config_path="${BSB_CONFIG_PATH:-config.json}"
         require_detailed_status="true"
         ;;
-    china)
-        compose_file="compose.china.yml"
-        container="bsb-mirror-server"
-        ready_url="http://127.0.0.1:19876/api/ready"
-        status_url="http://127.0.0.1:19876/api/status"
-        config_path="${BSB_CONFIG_PATH:-../config.json}"
-        require_detailed_status="false"
-        ;;
     *)
-        echo "Usage: $0 overseas|china" >&2
+        echo "Usage: $0 overseas" >&2
         exit 2
         ;;
 esac
@@ -68,7 +60,7 @@ trap 'if [ -f "$candidate_file" ]; then unlink "$candidate_file"; fi' EXIT
 } > "$candidate_file"
 
 echo "Building $image from $commit for $profile"
-docker compose --env-file "$candidate_file" -f "$compose_file" build server
+docker compose --project-directory "$repo_root" --env-file "$candidate_file" -f "$compose_file" build server
 
 image_commit="$(docker image inspect "$image" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
 if [ "$image_commit" != "$commit" ]; then
@@ -85,13 +77,13 @@ rollback() {
             printf 'BSB_GIT_COMMIT=%s\n' "$previous_commit"
         } > "$release_file"
         echo "Rolling back to $previous_image" >&2
-        docker compose --env-file "$release_file" -f "$compose_file" up -d --no-build --force-recreate server
+        docker compose --project-directory "$repo_root" --env-file "$release_file" -f "$compose_file" up -d --no-build --force-recreate server
     fi
     exit 1
 }
 
 echo "Deploying $image"
-if ! docker compose --env-file "$release_file" -f "$compose_file" up -d --no-build --force-recreate server; then
+if ! docker compose --project-directory "$repo_root" --env-file "$release_file" -f "$compose_file" up -d --no-build --force-recreate server; then
     echo "Docker Compose failed to recreate the service." >&2
     rollback
 fi
