@@ -14,11 +14,8 @@ import {
 import { Link } from "react-router-dom";
 import { DataError } from "@/components/data-state";
 import { PlayerDemo } from "@/components/player-demo";
-import { GITHUB_ORG, isOverview } from "@/lib/api";
+import { CHROME_STORE_URL, GITHUB_ORG, isOverview } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
-
-const EDGE_STORE_URL =
-  "https://microsoftedge.microsoft.com/addons/detail/%E5%B0%8F%E7%94%B5%E8%A7%86%E7%A9%BA%E9%99%8D%E5%8A%A9%E6%89%8B/cijfppphclkccmodoeibogbfdmheojae";
 
 const features = [
   {
@@ -94,11 +91,11 @@ export function HomePage() {
             </Link>
             <a
               className="bsb-btn bsb-btn--ghost"
-              href={EDGE_STORE_URL}
+              href={CHROME_STORE_URL}
               target="_blank"
               rel="noopener noreferrer"
             >
-              Edge 应用商店
+              Chrome 应用商店
               <ExternalLink className="size-4 opacity-70" aria-hidden="true" />
             </a>
           </div>
