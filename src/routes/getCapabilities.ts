@@ -15,12 +15,5 @@ export function getCapabilities(_req: Request, res: Response): Response {
             requiresVIP: true,
             singlePartOnly: true,
         },
-        contentLabels: {
-            enabled: config.contentLabels.enabled,
-            categoriesEndpoint: "/api/contentLabels/categories",
-            labelEndpoint: "/api/contentLabels",
-            feedEndpoint: "/api/contentLabels/list",
-            voteEndpoint: "/api/contentLabels/vote",
-        },
     });
 }

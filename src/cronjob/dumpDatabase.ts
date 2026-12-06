@@ -59,18 +59,7 @@ async function uploadToS3(filePath: string, fileName: string): Promise<void> {
 }
 
 export async function dumpDatabase() {
-    const tables = [...config.dumpDatabase.tables];
-    const requiredContentLabelTables = [
-        { name: "contentLabels", schema: "public" as const },
-        { name: "contentLabelEvidence", schema: "public" as const },
-        { name: "contentLabelVotes", schema: "private" as const },
-        { name: "contentLabelEvidenceSubmissions", schema: "private" as const },
-    ];
-    for (const requiredTable of requiredContentLabelTables) {
-        if (!tables.some((table) => table.name === requiredTable.name && (table.schema ?? "public") === requiredTable.schema)) {
-            tables.push(requiredTable);
-        }
-    }
+    const tables = config.dumpDatabase.tables;
     const currentTimestamp = Date.now();
     const currentDate = new Date().toISOString().slice(0, 10);
     const baseExportDir = config.dumpDatabase.appExportPath;
@@ -81,21 +70,21 @@ export async function dumpDatabase() {
         fs.mkdirSync(exportDir, { recursive: true });
     }
 
-    // Dump every table before packing so slower private audit tables cannot be omitted.
-    await Promise.all(tables.map((table) => new Promise<void>((resolve, reject) => {
+    // dump all listed tables
+    for (const table of tables) {
         const fileName = `${exportDir}/${table.name}.csv`;
-        const tableName = `${table.schema ? `${table.schema}.` : ""}\\"${table.name}\\"`;
-        const command = `psql -c "\\COPY ${tableName} TO '${fileName}' WITH (FORMAT csv, HEADER true)"`;
+        const command = `psql -c "\\COPY \\"${table.name}\\" TO '${fileName}' WITH (FORMAT csv, HEADER true)"`;
         exec(command, credentials, (error, stdout, stderr) => {
             if (error) {
                 Logger.error(`[dumpDatabase] Failed to dump ${table} due to ${stderr}`);
-                reject(error);
             } else {
                 Logger.info(`[dumpDatabase] ${table} dumped to ${fileName}, ${stdout}`);
-                resolve();
             }
         });
-    })));
+    }
+
+    // wait 10s for the dump to finish
+    await new Promise((resolve) => setTimeout(resolve, 10000));
 
     // pack the exported files
     const zipFileName = `database.zip`;

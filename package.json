@@ -18,8 +18,7 @@
     "start:otel": "node -r ts-node/register -r ./src/otel-register.ts src/index.ts",
     "tsc": "tsc -p tsconfig.json",
     "lint": "eslint src test",
-    "lint:fix": "eslint src test --fix",
-    "import:reference-content-labels": "ts-node scripts/import-reference-content-labels.ts"
+    "lint:fix": "eslint src test --fix"
   },
   "author": "Ajay Ramachandran",
   "license": "AGPL-3.0-only",

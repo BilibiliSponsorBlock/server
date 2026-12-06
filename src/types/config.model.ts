@@ -51,14 +51,6 @@ export interface CustomPostgresReadOnlyConfig extends CustomPostgresConfig {
 
 export interface SBSConfig {
     contributionStats?: { enabled: boolean; collectionStartedAt: string | null };
-    contentLabels: {
-        enabled: boolean;
-        minPositiveVotes: number;
-        minNetVotes: number;
-        minNegativeVotesToContest: number;
-        uploaderMinimumEvidenceVideos: number;
-        maxEvidenceVideosPerSubmission: number;
-    };
     ota: { enabled: boolean };
     [index: string]: any;
     port: number;
@@ -160,7 +152,6 @@ export interface DumpDatabase {
 
 export interface DumpDatabaseTable {
     name: string;
-    schema?: "public" | "private";
     order?: string;
 }
 

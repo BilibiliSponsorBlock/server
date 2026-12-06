@@ -36,14 +36,6 @@
         "enabled": true
     },
     "categories": {}, // Overrides for src/config/categoryDefinitions.ts. Example: "jumpscare": { "enabled": false }
-    "contentLabels": {
-        "enabled": true,
-        "minPositiveVotes": 3,
-        "minNetVotes": 3,
-        "minNegativeVotesToContest": 3,
-        "uploaderMinimumEvidenceVideos": 2,
-        "maxEvidenceVideosPerSubmission": 5
-    }, // Community video and uploader labels; thresholds count distinct client user IDs.
     "maxNumberOfActiveWarnings": 3, // Users with this number of warnings will be blocked until warnings expire
     "hoursAfterWarningExpire": 24,
     "rateLimit": {
@@ -93,20 +85,6 @@
         },
         {
             "name": "vipUsers"
-        },
-        {
-            "name": "contentLabels"
-        },
-        {
-            "name": "contentLabelEvidence"
-        },
-        {
-            "name": "contentLabelVotes",
-            "schema": "private"
-        },
-        {
-            "name": "contentLabelEvidenceSubmissions",
-            "schema": "private"
         }]
     },
     "minUserIDLength": 30 // minimum length of UserID to be accepted
