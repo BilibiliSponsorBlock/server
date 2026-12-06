@@ -11,10 +11,9 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
-  CHROME_STORE_URL,
-  FIREFOX_STORE_URL,
   GITHUB_ORG,
   GITHUB_PLUGIN,
+  NKBE_URL,
   RELEASE_URL,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -23,7 +22,7 @@ const navigation = [
   { to: "/", label: "首页" },
   { to: "/rank", label: "排行" },
   { to: "/community", label: "社区数据" },
-  { to: "/install", label: "安装指南" },
+  { to: "/install", label: "获取" },
 ];
 
 function applyTheme(isDark: boolean) {
@@ -187,25 +186,12 @@ export function Layout() {
 
             <div className="footer-col">
               <h4>项目</h4>
-              <Link to="/install">安装指南</Link>
-              <a
-                href={CHROME_STORE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Chrome 应用商店
-              </a>
-              <a
-                href={FIREFOX_STORE_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Firefox 附加组件
-              </a>
+              <Link to="/install">获取扩展</Link>
               <a href={RELEASE_URL} target="_blank" rel="noopener noreferrer">
                 GitHub Releases
               </a>
               <Link to="/community">社区数据</Link>
+              <Link to="/rank">贡献排行</Link>
             </div>
 
             <div className="footer-col">
@@ -235,7 +221,18 @@ export function Layout() {
           </div>
 
           <div className="footer-meta">
-            <span>基于 AGPL-3.0 协议开源 · 社区共同维护</span>
+            <span>
+              基于 AGPL-3.0 协议开源 · 社区共同维护 ·{" "}
+              <a
+                href={NKBE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="secret-link"
+                title="nkbe.top"
+              >
+                nkbe.top
+              </a>
+            </span>
             <span className="inline-flex items-center gap-1.5">
               感谢每一位提交片段的贡献者
               <Heart className="size-3.5 text-[var(--brand)]" aria-hidden="true" />

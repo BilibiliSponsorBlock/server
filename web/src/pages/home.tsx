@@ -1,11 +1,11 @@
 import {
   ArrowRight,
   BarChart3,
-  ExternalLink,
   FastForward,
   Github,
   Globe2,
   Layers3,
+  MessageSquare,
   ShieldCheck,
   Sparkles,
   Trophy,
@@ -14,7 +14,7 @@ import {
 import { Link } from "react-router-dom";
 import { DataError } from "@/components/data-state";
 import { PlayerDemo } from "@/components/player-demo";
-import { CHROME_STORE_URL, GITHUB_ORG, isOverview } from "@/lib/api";
+import { GITHUB_ORG, GITHUB_PLUGIN, isOverview } from "@/lib/api";
 import { useApi } from "@/hooks/use-api";
 
 const features = [
@@ -86,18 +86,12 @@ export function HomePage() {
 
           <div className="bsb-hero__actions">
             <Link className="bsb-btn bsb-btn--primary" to="/install">
-              立即安装
+              获取扩展
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
-            <a
-              className="bsb-btn bsb-btn--ghost"
-              href={CHROME_STORE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Chrome 应用商店
-              <ExternalLink className="size-4 opacity-70" aria-hidden="true" />
-            </a>
+            <Link className="bsb-btn bsb-btn--ghost" to="/community">
+              社区数据
+            </Link>
           </div>
 
           <ul className="bsb-chips">
@@ -178,24 +172,29 @@ export function HomePage() {
             </span>
           </a>
 
-          <Link to="/install" className="community-card">
+          <a
+            href={`${GITHUB_PLUGIN}/issues`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="community-card"
+          >
             <span className="community-card__icon">
-              <Globe2 className="size-5 text-[var(--cyan)]" aria-hidden="true" />
+              <MessageSquare className="size-5 text-[var(--cyan)]" aria-hidden="true" />
             </span>
             <span>
-              <strong>多浏览器安装指南</strong>
-              <small>商店一键安装与各平台侧载步骤说明</small>
+              <strong>问题反馈与建议</strong>
+              <small>遇到播放兼容或片段识别问题？欢迎提交 Issue</small>
             </span>
-          </Link>
+          </a>
         </div>
 
         <div className="action-banner">
           <div>
-            <h3>准备好了吗？</h3>
-            <p>一分钟完成安装，从此在 B 站看片自动空降。</p>
+            <h3>由社区共同维护</h3>
+            <p>所有公开片段与统计数据实时透明，欢迎查阅贡献榜单或参与反馈。</p>
           </div>
-          <Link to="/install" className="bsb-btn bsb-btn--primary">
-            查看安装指南
+          <Link to="/rank" className="bsb-btn bsb-btn--primary">
+            查看贡献排行
             <ArrowRight className="size-4" aria-hidden="true" />
           </Link>
         </div>

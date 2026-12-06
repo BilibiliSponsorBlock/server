@@ -496,6 +496,11 @@ select {
   font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
   font-size: 0.75rem;
   color: #9aa0ad;
+  transition: color 0.15s ease;
+}
+
+a.demo-bvid:hover {
+  color: #ff85a7;
 }
 
 .demo-replay {
@@ -1055,42 +1060,6 @@ select {
   color: #d28e05;
 }
 
-.install-panel {
-  margin-top: 16px;
-  padding: 28px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background:
-    radial-gradient(90% 120% at 100% 0%, var(--brand-soft), transparent 58%),
-    var(--bg-soft);
-}
-
-.store-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.9fr);
-  gap: 32px;
-  align-items: center;
-}
-
-.store-split h2 {
-  margin: 0;
-  font-size: 1.35rem;
-}
-
-.store-split p {
-  margin: 10px 0 0;
-  font-size: 0.9375rem;
-  line-height: 1.75;
-  color: var(--muted-foreground);
-}
-
-.store-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 22px;
-}
-
 .store-list {
   display: flex;
   flex-direction: column;
@@ -1149,75 +1118,6 @@ select {
   color: var(--cyan);
   font-size: 0.72rem;
   font-weight: 600;
-}
-
-.sideload-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.85fr);
-  gap: 24px;
-  margin-top: 16px;
-}
-
-.install-steps {
-  display: flex;
-  flex-direction: column;
-}
-
-.install-step {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr);
-  gap: 14px;
-  padding: 18px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.install-step:first-child {
-  padding-top: 0;
-}
-
-.install-step:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.step-badge {
-  display: inline-grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--brand-soft);
-  color: var(--brand);
-  font-size: 0.78rem;
-  font-weight: 700;
-}
-
-.install-step h3 {
-  margin: 2px 0 0;
-  font-size: 0.98rem;
-  font-weight: 700;
-}
-
-.install-step p {
-  margin: 6px 0 0;
-  font-size: 0.875rem;
-  line-height: 1.7;
-  color: var(--muted-foreground);
-}
-
-.install-step a {
-  color: var(--cyan);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.install-step code,
-.install-help code {
-  padding: 2px 6px;
-  border-radius: 5px;
-  background: var(--muted);
-  color: var(--foreground);
-  font-size: 0.8125rem;
 }
 
 .download-row {
@@ -1283,29 +1183,6 @@ select {
 
 .download-more-trigger:hover {
   color: var(--foreground);
-}
-
-.install-help {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  margin-top: 24px;
-  padding: 22px 26px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--bg-soft);
-}
-
-.install-help h3 {
-  margin: 0;
-  font-size: 1rem;
-}
-
-.install-help p {
-  margin: 4px 0 0;
-  font-size: 0.875rem;
-  color: var(--muted-foreground);
 }
 
 /* ==========================================================================
@@ -1552,6 +1429,18 @@ select {
   color: var(--muted-foreground);
 }
 
+.secret-link {
+  opacity: 0.45;
+  transition: opacity 0.2s ease, color 0.2s ease;
+}
+
+.secret-link:hover {
+  opacity: 1;
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* ==========================================================================
    Animations & Responsive
    ========================================================================== */
@@ -1580,11 +1469,6 @@ select {
   .demo-stat:nth-child(1),
   .demo-stat:nth-child(2) {
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  }
-
-  .store-split,
-  .sideload-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1638,15 +1522,10 @@ select {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .action-banner,
-  .install-help {
+  .action-banner {
     flex-direction: column;
     align-items: flex-start;
     padding: 26px 22px;
-  }
-
-  .install-panel {
-    padding: 20px;
   }
 
   .mode-tabs {
