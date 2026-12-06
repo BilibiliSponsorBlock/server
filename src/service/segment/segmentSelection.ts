@@ -2,8 +2,10 @@ import { partition } from "lodash";
 import { ActionType, DBSegment } from "../../types/segments.model";
 import { shuffleArray } from "../../utils/array";
 
-export interface SegmentGroup {
-    segments: DBSegment[];
+export type SelectionSegment = Pick<DBSegment, "startTime" | "endTime" | "votes" | "locked" | "reputation" | "category" | "actionType">;
+
+export interface SegmentGroup<T extends SelectionSegment = DBSegment> {
+    segments: T[];
     votes: number;
     locked: boolean;
     reputation: number;
@@ -40,9 +42,9 @@ function getBestChoice<T extends VotableObject>(
     return [...forceIncludedChoices, ...choicesWithWeights.slice(0, amountOfChoices)];
 }
 
-function splitPercentOverlap(groups: SegmentGroup[]): SegmentGroup[] {
+function splitPercentOverlap<T extends SelectionSegment>(groups: SegmentGroup<T>[]): SegmentGroup<T>[] {
     return groups.flatMap((group) => {
-        const result: SegmentGroup[] = [];
+        const result: SegmentGroup<T>[] = [];
         group.segments.forEach((segment) => {
             const bestGroup = result.find((candidateGroup) =>
                 candidateGroup.segments.some((compareSegment) => {
@@ -81,9 +83,9 @@ function splitPercentOverlap(groups: SegmentGroup[]): SegmentGroup[] {
     });
 }
 
-export function buildSegmentGroups(segments: DBSegment[]): SegmentGroup[] {
-    const overlappingGroups: SegmentGroup[] = [];
-    let currentGroup: SegmentGroup;
+export function buildSegmentGroups<T extends SelectionSegment>(segments: T[]): SegmentGroup<T>[] {
+    const overlappingGroups: SegmentGroup<T>[] = [];
+    let currentGroup: SegmentGroup<T>;
     let cursor = -1;
 
     for (const segment of segments) {
@@ -107,7 +109,7 @@ export function buildSegmentGroups(segments: DBSegment[]): SegmentGroup[] {
     return splitGroups;
 }
 
-export function chooseSegmentsFromGroups(groups: SegmentGroup[]): DBSegment[] {
+export function chooseSegmentsFromGroups<T extends SelectionSegment>(groups: SegmentGroup<T>[]): T[] {
     let chosenGroups = getBestChoice(groups, 1, true, (choice) => choice.segments[0].actionType === ActionType.Full);
     chosenGroups = getBestChoice(chosenGroups, 1, true, (choice) => choice.segments[0].actionType === ActionType.Poi);
     return chosenGroups.map((group) => getBestChoice(group.segments, 1)[0]);

@@ -1,0 +1,22 @@
+# Set COMMUNITY_IMAGE to an approved CI-produced image/digest for deployment.
+# Local proof only: docker build -f docker/community/Dockerfile -t bsb-community:poc .
+services:
+  replica:
+    image: ${COMMUNITY_IMAGE:?Set COMMUNITY_IMAGE to the replica image}
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${COMMUNITY_PORT:-9877}:9876"
+    volumes:
+      - ./config:/config:ro
+      - replica-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+volumes:
+  replica-data:

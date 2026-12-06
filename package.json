@@ -5,6 +5,9 @@
   "main": "src/index.ts",
   "scripts": {
     "test": "npm run tsc && ts-node test/test.ts",
+    "test:community": "mocha --require ts-node/register test/cases/communityReplica.ts",
+    "community": "ts-node src/community/cli.ts",
+    "community:replica": "ts-node src/community/replica.ts",
     "cover": "nyc --nycrc-path config/nyc.json npm test",
     "cover:report": "nyc --nycrc-path config/nyc.json report",
     "dev": "nodemon --config config/nodemon.json",

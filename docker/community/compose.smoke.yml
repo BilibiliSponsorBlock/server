@@ -1,0 +1,39 @@
+services:
+  database:
+    image: postgres:18.6
+    environment:
+      POSTGRES_USER: community_test
+      POSTGRES_PASSWORD: community_test_only
+      POSTGRES_DB: community_test
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U community_test -d community_test"]
+      interval: 2s
+      retries: 30
+    volumes:
+      - smoke-postgres:/var/lib/postgresql
+  publisher:
+    image: nginx:1.28-alpine
+    volumes:
+      - ../../.deploy/community-poc/smoke/published:/usr/share/nginx/html:ro
+  replica:
+    image: bsb-community:poc
+    environment:
+      COMMUNITY_CONFIG: /work/config/replica.json
+    volumes:
+      - ../../.deploy/community-poc/smoke:/work
+    ports:
+      - "127.0.0.1:19877:9876"
+  fixture:
+    image: bsb-community:poc
+    user: "0:0"
+    environment:
+      PGHOST: database
+      PGUSER: community_test
+      PGPASSWORD: community_test_only
+      PGDATABASE: community_test
+    volumes:
+      - ../../.deploy/community-poc/smoke:/work
+      - ../../scripts/community-smoke-fixture.cjs:/app/community-smoke-fixture.cjs:ro
+    entrypoint: [node, /app/community-smoke-fixture.cjs]
+volumes:
+  smoke-postgres:

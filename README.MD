@@ -87,6 +87,7 @@ UPDATE_PUBLISH_KEY=
 # 部署文档
 
 - [分类配置](doc/Category-Configuration.md)：统一分类定义、动作、来源和旧配置迁移。
+- [社区读取副本动议](doc/Community-Read-Replicas.md)：静态签名节点目录、公开快照与无数据库读取节点的概念验证，尚未接入客户端。
 - [主站构建与部署](doc/Production-Deployment.md)：环境依赖、应用配置、构建发布和运行检查。
 
 

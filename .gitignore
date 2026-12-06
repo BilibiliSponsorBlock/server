@@ -41,6 +41,7 @@ docker/database-export
 # Config files
 config.json
 docker/database.env
+/docker/community/config/
 
 # Other
 working

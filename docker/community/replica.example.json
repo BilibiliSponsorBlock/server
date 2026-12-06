@@ -1,0 +1,12 @@
+{
+    "nodeId": "community-replica-a",
+    "datasetId": "community-main",
+    "publicKeyFile": "publisher-public.pem",
+    "sources": [
+        "https://snapshots.example.org/community-main/latest.json",
+        "https://independent-mirror.example.net/community-main/latest.json"
+    ],
+    "syncIntervalSeconds": 3600,
+    "dataDirectory": "/data",
+    "port": 9876
+}
