@@ -85,12 +85,12 @@ export function HomePage() {
           </p>
 
           <div className="bsb-hero__actions">
-            <Link className="bsb-btn bsb-btn--primary" to="/install">
-              获取扩展
+            <Link className="bsb-btn bsb-btn--primary" to="/community">
+              查看社区数据
               <ArrowRight className="size-4" aria-hidden="true" />
             </Link>
-            <Link className="bsb-btn bsb-btn--ghost" to="/community">
-              社区数据
+            <Link className="bsb-btn bsb-btn--ghost" to="/rank">
+              贡献排行
             </Link>
           </div>
 
