@@ -14,56 +14,11 @@ import {
   RELEASE_URL,
 } from "@/lib/api";
 
-const steps = [
-  {
-    number: "01",
-    title: "获取插件压缩包",
-    body: (
-      <>
-        在右侧选择对应浏览器的安装包，或直接前往{" "}
-        <a href={RELEASE_URL} target="_blank" rel="noopener noreferrer">
-          GitHub Releases
-        </a>{" "}
-        下载最新版本。
-      </>
-    ),
-  },
-  {
-    number: "02",
-    title: "解压到固定目录",
-    body: (
-      <>
-        将下载的 ZIP 压缩包解压到一个不会随意移动或删除的文件夹，确认目录内包含{" "}
-        <code>manifest.json</code>。
-      </>
-    ),
-  },
-  {
-    number: "03",
-    title: "打开扩展管理页面",
-    body: (
-      <>
-        在浏览器地址栏打开 <code>chrome://extensions</code> 或{" "}
-        <code>edge://extensions</code>，并开启右上角的「开发者模式」。
-      </>
-    ),
-  },
-  {
-    number: "04",
-    title: "加载已解压的扩展程序",
-    body: (
-      <>
-        点击「加载已解压的扩展程序」，选择刚刚解压的插件文件夹即可完成安装；Firefox / Safari 请使用对应专用包。
-      </>
-    ),
-  },
-];
-
 const downloads = [
   {
     id: "chrome",
     name: "ChromeExtension.zip",
-    description: "Chrome、Edge、360 及其他 Chromium 内核浏览器",
+    description: "Chrome、Edge 及其他 Chromium 内核浏览器",
     file: "ChromeExtension.zip",
   },
   {
@@ -86,7 +41,7 @@ const downloads = [
   },
 ];
 
-type InstallMode = "store" | "sideload";
+type InstallMode = "store" | "release";
 
 function detectBrowser(): string {
   if (typeof navigator === "undefined") return "chrome";
@@ -118,7 +73,7 @@ export function InstallPage() {
   const needsBrowserWarning = useMemo(detectBrowserRequirement, []);
   const [mode, setMode] = useState<InstallMode>(
     recommendedId === "safari" || recommendedId === "firefox"
-      ? "sideload"
+      ? "release"
       : "store",
   );
   const [showAll, setShowAll] = useState(false);
@@ -131,7 +86,7 @@ export function InstallPage() {
   function onTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
-      const next: InstallMode = mode === "store" ? "sideload" : "store";
+      const next: InstallMode = mode === "store" ? "release" : "store";
       setMode(next);
       document.getElementById(`install-tab-${next}`)?.focus();
     }
@@ -140,8 +95,8 @@ export function InstallPage() {
   return (
     <section className="page-width page-section">
       <div className="page-header">
-        <h1>安装指南</h1>
-        <p>优先推荐从 Chrome 应用商店一键安装，也提供各平台离线侧载包。</p>
+        <h1>获取扩展</h1>
+        <p>仅提供常规获取入口，请按需自行安装。</p>
       </div>
 
       {needsBrowserWarning && (
@@ -159,7 +114,7 @@ export function InstallPage() {
       <div
         className="mode-tabs"
         role="tablist"
-        aria-label="选择安装方式"
+        aria-label="选择获取方式"
         onKeyDown={onTabKeyDown}
       >
         <button
@@ -173,23 +128,21 @@ export function InstallPage() {
           data-active={mode === "store"}
           onClick={() => setMode("store")}
         >
-          应用商店安装
-          <span className="mode-tab__tag">推荐</span>
+          应用商店
         </button>
 
         <button
-          id="install-tab-sideload"
+          id="install-tab-release"
           type="button"
           role="tab"
           className="mode-tab"
-          aria-selected={mode === "sideload"}
+          aria-selected={mode === "release"}
           aria-controls="install-panel"
-          tabIndex={mode === "sideload" ? 0 : -1}
-          data-active={mode === "sideload"}
-          onClick={() => setMode("sideload")}
+          tabIndex={mode === "release" ? 0 : -1}
+          data-active={mode === "release"}
+          onClick={() => setMode("release")}
         >
-          手动侧载
-          <span className="mode-tab__tag">全平台</span>
+          发行版
         </button>
       </div>
 
@@ -197,35 +150,17 @@ export function InstallPage() {
         id="install-panel"
         role="tabpanel"
         aria-labelledby={`install-tab-${mode}`}
+        className="mt-4"
       >
         {mode === "store" ? (
-          <div className="install-panel">
-            <div className="store-split">
-              <div>
-                <h2>从 Chrome 应用商店一键安装</h2>
-                <p>
-                  推荐优先从 Chrome 应用商店获取，支持 Chrome 及绝大多数 Chromium 内核浏览器，无需开启开发者模式，新版本随商店自动更新。
-                </p>
-                <div className="store-actions">
-                  <a
-                    href={CHROME_STORE_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="bsb-btn bsb-btn--primary"
-                  >
-                    打开 Chrome 应用商店
-                    <ExternalLink className="size-4" aria-hidden="true" />
-                  </a>
-                  <button
-                    type="button"
-                    className="bsb-btn bsb-btn--ghost"
-                    onClick={() => setMode("sideload")}
-                  >
-                    需要离线包？查看手动侧载
-                  </button>
-                </div>
-              </div>
-
+          <div className="surface-panel">
+            <div className="surface-panel__head">
+              <h2 className="surface-panel__title">浏览器商店</h2>
+              <span className="surface-panel__meta">
+                通过浏览器官方商店获取，支持自动更新
+              </span>
+            </div>
+            <div className="surface-panel__body">
               <div className="store-list">
                 <a
                   href={CHROME_STORE_URL}
@@ -236,7 +171,7 @@ export function InstallPage() {
                   <span>
                     <strong>
                       Chrome 应用商店
-                      <span className="download-row__pill">主要推荐</span>
+                      <span className="download-row__pill">主要</span>
                     </strong>
                     <small>Chrome、Edge 及主流 Chromium 浏览器</small>
                   </span>
@@ -261,7 +196,7 @@ export function InstallPage() {
                       </span>
                     </strong>
                     <small>
-                      审核通过前可在「手动侧载」下载 FirefoxExtension.zip
+                      审核通过前可在「发行版」获取 FirefoxExtension.zip
                     </small>
                   </span>
                   <ExternalLink
@@ -273,102 +208,76 @@ export function InstallPage() {
             </div>
           </div>
         ) : (
-          <div className="sideload-grid">
-            <div className="surface-panel">
-              <div className="surface-panel__head">
-                <h2 className="surface-panel__title">侧载安装步骤</h2>
-                <span className="surface-panel__meta">
-                  适用于 Chrome / Firefox / Safari / 360 等
-                </span>
-              </div>
-              <div className="surface-panel__body">
-                <div className="install-steps">
-                  {steps.map((step) => (
-                    <div key={step.number} className="install-step">
-                      <span className="step-badge">{step.number}</span>
-                      <div>
-                        <h3>{step.title}</h3>
-                        <p>{step.body}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+          <div className="surface-panel">
+            <div className="surface-panel__head">
+              <h2 className="surface-panel__title">GitHub 发行版打包</h2>
+              <span className="surface-panel__meta">已按当前浏览器匹配</span>
             </div>
+            <div className="surface-panel__body">
+              <DownloadRow
+                item={recommended}
+                recommended
+                downloadLink={downloadLink}
+              />
 
-            <div className="surface-panel">
-              <div className="surface-panel__head">
-                <h2 className="surface-panel__title">下载安装包</h2>
-                <span className="surface-panel__meta">已按当前浏览器推荐</span>
-              </div>
-              <div className="surface-panel__body">
-                <DownloadRow
-                  item={recommended}
-                  recommended
-                  downloadLink={downloadLink}
-                />
+              {additional.length > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    className="download-more-trigger"
+                    aria-expanded={showAll}
+                    onClick={() => setShowAll((prev) => !prev)}
+                  >
+                    <span>其他平台压缩包</span>
+                    <ChevronDown
+                      className={`size-4 transition-transform ${showAll ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {showAll && (
+                    <div className="mt-2">
+                      {additional.map((item) => (
+                        <DownloadRow
+                          key={item.id}
+                          item={item}
+                          downloadLink={downloadLink}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-                {additional.length > 0 && (
-                  <div>
-                    <button
-                      type="button"
-                      className="download-more-trigger"
-                      aria-expanded={showAll}
-                      onClick={() => setShowAll((prev) => !prev)}
-                    >
-                      <span>查看其他浏览器版本</span>
-                      <ChevronDown
-                        className={`size-4 transition-transform ${showAll ? "rotate-180" : ""}`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    {showAll && (
-                      <div className="mt-2">
-                        {additional.map((item) => (
-                          <DownloadRow
-                            key={item.id}
-                            item={item}
-                            downloadLink={downloadLink}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+              <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+                解压后在浏览器扩展管理页加载包含 <code>manifest.json</code> 的目录即可，Chromium 需 102+。
+              </p>
 
-                <a
-                  href={RELEASE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="bsb-btn bsb-btn--primary mt-5 w-full"
-                >
-                  <Github className="size-4" aria-hidden="true" />
-                  打开 GitHub Releases
-                </a>
-              </div>
+              <a
+                href={RELEASE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bsb-btn bsb-btn--ghost mt-4 w-full"
+              >
+                <Github className="size-4" aria-hidden="true" />
+                查看 GitHub Releases
+              </a>
             </div>
           </div>
         )}
       </div>
 
-      <div className="install-help">
-        <div>
-          <h3>安装或加载遇到问题？</h3>
-          <p>
-            请确认选择的是解压后的根目录（包含 <code>manifest.json</code>
-            ），而不是压缩包本身。如仍无法加载，欢迎提交 Issue。
-          </p>
-        </div>
+      <p className="mt-5 text-xs text-muted-foreground">
+        遇到兼容或加载问题，可在{" "}
         <a
           href={`${GITHUB_PLUGIN}/issues`}
           target="_blank"
           rel="noopener noreferrer"
-          className="bsb-btn bsb-btn--ghost"
+          className="text-[var(--cyan)] underline underline-offset-3"
         >
-          前往 GitHub 反馈
-          <ExternalLink className="size-4 opacity-70" aria-hidden="true" />
-        </a>
-      </div>
+          GitHub Issues
+        </a>{" "}
+        反馈。
+      </p>
     </section>
   );
 }

@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/badge";
 import type { Overview } from "@/lib/api";
+import { NKBE_URL } from "@/lib/api";
 import { categoryColors, formatDuration, formatNumber } from "@/lib/format";
 
 interface DemoSegment {
@@ -194,7 +195,15 @@ export function PlayerDemo({
             <i />
             <i />
           </span>
-          <span className="demo-bvid">bilibili.com/video/BV1SponsorDemo</span>
+          <a
+            href={NKBE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="demo-bvid"
+            title="nkbe.top"
+          >
+            bilibili.com/video/BV1NkBe7mD
+          </a>
           <button type="button" className="demo-replay" onClick={replay}>
             <RotateCcw className="size-3" aria-hidden="true" />
             重播
