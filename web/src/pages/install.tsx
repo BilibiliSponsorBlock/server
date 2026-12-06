@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import {
   CHROME_STORE_URL,
-  EDGE_STORE_URL,
   FIREFOX_STORE_URL,
   GITHUB_PLUGIN,
   RELEASE_URL,
@@ -239,26 +238,10 @@ export function InstallPage() {
                       Chrome 应用商店
                       <span className="download-row__pill">主要推荐</span>
                     </strong>
-                    <small>Chrome 及主流 Chromium 浏览器</small>
+                    <small>Chrome、Edge 及主流 Chromium 浏览器</small>
                   </span>
                   <ExternalLink
                     className="size-4 shrink-0 text-[var(--brand)]"
-                    aria-hidden="true"
-                  />
-                </a>
-
-                <a
-                  href={EDGE_STORE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="store-item"
-                >
-                  <span>
-                    <strong>Edge 应用商店</strong>
-                    <small>Microsoft Edge 官方扩展商店</small>
-                  </span>
-                  <ExternalLink
-                    className="size-4 shrink-0 text-muted-foreground"
                     aria-hidden="true"
                   />
                 </a>
