@@ -1,3 +1,17 @@
-- [ ] I agree to license my contribution under AGPL-3.0-only with my contribution automatically being licensed under LGPL-3.0 additionally after 6 months
+## 变更说明
+
+<!-- 说明问题背景、改动内容和用户可见影响。关联 Issue：# -->
+
+## 验证
+
+<!-- 列出实际运行的检查；未运行的检查请说明原因。 -->
+
+## 提交前确认
+
+- [ ] 我已阅读 [贡献指南](../CONTRIBUTING.md)，提交标题符合项目格式。
+- [ ] 我检查了提交作者信息，没有包含真实姓名或个人邮箱；如需隐藏个人邮箱，我使用了 GitHub 提供的 noreply 地址。
+- [ ] 我没有提交密钥、令牌、个人信息、生产数据、本地配置或构建产物。
+- [ ] 我已运行相关检查，或在上方说明未运行的检查及原因。
+- [ ] 我同意将贡献按 AGPL-3.0-only 授权，并同意贡献内容在 6 个月后自动额外按 LGPL-3.0 授权。
 
 ***
