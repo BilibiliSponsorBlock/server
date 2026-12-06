@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   CHROME_STORE_URL,
+  EDGE_STORE_URL,
   FIREFOX_STORE_URL,
   GITHUB_PLUGIN,
   RELEASE_URL,
@@ -17,15 +18,9 @@ import {
 const downloads = [
   {
     id: "chrome",
-    name: "ChromeExtension.zip",
+    name: "ChromeExtension.crx",
     description: "Chrome、Edge 及其他 Chromium 内核浏览器",
-    file: "ChromeExtension.zip",
-  },
-  {
-    id: "edge",
-    name: "EdgeExtension.zip",
-    description: "Microsoft Edge 与 Chromium 浏览器",
-    file: "EdgeExtension.zip",
+    file: "ChromeExtension.crx",
   },
   {
     id: "firefox",
@@ -35,9 +30,9 @@ const downloads = [
   },
   {
     id: "safari",
-    name: "Safari-macOS-universal.zip",
-    description: "macOS Safari 通用版应用",
-    file: "Safari-macOS-universal.zip",
+    name: "Safari-macOS-universal.dmg",
+    description: "macOS Safari 通用版安装包",
+    file: "Safari-macOS-universal.dmg",
   },
 ];
 
@@ -54,7 +49,6 @@ function detectBrowser(): string {
     return "safari";
   }
   if (/Firefox/i.test(ua)) return "firefox";
-  if (/Edg/i.test(ua)) return "edge";
   return "chrome";
 }
 
@@ -182,6 +176,22 @@ export function InstallPage() {
                 </a>
 
                 <a
+                  href={EDGE_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="store-item"
+                >
+                  <span>
+                    <strong>Edge 应用商店</strong>
+                    <small>Microsoft Edge 官方扩展商店</small>
+                  </span>
+                  <ExternalLink
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </a>
+
+                <a
                   href={FIREFOX_STORE_URL}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -249,7 +259,7 @@ export function InstallPage() {
               )}
 
               <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-                解压后在浏览器扩展管理页加载包含 <code>manifest.json</code> 的目录即可，Chromium 需 102+。
+                Chromium 浏览器可直接加载 <code>ChromeExtension.crx</code>（需内核 102+），Firefox / Safari 请使用对应平台安装包。
               </p>
 
               <a
