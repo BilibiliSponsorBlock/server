@@ -1,16 +1,19 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import {
   AlertTriangle,
-  Check,
   ChevronDown,
+  Clock3,
   Download,
   ExternalLink,
   Github,
 } from "lucide-react";
-import { GITHUB_PLUGIN, RELEASE_URL } from "@/lib/api";
-
-const EDGE_STORE_URL =
-  "https://microsoftedge.microsoft.com/addons/detail/%E5%B0%8F%E7%94%B5%E8%A7%86%E7%A9%BA%E9%99%8D%E5%8A%A9%E6%89%8B/cijfppphclkccmodoeibogbfdmheojae";
+import {
+  CHROME_STORE_URL,
+  EDGE_STORE_URL,
+  FIREFOX_STORE_URL,
+  GITHUB_PLUGIN,
+  RELEASE_URL,
+} from "@/lib/api";
 
 const steps = [
   {
@@ -115,7 +118,9 @@ export function InstallPage() {
   const recommendedId = useMemo(detectBrowser, []);
   const needsBrowserWarning = useMemo(detectBrowserRequirement, []);
   const [mode, setMode] = useState<InstallMode>(
-    recommendedId === "edge" ? "store" : "sideload",
+    recommendedId === "safari" || recommendedId === "firefox"
+      ? "sideload"
+      : "store",
   );
   const [showAll, setShowAll] = useState(false);
 
@@ -137,7 +142,7 @@ export function InstallPage() {
     <section className="page-width page-section">
       <div className="page-header">
         <h1>安装指南</h1>
-        <p>支持浏览器商店一键安装，也提供各平台离线侧载安装包。</p>
+        <p>优先推荐从 Chrome 应用商店一键安装，也提供各平台离线侧载包。</p>
       </div>
 
       {needsBrowserWarning && (
@@ -198,18 +203,18 @@ export function InstallPage() {
           <div className="install-panel">
             <div className="store-split">
               <div>
-                <h2>从 Edge 应用商店一键安装</h2>
+                <h2>从 Chrome 应用商店一键安装</h2>
                 <p>
-                  如果你使用 Microsoft Edge，推荐直接从官方扩展商店安装，无需开启开发者模式，后续新版本会自动推送更新。
+                  推荐优先从 Chrome 应用商店获取，支持 Chrome 及绝大多数 Chromium 内核浏览器，无需开启开发者模式，新版本随商店自动更新。
                 </p>
                 <div className="store-actions">
                   <a
-                    href={EDGE_STORE_URL}
+                    href={CHROME_STORE_URL}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="bsb-btn bsb-btn--primary"
                   >
-                    打开 Edge 应用商店
+                    打开 Chrome 应用商店
                     <ExternalLink className="size-4" aria-hidden="true" />
                   </a>
                   <button
@@ -217,25 +222,71 @@ export function InstallPage() {
                     className="bsb-btn bsb-btn--ghost"
                     onClick={() => setMode("sideload")}
                   >
-                    使用其他浏览器？查看侧载方式
+                    需要离线包？查看手动侧载
                   </button>
                 </div>
               </div>
 
-              <ul className="store-perk-list">
-                <li>
-                  <Check className="size-4" aria-hidden="true" />
-                  <span>一键安装，无需解压文件或开启开发者模式</span>
-                </li>
-                <li>
-                  <Check className="size-4" aria-hidden="true" />
-                  <span>新版本发布后随浏览器自动静默更新</span>
-                </li>
-                <li>
-                  <Check className="size-4" aria-hidden="true" />
-                  <span>安装后打开任意 B 站视频即可自动生效</span>
-                </li>
-              </ul>
+              <div className="store-list">
+                <a
+                  href={CHROME_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="store-item"
+                >
+                  <span>
+                    <strong>
+                      Chrome 应用商店
+                      <span className="download-row__pill">主要推荐</span>
+                    </strong>
+                    <small>Chrome 及主流 Chromium 浏览器</small>
+                  </span>
+                  <ExternalLink
+                    className="size-4 shrink-0 text-[var(--brand)]"
+                    aria-hidden="true"
+                  />
+                </a>
+
+                <a
+                  href={EDGE_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="store-item"
+                >
+                  <span>
+                    <strong>Edge 应用商店</strong>
+                    <small>Microsoft Edge 官方扩展商店</small>
+                  </span>
+                  <ExternalLink
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </a>
+
+                <a
+                  href={FIREFOX_STORE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="store-item store-item--pending"
+                >
+                  <span>
+                    <strong>
+                      Firefox 附加组件商店
+                      <span className="store-pending-pill">
+                        <Clock3 className="size-3" aria-hidden="true" />
+                        待审核
+                      </span>
+                    </strong>
+                    <small>
+                      审核通过前可在「手动侧载」下载 FirefoxExtension.zip
+                    </small>
+                  </span>
+                  <ExternalLink
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                </a>
+              </div>
             </div>
           </div>
         ) : (

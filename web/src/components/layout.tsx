@@ -10,7 +10,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { GITHUB_ORG, GITHUB_PLUGIN, RELEASE_URL } from "@/lib/api";
+import {
+  CHROME_STORE_URL,
+  EDGE_STORE_URL,
+  GITHUB_ORG,
+  GITHUB_PLUGIN,
+  RELEASE_URL,
+} from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const navigation = [
@@ -19,9 +25,6 @@ const navigation = [
   { to: "/community", label: "社区数据" },
   { to: "/install", label: "安装指南" },
 ];
-
-const EDGE_STORE_URL =
-  "https://microsoftedge.microsoft.com/addons/detail/%E5%B0%8F%E7%94%B5%E8%A7%86%E7%A9%BA%E9%99%8D%E5%8A%A9%E6%89%8B/cijfppphclkccmodoeibogbfdmheojae";
 
 function applyTheme(isDark: boolean) {
   document.documentElement.classList.toggle("dark", isDark);
@@ -185,6 +188,13 @@ export function Layout() {
             <div className="footer-col">
               <h4>项目</h4>
               <Link to="/install">安装指南</Link>
+              <a
+                href={CHROME_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Chrome 应用商店
+              </a>
               <a href={EDGE_STORE_URL} target="_blank" rel="noopener noreferrer">
                 Edge 应用商店
               </a>
