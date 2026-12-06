@@ -262,6 +262,10 @@ describe("getUserInfo", () => {
                 poi_highlight: true,
                 padding: true,
                 jumpscare: true,
+                aigc_voiceover: true,
+                aigc_script: true,
+                aigc_video: true,
+                aigc_overall: true,
             },
         });
     });
