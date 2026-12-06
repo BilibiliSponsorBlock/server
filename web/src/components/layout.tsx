@@ -1,37 +1,234 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
-import { Github, Menu, Moon, Sun, ArrowUpRight, Heart } from "lucide-react";
+import { ArrowUpRight, Github, Heart, Menu, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { GITHUB_ORG, GITHUB_PLUGIN } from "@/lib/api";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { GITHUB_ORG, GITHUB_PLUGIN, RELEASE_URL } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-const navigation = [{ to: "/", label: "首页" }, { to: "/rank", label: "排行" }, { to: "/community", label: "社区数据" }, { to: "/install", label: "安装指南" }];
+const navigation = [
+  { to: "/", label: "首页" },
+  { to: "/rank", label: "排行" },
+  { to: "/community", label: "社区数据" },
+  { to: "/install", label: "安装指南" },
+];
+
+const EDGE_STORE_URL =
+  "https://microsoftedge.microsoft.com/addons/detail/%E5%B0%8F%E7%94%B5%E8%A7%86%E7%A9%BA%E9%99%8D%E5%8A%A9%E6%89%8B/cijfppphclkccmodoeibogbfdmheojae";
+
+function applyTheme(isDark: boolean) {
+  document.documentElement.classList.toggle("dark", isDark);
+  document
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", isDark ? "#111216" : "#ffffff");
+}
+
 export function Layout() {
-  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  const [dark, setDark] = useState(() =>
+    document.documentElement.classList.contains("dark"),
+  );
   const { pathname } = useLocation();
+
   useEffect(() => {
-    const page = navigation.find(item => item.to === pathname)?.label ?? "页面未找到";
-    document.title = `${page} · 小电视空降助手`;
+    const page = navigation.find((item) => item.to === pathname)?.label;
+    document.title = page ? `${page} · 小电视空降助手` : "小电视空降助手";
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [pathname]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => {
+      try {
+        if (localStorage.getItem("bsb-web-theme")) return;
+      } catch {
+        // Ignore storage errors and follow system theme.
+      }
+      applyTheme(event.matches);
+      setDark(event.matches);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
   function toggleTheme() {
     const next = !dark;
-    document.documentElement.classList.toggle("dark", next);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", next ? "#0b0b0f" : "#fafafa");
+    applyTheme(next);
     setDark(next);
-    try { localStorage.setItem("bsb-web-theme", next ? "dark" : "light"); } catch { /* Theme remains usable without storage. */ }
+    try {
+      localStorage.setItem("bsb-web-theme", next ? "dark" : "light");
+    } catch {
+      // Theme remains usable without storage.
+    }
   }
-  return <div className="app-shell">
-    <a href="#main-content" className="skip-link">跳到主要内容</a>
-    <header className="site-header"><div className="page-width header-inner">
-      <Link className="brand" to="/" aria-label="小电视空降助手首页"><img src="/logo.png" width="34" height="34" alt="" /><span>空降助手</span></Link>
-      <nav aria-label="主导航" className="desktop-nav">{navigation.map(item => <NavLink key={item.to} to={item.to} end={item.to === "/"} className={({ isActive }) => cn("nav-link", isActive && "active")}>{item.label}</NavLink>)}</nav>
-      <div className="header-actions"><Button variant="ghost" size="icon" onClick={toggleTheme} aria-label={`切换为${dark ? "浅色" : "深色"}主题`}>{dark ? <Sun /> : <Moon />}</Button><Button asChild variant="outline" className="github-button"><a href={GITHUB_ORG} target="_blank" rel="noreferrer"><Github /><span>GitHub</span><ArrowUpRight className="!size-3" /></a></Button>
-      <Dialog><DialogTrigger asChild><Button variant="ghost" size="icon" className="mobile-menu-trigger" aria-label="打开导航菜单"><Menu /></Button></DialogTrigger><DialogContent className="top-24 translate-y-0"><DialogTitle className="text-lg font-semibold">小电视空降助手</DialogTitle><DialogDescription className="mt-1 text-sm text-muted-foreground">由社区一起，让每一次观看更轻松。</DialogDescription><nav aria-label="移动导航" className="mt-6 flex flex-col gap-2">{navigation.map(item => <DialogClose asChild key={item.to}><NavLink end={item.to === "/"} to={item.to} className={({ isActive }) => cn("rounded-lg px-4 py-3 text-sm", isActive ? "bg-primary/10 font-medium text-primary" : "hover:bg-muted")}>{item.label}</NavLink></DialogClose>)}</nav></DialogContent></Dialog>
-      </div>
-    </div></header>
-    <main id="main-content" tabIndex={-1} className="outline-none"><Outlet /></main>
-    <footer className="site-footer"><div className="page-width footer-inner"><div><Link className="brand footer-brand" to="/"><img src="/logo.png" width="28" height="28" alt="" /><span>小电视空降助手</span></Link><p>让每一份贡献，成为更好的观看体验。</p></div><div className="footer-links"><a href={GITHUB_ORG} target="_blank" rel="noreferrer">开源项目 <ArrowUpRight size={13} /></a><a href={`${GITHUB_PLUGIN}/issues`} target="_blank" rel="noreferrer">反馈问题 <ArrowUpRight size={13} /></a><Link to="/community">社区数据</Link></div></div><div className="page-width footer-bottom"><span>基于 SponsorBlock，由社区共同维护。</span><span className="flex items-center gap-1.5">感谢每一位贡献者 <Heart size={12} aria-hidden="true" /></span></div></footer>
-  </div>;
+
+  return (
+    <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        跳到主要内容
+      </a>
+
+      <header className="site-header">
+        <div className="page-width header-inner">
+          <Link className="brand" to="/" aria-label="小电视空降助手首页">
+            <img src="/logo.png" width="30" height="30" alt="" />
+            <span>小电视空降助手</span>
+          </Link>
+
+          <nav aria-label="主导航" className="desktop-nav">
+            {navigation.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === "/"}
+                className={({ isActive }) =>
+                  cn("nav-link", isActive && "active")
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="header-actions">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleTheme}
+              aria-label={`切换为${dark ? "浅色" : "深色"}主题`}
+            >
+              {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </Button>
+
+            <a
+              href={GITHUB_ORG}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="header-github"
+              aria-label="GitHub 仓库"
+            >
+              <Github className="size-4" />
+              <span>GitHub</span>
+            </a>
+
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="mobile-menu-trigger"
+                  aria-label="打开导航菜单"
+                >
+                  <Menu className="size-4" />
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="top-24 translate-y-0">
+                <DialogTitle className="text-base font-bold">
+                  小电视空降助手
+                </DialogTitle>
+                <DialogDescription className="mt-1 text-sm text-muted-foreground">
+                  由社区共同维护的 B 站片段跳过扩展。
+                </DialogDescription>
+                <nav
+                  aria-label="移动导航"
+                  className="mt-5 flex flex-col gap-1.5"
+                >
+                  {navigation.map((item) => (
+                    <DialogClose asChild key={item.to}>
+                      <NavLink
+                        end={item.to === "/"}
+                        to={item.to}
+                        className={({ isActive }) =>
+                          cn(
+                            "rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors",
+                            isActive
+                              ? "bg-[var(--brand-soft)] text-[var(--brand)]"
+                              : "hover:bg-muted",
+                          )
+                        }
+                      >
+                        {item.label}
+                      </NavLink>
+                    </DialogClose>
+                  ))}
+                </nav>
+              </DialogContent>
+            </Dialog>
+          </div>
+        </div>
+      </header>
+
+      <main id="main-content" tabIndex={-1} className="outline-none">
+        <Outlet />
+      </main>
+
+      <footer className="site-footer">
+        <div className="page-width">
+          <div className="footer-grid">
+            <div className="footer-brand-col">
+              <Link className="brand" to="/">
+                <img src="/logo.png" width="26" height="26" alt="" />
+                <span>小电视空降助手</span>
+              </Link>
+              <p>
+                源自 SponsorBlock，专为 B 站打造的开源众包片段跳过扩展。由社区共同标记恰饭广告、片头片尾与互动提醒。
+              </p>
+            </div>
+
+            <div className="footer-col">
+              <h4>项目</h4>
+              <Link to="/install">安装指南</Link>
+              <a href={EDGE_STORE_URL} target="_blank" rel="noopener noreferrer">
+                Edge 应用商店
+              </a>
+              <a href={RELEASE_URL} target="_blank" rel="noopener noreferrer">
+                GitHub Releases
+              </a>
+              <Link to="/community">社区数据</Link>
+            </div>
+
+            <div className="footer-col">
+              <h4>社区</h4>
+              <Link to="/rank">贡献排行榜</Link>
+              <a href={GITHUB_ORG} target="_blank" rel="noopener noreferrer">
+                GitHub 组织
+                <ArrowUpRight className="inline size-3.5 opacity-60" />
+              </a>
+              <a
+                href={`${GITHUB_PLUGIN}/issues`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                反馈问题
+                <ArrowUpRight className="inline size-3.5 opacity-60" />
+              </a>
+              <a
+                href="https://github.com/ajayyy/SponsorBlock"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                SponsorBlock
+                <ArrowUpRight className="inline size-3.5 opacity-60" />
+              </a>
+            </div>
+          </div>
+
+          <div className="footer-meta">
+            <span>基于 AGPL-3.0 协议开源 · 社区共同维护</span>
+            <span className="inline-flex items-center gap-1.5">
+              感谢每一位提交片段的贡献者
+              <Heart className="size-3.5 text-[var(--brand)]" aria-hidden="true" />
+            </span>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
 }
