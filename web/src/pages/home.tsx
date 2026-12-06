@@ -72,7 +72,7 @@ export function HomePage() {
             rel="noopener noreferrer"
           >
             <img src="/logo.png" alt="" width="20" height="20" />
-            基于 SponsorBlock · 社区驱动的 B 站空降助手
+            基于 SponsorBlock · 社区驱动的 B 站片段跳过扩展
           </a>
 
           <h1>
@@ -81,7 +81,7 @@ export function HomePage() {
           </h1>
 
           <p className="bsb-hero__sub">
-            小电视空降助手由社区共同标记时间段，自动跳过 B 站视频中的恰饭广告、片头片尾与互动提醒，让精彩直接继续。
+            我将如闪电般空降由社区共同标记时间段，自动跳过 B 站视频中的恰饭广告、片头片尾与互动提醒，让精彩直接继续。
           </p>
 
           <div className="bsb-hero__actions">

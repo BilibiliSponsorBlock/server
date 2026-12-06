@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   CHROME_STORE_URL,
-  EDGE_STORE_URL,
+  FIREFOX_STORE_URL,
   GITHUB_ORG,
   GITHUB_PLUGIN,
   RELEASE_URL,
@@ -41,7 +41,7 @@ export function Layout() {
 
   useEffect(() => {
     const page = navigation.find((item) => item.to === pathname)?.label;
-    document.title = page ? `${page} · 小电视空降助手` : "小电视空降助手";
+    document.title = page ? `${page} · 我将如闪电般空降` : "我将如闪电般空降";
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [pathname]);
 
@@ -80,9 +80,9 @@ export function Layout() {
 
       <header className="site-header">
         <div className="page-width header-inner">
-          <Link className="brand" to="/" aria-label="小电视空降助手首页">
+          <Link className="brand" to="/" aria-label="我将如闪电般空降首页">
             <img src="/logo.png" width="30" height="30" alt="" />
-            <span>小电视空降助手</span>
+            <span>我将如闪电般空降</span>
           </Link>
 
           <nav aria-label="主导航" className="desktop-nav">
@@ -134,7 +134,7 @@ export function Layout() {
               </DialogTrigger>
               <DialogContent className="top-24 translate-y-0">
                 <DialogTitle className="text-base font-bold">
-                  小电视空降助手
+                  我将如闪电般空降
                 </DialogTitle>
                 <DialogDescription className="mt-1 text-sm text-muted-foreground">
                   由社区共同维护的 B 站片段跳过扩展。
@@ -178,7 +178,7 @@ export function Layout() {
             <div className="footer-brand-col">
               <Link className="brand" to="/">
                 <img src="/logo.png" width="26" height="26" alt="" />
-                <span>小电视空降助手</span>
+                <span>我将如闪电般空降</span>
               </Link>
               <p>
                 源自 SponsorBlock，专为 B 站打造的开源众包片段跳过扩展。由社区共同标记恰饭广告、片头片尾与互动提醒。
@@ -195,8 +195,12 @@ export function Layout() {
               >
                 Chrome 应用商店
               </a>
-              <a href={EDGE_STORE_URL} target="_blank" rel="noopener noreferrer">
-                Edge 应用商店
+              <a
+                href={FIREFOX_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Firefox 附加组件
               </a>
               <a href={RELEASE_URL} target="_blank" rel="noopener noreferrer">
                 GitHub Releases
