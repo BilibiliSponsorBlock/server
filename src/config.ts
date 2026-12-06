@@ -12,6 +12,14 @@ export const config: SBSConfig = JSON.parse(fs.readFileSync(configFile).toString
 migrate(config);
 addDefaults(config, {
     contributionStats: { enabled: false, collectionStartedAt: null },
+    contentLabels: {
+        enabled: true,
+        minPositiveVotes: 3,
+        minNetVotes: 3,
+        minNegativeVotesToContest: 3,
+        uploaderMinimumEvidenceVideos: 2,
+        maxEvidenceVideosPerSubmission: 5,
+    },
     port: 8080,
     createDatabaseIfNotExist: true,
     schemaFolder: "./databases",
@@ -120,6 +128,20 @@ addDefaults(config, {
             {
                 name: "cidMigrationLog",
             },
+            {
+                name: "contentLabels",
+            },
+            {
+                name: "contentLabelEvidence",
+            },
+            {
+                name: "contentLabelVotes",
+                schema: "private",
+            },
+            {
+                name: "contentLabelEvidenceSubmissions",
+                schema: "private",
+            },
         ],
     },
     diskCacheURL: null,
@@ -177,6 +199,23 @@ if (config.redis.database === undefined) config.redis.database = 0;
 loadFromEnv(config);
 migrate(config);
 config.categories = resolveCategories(config);
+if (typeof config.contentLabels.enabled !== "boolean") {
+    throw new Error("contentLabels.enabled must be a boolean");
+}
+for (const [key, value] of Object.entries({
+    minPositiveVotes: config.contentLabels.minPositiveVotes,
+    minNetVotes: config.contentLabels.minNetVotes,
+    minNegativeVotesToContest: config.contentLabels.minNegativeVotesToContest,
+    uploaderMinimumEvidenceVideos: config.contentLabels.uploaderMinimumEvidenceVideos,
+    maxEvidenceVideosPerSubmission: config.contentLabels.maxEvidenceVideosPerSubmission,
+})) {
+    if (!Number.isSafeInteger(value) || value < 1 || value > 10000) {
+        throw new Error(`contentLabels.${key} must be a positive integer no greater than 10000`);
+    }
+}
+if (config.contentLabels.uploaderMinimumEvidenceVideos > config.contentLabels.maxEvidenceVideosPerSubmission) {
+    throw new Error("contentLabels.uploaderMinimumEvidenceVideos cannot exceed maxEvidenceVideosPerSubmission");
+}
 // Compatibility snapshots for integrations still reading the legacy fields.
 config.categoryList = Object.keys(config.categories).filter((name) => config.categories[name].enabled);
 config.categorySupport = Object.fromEntries(Object.entries(config.categories).map(([name, definition]) => [name, [...definition.actions]]));

@@ -10,6 +10,8 @@
 [unlistedVideos](#unlistedVideos)
 [config](#config)
 [archivedSponsorTimes](#archivedSponsorTimes)
+[contentLabels](#contentLabels)
+[contentLabelEvidence](#contentLabelEvidence)
 
 ### vipUsers
 | Name | Type | |
@@ -146,7 +148,23 @@ Schema 45 adds one public table, `cidMigrationLog`. A successful transaction upd
 | `evidence` | TEXT NOT NULL | JSON comparison evidence, including original-source checks |
 | `segments` | TEXT NOT NULL | JSON list of migrated UUIDs, original CIDs, ranges, categories, actions, durations and submission times |
 
-Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed checks and fingerprints use bounded local files with expiration; worker leases use expiring Redis keys. Playback queries do not read this table. See [the API contract](doc/CID-Migration.md).
+Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed checks and fingerprints use bounded local files with expiration; worker leases use expiring Redis keys. Playback queries do not read this table. See [the API contract](CID-Migration.md).
+
+### contentLabels and contentLabelEvidence (schema 48)
+
+Content labels are separate from SponsorBlock playback categories. A row is keyed by target type, target ID and category, and stores the community vote aggregate, publication state and source provenance. The text-based target and category fields allow new entity types and categories without a table migration.
+
+| Column | Type | Meaning |
+| --- | --- | --- |
+| `id` | UUID PRIMARY KEY | Label identity, referenced by evidence and private votes |
+| `targetType`, `targetID` | TEXT NOT NULL | `video` plus BVID, or `uploader` plus decimal UID |
+| `category` | TEXT NOT NULL | Stable content-label key |
+| `positiveVotes`, `negativeVotes` | INTEGER NOT NULL | Aggregate counts derived from the private vote ledger |
+| `state` | TEXT NOT NULL | `pending`, `active`, `contested` or `rejected` |
+| `source`, `sourceRef` | TEXT NOT NULL | `community` or pinned external reference and source URL |
+| `createdAt`, `updatedAt` | BIGINT NOT NULL | Unix milliseconds |
+
+`contentLabelEvidence` stores public evidence BVIDs. Its primary key is `(labelID, videoID)`; deleting the parent label cascades to its evidence. Active-feed queries are indexed by target type, category and target ID. Application-level exports include both public label tables and both private audit-ledger tables.
 
 ### unlistedVideos
 
@@ -200,11 +218,13 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 [ratings](#ratings)
 [tempVipLog](#tempVipLog)
 [userNameLogs](#userNameLogs)
+[contentLabelVotes](#contentLabelVotes)
+[contentLabelEvidenceSubmissions](#contentLabelEvidenceSubmissions)
 
 ### segment_daily_stats
 
 Private schema version 16 adds daily skip collection. This table is not part of
-public exports. See [Daily skip collection](doc/Daily-Skip-Stats.md)
+public exports. See [Daily skip collection](Daily-Skip-Stats.md)
 for counting, transaction and retention rules.
 
 | Name | Type | Description |
@@ -222,6 +242,15 @@ for counting, transaction and retention rules.
 All columns are NOT NULL. The composite primary key is
 `(stat_date, service, segment_uuid, category, action_type)`. No foreign key cascades
 from the live segment table, and collection does not automatically expire rows.
+
+### contentLabelVotes and contentLabelEvidenceSubmissions (private schema 18)
+
+The private ledger stores hashed client user IDs and globally salted IP hashes. Raw user IDs and IP addresses are not stored. A client has at most one current vote per label; changing or withdrawing a vote updates this ledger and the public aggregate in one transaction.
+
+| Table | Columns |
+| --- | --- |
+| `contentLabelVotes` | `labelID` UUID, hashed `userID`, `hashedIP`, `type` (-1 or 1), `timeSubmitted` |
+| `contentLabelEvidenceSubmissions` | `labelID` UUID, `videoID`, hashed `userID`, `hashedIP`, `timeSubmitted` |
 
 ### votes
 

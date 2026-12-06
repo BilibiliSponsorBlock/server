@@ -53,6 +53,7 @@ import { shadowBanUser } from "./routes/shadowBanUser";
 import { viewedVideoSponsorTime } from "./routes/viewedVideoSponsorTime";
 import { voteOnPortVideo } from "./routes/voteOnPortVideo";
 import { getUserID as voteGetUserID, voteOnSponsorTime } from "./routes/voteOnSponsorTime";
+import { getContentLabelCategoryList, getContentLabelFeed, getContentLabels, postContentLabelVote, postContentLabels } from "./routes/contentLabels";
 
 export function createServer(callback: () => void): Server {
     // Create a service (the app object is just a callback).
@@ -165,6 +166,17 @@ function setupRoutes(router: Router, server: Server) {
     router.get("/api/update", getUpdate);
     router.post("/api/update", postUpdate);
     router.get("/api/capabilities", getCapabilities);
+
+    // Community content labels are independent of playback segment categories.
+    router.get("/api/contentLabels/categories", getContentLabelCategoryList);
+    router.get("/api/contentLabels", getContentLabels);
+    router.get("/api/contentLabels/list", getContentLabelFeed);
+    router.post("/api/contentLabels", rateLimitMiddleware({
+        windowMs: 3600000, max: 20, statusCode: 429, message: "Too many content label submissions, please retry later",
+    }, undefined, "rl:contentLabelSubmit:"), postContentLabels);
+    router.post("/api/contentLabels/vote", rateLimitMiddleware({
+        windowMs: 3600000, max: 60, statusCode: 429, message: "Too many content label votes, please retry later",
+    }, undefined, "rl:contentLabelVote:"), postContentLabelVote);
 
     //submit video to lock categories
     router.post("/api/lockCategories", postLockCategories);
