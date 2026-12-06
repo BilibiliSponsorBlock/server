@@ -34,7 +34,7 @@ Content-Type: application/json
 }
 ```
 
-三个字段必填，CID 使用十进制字符串。POST 和 GET/HEAD 均仅允许正式 VIP。客户端使用 `Authorization: Bearer <privateUserID>`；POST 也支持在 JSON 中增加 `userID` 字段，含义与现有提交接口一致，是私有 ID。GET 不接受 URL 中的凭证。缺少、格式错误、非 VIP 或将公开用户哈希当作凭证均返回 403；临时 VIP 不授予迁移权限。两个位置同时提供不同凭证也返回 403。权限查询故障返回 503，不执行迁移。客户端不能提交图片地址、相似度或验证结论。每个 IP 每小时最多上报 20 次，Redis 全局租约限制同时只执行一次验证。`GET /api/capabilities` 的 `cidReplacement.reporting` 表示该节点是否提供迁移，`requiresVIP: true` 表示需要 VIP 权限，不代表当前用户已获授权；写入与状态查询应使用主站。
+三个字段必填，CID 使用十进制字符串。POST 和 GET/HEAD 均仅允许正式 VIP。客户端使用 `Authorization: Bearer <privateUserID>`；POST 也支持在 JSON 中增加 `userID` 字段，含义与现有提交接口一致，是私有 ID。GET 不接受 URL 中的凭证。缺少、格式错误、非 VIP 或将公开用户哈希当作凭证均返回 403；临时 VIP 不授予迁移权限。两个位置同时提供不同凭证也返回 403。权限查询故障返回 503，不执行迁移。客户端不能提交图片地址、相似度或验证结论。每个 IP 每小时最多上报 20 次，Redis 全局租约限制同时只执行一次验证。`GET /api/capabilities` 的 `cidReplacement.reporting` 表示该节点是否提供迁移，`requiresVIP: true` 表示需要 VIP 权限。
 
 服务端复用 `getHashCache` 与 `isUserVIP`，每次访问都重新查询正式 VIP 表，包括读取缓存结果；撤销 VIP 后下一次访问即拒绝。凭证不进入迁移结果、缓存键或迁移日志。VIP 仍受每 IP 的上报次数及 B 站出站限速约束。
 
@@ -132,7 +132,7 @@ CID 迁移的出站请求通过 Redis TTL 协调，相邻 API 请求的发起时
 
 HTTP `401/403/412/429`，或 API 返回 `-101/-352/-401/-403/-412/-509/-799` 时，立即停止当前任务的出站请求并进入至少 10 分钟的共享冷却，不再尝试备用入口。有效的、更长的 `Retry-After` 会延长冷却；已有冷却不会被缩短。冷却期间，需要请求 B 站的任务直接返回 `inconclusive`，原因是 `bilibili_rate_limited`，不等待冷却结束。
 
-限速器访问 Redis 失败时停止出站请求，返回 `inconclusive / bilibili_rate_limit_unavailable`；获取全局任务租约失败仍按接口约定返回 503。等待普通请求间隔期间若验证预算耗尽，也停止请求；不设置任务队列、不自动重试风控失败。限速用于降低风控风险，不代表上游不会限流。这里的共享限制覆盖 CID 迁移请求，其余业务的 B 站请求仍沿用原实现。
+限速器访问 Redis 失败时停止出站请求，返回 `inconclusive / bilibili_rate_limit_unavailable`；获取全局任务租约失败仍按接口约定返回 503。等待普通请求间隔期间若验证预算耗尽，也停止请求；不设置任务队列、不自动重试风控失败。限速用于降低风控风险。这里的共享限制覆盖 CID 迁移请求，其余业务的 B 站请求仍沿用原实现。
 
 ## 语义跳过补充规则
 
@@ -212,7 +212,7 @@ Schema 45 只新增一张 `cidMigrationLog`：每次成功迁移一行，保存 
 
 预览只能证明已采样画面的相似性，不能确认采样间隙或音频。明显内容替换可以保留不迁移，即使人工认为广告语义仍成立；同位置的新 CID 用户标记目前只作研究证据，不自动覆盖视觉检查。
 
-提交代码不代表上线。主站须在提交推送至 `master`、正常 CI/CD 检查与镜像构建成功后，部署该提交对应的产物；上线前核对提交与镜像 digest，保留回滚产物。
+主站须在提交推送至 `master`、正常 CI/CD 检查与镜像构建成功后，部署该提交对应的产物；上线前核对提交与镜像 digest，保留回滚产物。
 
 
 ### CID 迁移专用代理与下载重试

@@ -7,7 +7,7 @@
 ## 基本判断
 
 - `doc/` 是用户维护的业务与 API 事实源，重构时优先用它校验意图。
-- `plan/` 只是执行计划，不代表当前代码事实。
+- `plan/` 只是执行计划。
 - 现有测试数量不少，但当前 `npm test` 入口存在旧路径问题，必须先修复。
 - `src/routes/postSkipSegments.ts`、`src/routes/getSkipSegments.ts`、`src/routes/voteOnSponsorTime.ts` 是优先改造对象。
 - 暂不引入 `tsyringe`、Controller 基类、泛型 Repository 基类；先用普通函数、按用例命名的模块和现有 DAO 模式完成边界收束。
