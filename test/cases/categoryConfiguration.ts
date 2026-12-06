@@ -18,6 +18,11 @@ describe("category configuration", () => {
         assert.deepStrictEqual(categories.jumpscare.actions, [ActionType.Mute]);
         assert.strictEqual(categories.jumpscare.enabled, true);
         assert.strictEqual(categories.jumpscare.sponsorBlock, false);
+        for (const category of ["aigc_voiceover", "aigc_script", "aigc_video", "aigc_overall"]) {
+            assert.deepStrictEqual(categories[category].actions, [ActionType.Full]);
+            assert.strictEqual(categories[category].enabled, true);
+            assert.strictEqual(categories[category].sponsorBlock, false);
+        }
         assert.strictEqual(categories.padding.excludeFromCoverage, true);
         assert.strictEqual(categories.sponsor.minimumSkipDuration, 1);
         assert.ok(categories.sponsor.fullVideoPriority < categories.exclusive_access.fullVideoPriority);

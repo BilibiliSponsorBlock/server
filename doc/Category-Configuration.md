@@ -2,7 +2,7 @@
 
 内置分类统一定义在 `src/config/categoryDefinitions.ts`。服务启动时合并 `config.json` 的覆盖项，得到 `config.categories`。查询、提交校验、分类投票、锁定、用户权限、统计和 SponsorBlock 转载请求都使用这份配置。
 
-默认包含 `jumpscare`，只支持已有的 `mute` 动作。分类存储格式和接口参数不变，不需要数据库迁移。
+默认包含 `jumpscare` 和四个 AIGC 整片分类（`aigc_voiceover`、`aigc_script`、`aigc_video`、`aigc_overall`）。AIGC 分类只支持已有的 `full` 动作，其他分类继续按各自定义提供动作。分类存储格式和接口参数不变，不需要数据库迁移。
 
 ## 覆盖默认分类
 
