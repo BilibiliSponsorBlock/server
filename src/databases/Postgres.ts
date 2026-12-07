@@ -3,6 +3,7 @@ import { IDatabase, QueryOption, QueryType } from "./IDatabase";
 import { Client, Pool, PoolClient, QueryResult, types } from "pg";
 
 import fs from "fs";
+import { operationContext, qualifyOperationQuery } from "./operationContext";
 import { CustomPostgresReadOnlyConfig, CustomWritePostgresConfig } from "../types/config.model";
 import { timeoutPomise, PromiseWithState, savePromiseState, nextFulfilment } from "../utils/promise";
 
@@ -143,6 +144,11 @@ export class Postgres implements IDatabase {
     /** Run work on one primary connection; use qualified table names for cross-schema writes. */
     async transaction<T>(work: (client: Pick<Client, "query">) => Promise<T>): Promise<T> {
         if (this.config.readOnly) throw new Error("Database writes are disabled in read-only mode");
+        const context = operationContext.getStore();
+        if (context) {
+            if (!context.active) throw new Error("Operation transaction has ended");
+            return work(context.client);
+        }
         const start = Date.now();
         this.activePostgresRequests++;
         let client: PoolClient;
@@ -188,7 +194,13 @@ export class Postgres implements IDatabase {
             }
         }
 
-        Logger.debug(`prepare (postgres): type: ${type}, query: ${query}, params: ${params}`);
+        const context = operationContext.getStore();
+        if (context) {
+            if (!context.active) throw new Error("Operation transaction has ended");
+            const result = await context.client.query(qualifyOperationQuery(query, this.config.schema ?? "public"), params);
+            return type === "get" ? result.rows[0] : type === "all" ? result.rows : undefined;
+        }
+        Logger.debug(`prepare (postgres): type: ${type}, query: ${query}`);
 
         if (this.config.postgres.maxActiveRequests && this.isReadQuery(type)
                 && this.activePostgresRequests > this.config.postgres.maxActiveRequests) {

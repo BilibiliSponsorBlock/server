@@ -11,6 +11,12 @@ export const config: SBSConfig = JSON.parse(fs.readFileSync(configFile).toString
 // Normalize legacy connection settings before filling nested defaults.
 migrate(config);
 addDefaults(config, {
+    mirror: {
+        primaryURL: "", publicURL: "", name: "Mirror", token: "", requireAuth: false,
+        directoryEnabled: true, intervalMs: 300000, stateDirectory: "./databases/mirror-state",
+        backupDirectory: "./databases/mirror-backups", backupSchedule: "0 6 * * *",
+        backupDays: 7, logDays: 30, queueMaxBytes: 104857600, requestMaxBytes: 1048576,
+    },
     contributionStats: { enabled: false, collectionStartedAt: null },
     port: 8080,
     createDatabaseIfNotExist: true,
@@ -181,6 +187,21 @@ config.categories = resolveCategories(config);
 config.categoryList = Object.keys(config.categories).filter((name) => config.categories[name].enabled);
 config.categorySupport = Object.fromEntries(Object.entries(config.categories).map(([name, definition]) => [name, [...definition.actions]]));
 validateServiceMode(config.mode);
+if (config.mode === "mirror") {
+    if (!config.mirror.primaryURL || !config.mirror.publicURL || config.readOnly) {
+        throw new Error("Mirror mode requires mirror_primaryURL, mirror_publicURL and readOnly=false (the queue and replication need database writes)");
+    }
+    for (const address of [config.mirror.primaryURL, config.mirror.publicURL]) {
+        const url = new URL(address);
+        if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+            throw new Error("Mirror URLs must be HTTPS origins");
+        }
+    }
+}
+for (const key of ["intervalMs", "backupDays", "logDays", "queueMaxBytes", "requestMaxBytes"] as const) {
+    if (!Number.isSafeInteger(config.mirror[key]) || config.mirror[key] <= 0) throw new Error(`Invalid mirror.${key}`);
+}
+if (config.mirror.requestMaxBytes < 16384) throw new Error("mirror.requestMaxBytes must be at least 16384");
 
 // Add defaults
 function addDefaults(config: Record<string, any>, defaults: Record<string, any>) {

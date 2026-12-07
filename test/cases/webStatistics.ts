@@ -7,6 +7,8 @@ import { db } from "../../src/databases/databases";
 import { getOverview } from "../../src/routes/getOverview";
 import { getLeaderboard } from "../../src/routes/getLeaderboard";
 import redis from "../../src/service/redis/redis";
+import { invalidateWebStatistics } from "../../src/service/webStatistics";
+import { QueryCacher } from "../../src/utils/queryCacher";
 
 // These tests use the runner's isolated PostgreSQL database. Rebind only the three
 // statistics relations to our own schema so full-suite fixtures cannot affect totals.
@@ -290,6 +292,34 @@ describe("web statistics APIs", () => {
         refresh();
         assert.equal((await overview()).body.totals.segments, 2);
         assert.equal(transaction.callCount, 2);
+    });
+
+    it("refreshes a completed snapshot after replicated data changes within the same window", async () => {
+        await segment("before-replication");
+        assert.equal((await overview()).body.totals.segments, 1);
+        await segment("after-replication");
+        QueryCacher.invalidatePendingReads();
+        invalidateWebStatistics();
+        cached.clear();
+        assert.equal((await overview()).body.totals.segments, 2);
+        assert.equal(transaction.callCount, 2);
+    });
+
+    it("does not cache a read that completes after replication invalidation", async () => {
+        let release: (value: string) => void;
+        let began: () => void;
+        const started = new Promise<void>(resolve => { began = resolve; });
+        const pending = QueryCacher.get(() => {
+            began();
+            return new Promise<string>(resolve => { release = resolve; });
+        }, "web.stats.replication-race", 300);
+        await started;
+        QueryCacher.invalidatePendingReads();
+        release("old");
+        assert.equal(await pending, "old");
+        assert.equal(redisSet.callCount, 0);
+        assert.equal(await QueryCacher.get(() => Promise.resolve("new"), "web.stats.replication-race", 300), "new");
+        assert.equal(redisSet.callCount, 1);
     });
 
     it("returns uncached failures, recovers, and limits database admission", async () => {

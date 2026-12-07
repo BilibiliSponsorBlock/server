@@ -1,4 +1,5 @@
 import { db } from "../databases/databases";
+import { operationContext } from "../databases/operationContext";
 import { UserID } from "../types/user.model";
 import { QueryCacher } from "../utils/queryCacher";
 import { reputationKey } from "./redis/redisKeys";
@@ -44,6 +45,7 @@ export async function getReputation(userID: UserID): Promise<number> {
                 THEN 1 ELSE 0 END) AS "mostUpvotedInLockedVideoSum"
         FROM "sponsorTimes" as "a" WHERE "userID" = ? AND "actionType" != 'full'`, [userID, weekAgo, pastDate, userID], { useReplica: true }) as Promise<ReputationDBResult>;
 
+    if (operationContext.getStore()) return calculateReputationFromMetrics(await fetchFromDB());
     const promise = activeReputationRequests[userID] ?? QueryCacher.get(fetchFromDB, reputationKey(userID));
     activeReputationRequests[userID] = promise;
 

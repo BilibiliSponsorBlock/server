@@ -1,4 +1,5 @@
 import { config } from "../../config";
+import { operationContext } from "../../databases/operationContext";
 import { isCategoryEnabled, supportsCategoryAction } from "../../config/categories";
 import { QueryExecutor, withTransaction } from "../../databases/transaction";
 import { updateSegmentVideoDuration } from "../../dao/segmentRepository";
@@ -209,7 +210,9 @@ export async function voteSegment(
                 .catch((error) => Logger.error(`Vote cache invalidation failed: ${error}`));
         }
         if (checkDuration) {
-            hideStaleSegmentsAfterVote(UUID).catch((error) => Logger.error(`checkVideoDuration: ${error}`));
+            const operation = operationContext.getStore();
+            if (operation) operation.afterCommit.push(() => hideStaleSegmentsAfterVote(UUID));
+            else hideStaleSegmentsAfterVote(UUID).catch((error) => Logger.error(`checkVideoDuration: ${error}`));
         }
         return result;
     } catch (error) {

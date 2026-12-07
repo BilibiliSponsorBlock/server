@@ -1,5 +1,6 @@
 import { validateCid } from "../service/validate/validator";
 import { Request, Response } from "express";
+import { operationTime } from "../databases/operationContext";
 import { HiddenType, Service, VideoDuration, VoteType } from "../types/segments.model";
 import { db } from "../databases/databases";
 import { withTransaction } from "../databases/transaction";
@@ -196,7 +197,7 @@ export async function postPortVideo(req: Request, res: Response): Promise<Respon
         // prepare to be saved
         const isVIP = await isUserVIP(userID);
         const userAgent = req.query.userAgent ?? req.body.userAgent ?? parseUserAgentFromHeaders(req.headers) ?? "";
-        const timeSubmitted = Date.now();
+        const timeSubmitted = operationTime();
         const matchVideoUUID = getMatchVideoUUID(bvID, ytbID, userID, paramBiliDuration, ytbDuration, timeSubmitted, cid);
         const startingVotes = 0;
         const startingLocked = isVIP ? 1 : 0;

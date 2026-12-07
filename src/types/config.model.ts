@@ -6,6 +6,7 @@ export type RuntimeMode = ""
     | "development"
     | "test"
     | "production"
+    | "mirror"
     | "init-db-and-exit";
 
 interface RedisConfig extends redis.RedisClientOptions {
@@ -50,6 +51,7 @@ export interface CustomPostgresReadOnlyConfig extends CustomPostgresConfig {
 }
 
 export interface SBSConfig {
+    mirror: MirrorConfig;
     contributionStats?: { enabled: boolean; collectionStartedAt: string | null };
     ota: { enabled: boolean };
     [index: string]: any;
@@ -114,6 +116,23 @@ export interface SBSConfig {
         /** Metric export interval in milliseconds, default 60000 */
         metricsIntervalMs?: number;
     };
+}
+
+export interface MirrorConfig {
+    primaryURL: string;
+    publicURL: string;
+    name: string;
+    token: string;
+    requireAuth: boolean;
+    directoryEnabled: boolean;
+    intervalMs: number;
+    stateDirectory: string;
+    backupDirectory: string;
+    backupSchedule: string;
+    backupDays: number;
+    logDays: number;
+    queueMaxBytes: number;
+    requestMaxBytes: number;
 }
 
 export interface RateLimitConfig {

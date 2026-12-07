@@ -20,6 +20,16 @@ function loadConfig(input: object, environment: Record<string, string> = {}) {
 }
 
 describe("nested configuration defaults", () => {
+    it("supports mirror environment configuration and anonymous defaults", () => {
+        const result = loadConfig({ mode: "mirror" }, {
+            mirror_primaryURL: "https://primary.example.com", mirror_publicURL: "https://mirror.example.com",
+            mirror_token: "test-token", mirror_name: "Test mirror",
+        });
+        assert.strictEqual(result.mode, "mirror");
+        assert.strictEqual(result.mirror.requireAuth, false);
+        assert.strictEqual(result.mirror.token, "test-token");
+        assert.strictEqual(result.mirror.intervalMs, 300000);
+    });
     it("preserves an API relay configured in JSON when Compose overrides are empty", () => {
         const result = loadConfig({ mode: "production", bilibiliApiURL: "http://relay.example.test:18080", bilibiliFallbackApiURL: "" },
             { bilibiliApiURL: "", bilibiliFallbackApiURL: "" });

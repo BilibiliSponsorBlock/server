@@ -77,7 +77,7 @@ class Logger {
         const isError = value instanceof Error;
         const message = isError ? value.message : String(value);
 
-        if (config.mode === "production") {
+        if (config.mode === "production" || config.mode === "mirror") {
             // eslint-disable-next-line no-console
             console.log(JSON.stringify({
                 timestamp: new Date().toISOString(),

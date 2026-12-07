@@ -52,6 +52,13 @@ interface AggregateRow {
 let completed: CachedSnapshot | undefined;
 const pending = new Map<string, Promise<CachedSnapshot>>();
 let activeReads = 0;
+let generation = 0;
+
+export function invalidateWebStatistics(): void {
+    generation++;
+    completed = undefined;
+    pending.clear();
+}
 
 function number(value: string | number): number {
     const result = Number(value);
@@ -151,6 +158,7 @@ const compareID = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
 /** One snapshot and three stable orderings shared by both routes for five minutes. */
 export async function getWebStatistics(): Promise<CachedSnapshot> {
+    const readGeneration = generation;
     const now = Date.now();
     const expiresAt = (Math.floor(now / WINDOW) + 1) * WINDOW;
     const startedAt = contributionStatsAvailable() ? config.contributionStats.collectionStartedAt : null;
@@ -175,7 +183,7 @@ export async function getWebStatistics(): Promise<CachedSnapshot> {
                 .sort((a, b) => b[metric] - a[metric] || compareID(a.publicUserID, b.publicUserID));
             const result = { key, expiresAt, snapshot,
                 rankings: { submissions: order("submissions"), saved: order("savedMs"), skips: order("skips") } };
-            if (expiresAt > Date.now()) completed = result;
+            if (readGeneration === generation && expiresAt > Date.now()) completed = result;
             return result;
         })();
         pending.set(key, task);

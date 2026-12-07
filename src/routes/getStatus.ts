@@ -1,4 +1,5 @@
 import { db, privateDB } from "../databases/databases";
+import { isMirror, mirrorStatus } from "../service/mirror/status";
 import { Logger } from "../utils/logger";
 import { Request, Response } from "express";
 import os from "os";
@@ -46,7 +47,8 @@ export async function getStatus(req: Request, res: Response, server: Server): Pr
             postgresStats: db.getStats(),
             postgresPrivateStats: privateDB.getStats(),
             redisStats: getRedisStats(),
-            role: "primary",
+            role: isMirror() ? "mirror" : "primary",
+            ...(isMirror() ? { mirror: mirrorStatus } : {}),
         };
 
         return value ? res.send(JSON.stringify(statusValues[value])) : res.send(statusValues);

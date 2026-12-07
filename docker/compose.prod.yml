@@ -3,13 +3,7 @@ name: sponsorblockserver
 
 services:
   server:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile
-      args:
-        NODE_IMAGE: docker.1ms.run/library/node:22.23.2-bookworm-slim
-        GIT_COMMIT: ${BSB_GIT_COMMIT:?set BSB_GIT_COMMIT to the full Git commit}
-    image: bsb-server:${BSB_IMAGE_TAG:?set BSB_IMAGE_TAG to the Git commit tag}
+    image: ${BSB_IMAGE:?set BSB_IMAGE to the verified CI image digest}
     container_name: bsb-server
     network_mode: host
     restart: unless-stopped
@@ -17,6 +11,10 @@ services:
       NODE_ENV: production
       TZ: Asia/Hong_Kong
       mode: production
+      mirror_requireAuth: ${MIRROR_REQUIRE_AUTH:-false}
+      mirror_directoryEnabled: ${MIRROR_DIRECTORY_ENABLED:-true}
+      mirror_stateDirectory: /var/lib/bsb/node
+      mirror_backupDirectory: /var/lib/bsb/backups
       DEPLOYMENT_REGION: overseas
       # Dedicated Actions publishing credential; empty disables publication.
       UPDATE_PUBLISH_KEY: ${UPDATE_PUBLISH_KEY:-}
@@ -28,6 +26,8 @@ services:
       - ${BSB_CONFIG_PATH:-./config.json}:/usr/src/app/config.json:ro
       - ${EXPORT_PATH:?set EXPORT_PATH to the host export directory}:/usr/src/export
       - cid-verification-cache:/usr/src/app/databases/cache/cid
+      - mirror-node-state:/var/lib/bsb/node
+      - mirror-backups:/var/lib/bsb/backups
     logging:
       driver: json-file
       options:
@@ -37,3 +37,5 @@ services:
 
 volumes:
   cid-verification-cache:
+  mirror-node-state:
+  mirror-backups:

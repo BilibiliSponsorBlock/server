@@ -8,6 +8,7 @@ import { connectionPromise } from "./service/redis/redis";
 import redis from "./service/redis/redis";
 import { Server } from "http";
 import { getCidDiskCache } from "./service/cid/cidDiskCache";
+import { initializeMirrorService, startMirrorService, stopMirrorService } from "./service/mirror/runtime";
 
 let server: Server | undefined;
 let shuttingDown = false;
@@ -24,6 +25,7 @@ async function shutdown(reason: string, exitCode: number): Promise<void> {
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
     await redis.quit().catch((error) => Logger.error(error));
+    await stopMirrorService().catch((error) => Logger.error(error));
 
     clearTimeout(forceExit);
     process.exit(exitCode);
@@ -59,7 +61,8 @@ async function init() {
 
     // Initialize PostgreSQL schemas without starting the HTTP server.
     if (config.mode === "init-db-and-exit") process.exit(0);
-    if (!config.readOnly && config.cidReplacement.enabled) getCidDiskCache();
+    await initializeMirrorService();
+    if (config.mode !== "mirror" && !config.readOnly && config.cidReplacement.enabled) getCidDiskCache();
     // do not enable init-db-only mode for usage.
     (global as any).HEADCOMMIT = config.mode === "development" ? "development" : config.mode === "test" ? "test" : (getCommit() as string);
     server = createServer(() => {
@@ -67,6 +70,7 @@ async function init() {
 
         // ignite cron job after server created
         startAllCrons();
+        startMirrorService();
     }).setTimeout(15000);
 }
 

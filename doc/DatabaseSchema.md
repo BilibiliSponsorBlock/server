@@ -192,6 +192,15 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 
 # Private
 
+### Mirror replication (schema 18)
+
+`private.mirror` stores `id`, `name`, token digest, `created_at`, enablement, public key,
+public HTTPS URL, verification/heartbeat timestamps, service state and acknowledged cursor.
+`mirror_capture`, `mirror_log`, `mirror_state` and `mirror_outbox` are local replication state.
+`mirror_operation_receipts` is replicated with business data so retries remain idempotent after promotion.
+Credentials, node registration and outbox contents are excluded from mirror downloads.
+See [Mirror protocol and operations](Mirror.md).
+
 [segment_daily_stats](#segment_daily_stats)
 [votes](#votes)
 [categoryVotes](#categoryVotes)

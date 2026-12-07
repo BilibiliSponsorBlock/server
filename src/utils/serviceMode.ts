@@ -5,6 +5,7 @@ const supportedModes = new Set<RuntimeMode>([
     "development",
     "test",
     "production",
+    "mirror",
     "init-db-and-exit",
 ]);
 

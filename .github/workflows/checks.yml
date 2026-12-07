@@ -2,7 +2,7 @@ name: Server checks
 
 on:
   push:
-    branches: [master]
+    branches: [master, codex/mirror-sync]
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -67,6 +67,8 @@ jobs:
             web/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Install PostgreSQL backup client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client-16
       - name: Install web dependencies
         run: npm ci --prefix web
       - name: Build web
@@ -75,3 +77,5 @@ jobs:
         run: npm run lint
       - name: Compile and run tests
         run: npm test
+      - name: Two database mirror recovery and promotion
+        run: npm run test:mirror

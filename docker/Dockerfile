@@ -1,5 +1,7 @@
 ARG NODE_IMAGE=node:22.23.2-bookworm-slim
 
+FROM postgres:16.15-bookworm AS pg-tools
+
 FROM ${NODE_IMAGE} AS web-builder
 WORKDIR /web
 ARG NPM_REGISTRY=https://registry.npmjs.org
@@ -43,7 +45,7 @@ RUN if [ -n "$DEBIAN_MIRROR" ]; then \
     fi && \
     apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      postgresql-client \
+      libpq5 libreadline8 liblz4-1 libzstd1 libssl3 libgssapi-krb5-2 zlib1g \
       zip \
       tzdata \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
@@ -51,6 +53,9 @@ RUN if [ -n "$DEBIAN_MIRROR" ]; then \
     && rm -rf /var/lib/apt/lists/*
 
 ARG GIT_COMMIT=unknown
+COPY --from=pg-tools /usr/lib/postgresql/16/bin/pg_dump /usr/local/bin/pg_dump
+COPY --from=pg-tools /usr/lib/postgresql/16/bin/pg_restore /usr/local/bin/pg_restore
+COPY --from=pg-tools /usr/lib/postgresql/16/bin/psql /usr/local/bin/psql
 ENV BSB_GIT_COMMIT=$GIT_COMMIT
 LABEL org.opencontainers.image.revision=$GIT_COMMIT
 

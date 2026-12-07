@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { config } from "../../config";
 import { Logger } from "../../utils/logger";
 import redis from "./redis";
+import { operationContext } from "../../databases/operationContext";
 
 const defaultTimeout = 20000;
 
@@ -15,6 +16,7 @@ export type AcquiredLock =
       };
 
 export async function acquireLock(key: string, timeout = defaultTimeout): Promise<AcquiredLock> {
+    if (operationContext.getStore()?.simulation) return { status: true, unlock: () => void 0 };
     if (!config.redis?.enabled) {
         return {
             status: true,

@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { Server } from "http";
 import { config } from "../config";
+import { businessReady } from "../service/mirror/status";
 import { getRedisStats } from "../service/redis/redis";
 import { db } from "../databases/databases";
 import { privateDB } from "../databases/databases";
@@ -8,6 +9,7 @@ import redis from "../service/redis/redis";
 import { promiseOrTimeout } from "../utils/promise";
 
 export async function getReady(req: Request, res: Response, server: Server): Promise<Response> {
+    if (!businessReady()) return res.sendStatus(503);
     try {
         const dependencyChecks: Promise<unknown>[] = [
             promiseOrTimeout(db.prepare("get", "SELECT 1 AS ready"), 1000),

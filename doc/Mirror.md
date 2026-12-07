@@ -1,0 +1,140 @@
+# 镜像节点、同步协议与接管
+
+## 角色与数据范围
+
+主站使用 `mode=production`，镜像使用 `mode=mirror`。两者使用同一 CI Docker 镜像和数据库结构，每个站点独立持有 PostgreSQL。切换角色继续使用本机数据库，不连接已离线主站的数据库。
+
+镜像完整复制以下业务表：
+
+- public：`sponsorTimes`、`userNames`、`categoryVotes`、`lockCategories`、`warnings`、`vipUsers`、`shadowBannedUsers`、`shadowBannedIPs`、`userFeatures`、`portVideo`、`config`、`extensionUpdates`、`unlistedVideos`、`archivedSponsorTimes`、`videoInfo`、`cidMigrationLog`。
+- private：`sponsorTimes`、`votes`、`categoryVotes`、`portVideo`、`portVideoVotes`、`segment_daily_stats`、`userNameLogs`、`tempVipLog`、`config`、镜像操作回执。
+
+许可证、OAuth 令牌、镜像鉴权记录、本机操作队列及运行状态不对外分发。数据库配置中的结构版本由协议核验，普通增量不能修改。应用配置文件、`globalSalt`、管理员身份和节点私钥由部署者在每个站点预先配置，不经过同步接口下发。
+
+**默认允许匿名节点完整拉取上述业务表并上报普通操作。**这包括 IP 哈希、投票明细、权限及封禁记录。设置 `mirror_requireAuth=true` 可要求有效 token。匿名与 token 节点均必须提供可验证的公网 HTTPS 服务，使用本机持久化签名身份；匿名不等于任意客户端可直接下载。
+
+## Docker 快速配置
+
+环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。先完成反向代理配置，使节点在初始化阶段也能被主站访问。参考 `deploy/mirror/nginx.conf.example`；代理应覆盖客户端传入的 `X-Forwarded-For`。
+
+1. 将代码合入 `master` 并推送，等待同一提交的 `Server checks`、`Build and publish server` 成功，核对镜像 revision 与 digest。开发分支不会自动发布生产镜像。
+2. 复制 `docker/mirror.env.example` 为部署环境文件，将 `BSB_IMAGE` 设置为核验后的 `ghcr.io/...@sha256:...`。
+3. 复制 `deploy/mirror/config.json.example` 为 `.deploy/mirror.config.json`，通过可信运维渠道配置与主站一致的 `globalSalt`，并预设本机管理员身份等；环境文件中的 `BSB_CONFIG_PATH` 指向该文件。相同盐值确保复制过来的 IP 哈希和封禁判断保持一致。不要把本机凭据提交到仓库。
+4. 配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`；匿名模式下 `MIRROR_TOKEN` 留空。
+5. 启动：
+
+```sh
+docker compose --project-directory . --env-file .deploy/mirror.env -f docker/compose.mirror.yml up -d --no-build
+```
+
+Compose 启动 PostgreSQL 16、Redis 7 和应用，数据库及节点身份分别持久化。应用只绑定宿主机回环地址，由 HTTPS 代理提供公网访问。主站也可使用该 Compose 并设置 `BSB_MODE=production`，或继续使用 `docker/compose.prod.yml` 连接现有数据库。
+
+首次启动先初始化数据库结构，然后在 HTTPS 地址上提供状态与挑战接口。主站完成回源验证后，镜像下载快照、恢复、校验、追赶增量，最后 `/api/ready` 返回 200。初始化期间业务接口返回 503；不要用业务 readiness 阻断反向代理的挑战接口。
+
+配置或镜像变更上线同样遵循正常 CI/CD。Compose 不包含生产现场构建步骤。
+
+## 配置与 token
+
+| 环境变量 | 默认值 / 说明 |
+| --- | --- |
+| `mode` | 主站 `production`，镜像 `mirror` |
+| `mirror_primaryURL` | 镜像必填，上游 HTTPS origin，不包含 `/api` 路径 |
+| `mirror_publicURL` | 镜像必填，本机公网 HTTPS origin |
+| `mirror_name` | `Mirror` |
+| `mirror_token` | 空；鉴权开启时填写主站签发 token |
+| `mirror_requireAuth` | `false`；主站拉取和上报鉴权开关 |
+| `mirror_directoryEnabled` | `true`；主站镜像目录开关 |
+| `mirror_intervalMs` | `300000`；五分钟同步一次，启动时立即尝试 |
+| `mirror_backupSchedule` | `0 6 * * *`，Asia/Shanghai |
+| `mirror_backupDays` / `mirror_logDays` | `7` / `30` |
+| `mirror_queueMaxBytes` | `104857600`；加密待处理队列上限 |
+| `mirror_requestMaxBytes` | `1048576`；同步请求大小上限 |
+| `mirror_stateDirectory` | 节点私钥、队列加密密钥和恢复中间文件；必须持久化 |
+| `mirror_backupDirectory` | 主站内部备份与可下载业务快照；必须持久化 |
+
+`readOnly` 与镜像角色不同：镜像仍需写入复制数据和本地队列，必须使用 `readOnly=false`。镜像禁止管理写入，通过路由控制业务权限。
+
+先在镜像容器内读取节点 ID，再在主站签发 token：
+
+```sh
+# 镜像容器：只输出 ID 和公钥
+node dist/src/service/mirror/manage.js identity
+# 主站容器：签发或轮换，token 仅此次输出，数据库只存 SHA-256 摘要
+node dist/src/service/mirror/manage.js issue NODE_UUID '镜像名称'
+# 主站容器：禁用节点，包括匿名模式下的已知身份
+node dist/src/service/mirror/manage.js revoke NODE_UUID
+```
+
+token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id、name、token 摘要、created_at、启用状态、公钥、地址、健康验证时间、服务状态及确认游标。同步请求使用 Bearer token 与节点签名，token 和本机私钥均不进入公开日志。
+
+## 快照与增量实现
+
+主站生产模式自动开启每日 `pg_dump`，不依赖旧 CSV 导出开关或业务 cron 开关。没有有效快照时启动后立即生成。镜像初始化备份与旧 `/api/dump` CSV 导出相互独立。
+
+同一 PostgreSQL 导出快照生成：
+
+- `internal.dump`：完整内部备份，不经下载接口提供；不含挂载在文件系统的应用配置和节点私钥，需另行保管这些卷。
+- `business.dump`：上述业务表的数据，由 `pg_restore` 恢复。
+- `manifest.json`：源站代次、数据库结构版本、发布游标、已包含但尚未发布的事务 ID、文件 SHA-256、逐表行数和每 10,000 行一组的内容哈希。
+
+通过临时目录完成后再原子发布，失败不会替换上一份快照。Docker 固定 PostgreSQL 16 客户端，启动时检查客户端不能旧于数据库服务器。使用 PostgreSQL 其他主版本时必须提供对应兼容客户端镜像，并经过 CI 构建验证。
+
+触发器在业务事务内记录变更，回滚不会留下事件。单一发布者在 repeatable-read 视图中处理已经提交的事务。事务 ID 和自增分配顺序不代表提交顺序，因此发布时重新读取受影响主键的权威行状态；并发事务触及同一行时发布相同视图中的最终状态，避免旧事件覆盖新值。下发包含删除；TRUNCATE 会使原代次失效并生成新快照。
+
+镜像按事务分块下载，校验 SHA-256 后原子应用数据和游标。行 JSON 与 64 位游标以字符串传输，避免 JavaScript 数字截断。快照中已包含的待发布事务按事务 ID 跳过。大事务传输分块在磁盘暂存，完整应用时仍需要与事务大小相应的内存。
+
+恢复前保留 `before-restore.dump`。恢复使用 `psql --single-transaction` 执行 `pg_restore` 生成的数据 SQL，在同一事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，不删除本机队列、身份或运维状态。游标超过 30 天保留窗口、数据代次变化或 TRUNCATE 会触发重新初始化。
+
+## 普通操作与离线服务
+
+镜像提供已确认数据库的查询。投稿、普通/分类投票、普通用户名修改、跳过统计、搬运投稿/投票和刷新请求先在现有业务逻辑中模拟校验并回滚，再加密保存队列。成功保持现有 HTTP 200 和响应结构，并新增：
+
+```text
+X-Mirror-Write-Status: queued
+X-Mirror-Operation-ID: 操作UUID
+```
+
+查询结果在主站确认并下发后更新。主站断网时继续查询并接收队列；队列无法落盘或达到容量时返回 503。镜像管理接口返回 403。
+
+每轮同步报告健康、拉取权威基线、按顺序上报最多 50 项操作、获取回执并继续拉取增量。积压跨后续轮次处理。主站重新执行业务校验和权限计算，不能从镜像直接设置 VIP、封禁、锁定字段或票数。业务写入和操作回执在同一事务提交，重复交付返回原回执。429/5xx 留待重试；永久拒绝记录结果后继续其他操作。超过 30 天的操作被拒绝，避免长期滞留事件重放到已变化业务状态。
+
+主站重放普通投票与跳过统计时保留原接口按客户端的访问限流及 VIP 例外；忽略超额统计请求时沿用原接口的 HTTP 200 行为，不增加计数。
+
+## HTTP 协议 v1
+
+所有接口位于 `/api/mirror`，禁止业务 ETag 短路及共享缓存。
+
+| 方法 / 路径 | 行为 |
+| --- | --- |
+| `GET /status` | 基础依赖、角色、初始化阶段、上次同步时间 |
+| `GET /challenge?nonce=...` | 节点对 nonce、ID、健康状态签名，供主站 HTTPS 回源验证 |
+| `POST /report` | 节点 ID、名称、公钥、公网地址及状态；回源验证后才能同步 |
+| `GET /snapshot` | 当前完整业务快照清单；未生成时 503 |
+| `GET /snapshot/:id/download` | 只下载对应 `business.dump` |
+| `GET /changes?epoch=...&cursor=...&offset=...&highWater=...` | 固定高水位内逐事务分块；需重建时 409 |
+| `POST /upload` | `{operations:[...]}`；返回按序逐项操作结果 |
+| `POST /ack` | `{epoch,cursor}`，确认落库游标 |
+| `GET /list` | 可用镜像地址及名称；关闭时 404 |
+
+除基础状态、挑战和可选公开目录外，请求包含 `X-Mirror-ID`、`X-Mirror-Time`、`X-Mirror-Signature`。签名原文为 JSON 数组 `[method, pathWithQuery, timestamp, bodyOrNull]`，使用节点 Ed25519 私钥。时间窗口五分钟；操作重放再由数据库回执去重。健康验证有效十分钟，目录仅包含已就绪且最近十五分钟在线的节点。
+
+HTTPS 回源校验证书并固定 DNS 解析结果，拒绝内网、回环、保留地址和重定向。目录不会暴露 token、公钥、数据库凭据或内部健康细节。公网入口需要允许初始化阶段的挑战访问。
+
+## 手动接管与回退
+
+1. 核对最近一次成功同步时间、队列积压和本机数据库健康，隔离旧主站写入口。同步周期不是零数据丢失承诺；未下发的数据无法凭空恢复。
+2. 保留当前数据库、配置、节点身份卷和原 CI 镜像引用。确认本机管理员及应用密钥已经配置。
+3. 按正常配置发布流程，将 `BSB_MODE` 改为 `production` 并重建应用容器，保留所有数据卷。
+4. 服务核对已初始化状态，停止上游同步，调整序列、处理本机剩余队列、建立新代次并启用主站每日备份。无法重验的请求保留重试。
+5. 验证 `/api/ready`、`/api/status` 角色、关键读写和依赖。其他镜像修改上游地址后按新代次重新初始化。镜像 token 不复制；新主站开启鉴权时，须在新主站为其他节点签发 token。
+6. 原主站重新加入时以镜像运行并从新主站初始化；不自动合并两个主站的写入。
+
+应用回滚保留新增镜像表与业务数据。第 47 号历史迁移仍删除旧 `public.mirrors`；新实现使用第 18 号私有迁移建立的独立表，不复用旧协议。
+
+## 开发验证
+
+使用专用测试 PostgreSQL 与 Redis，运行 `npm test`、`npm run test:mirror`、`npm run lint`。测试会重建 `bsb_test_ci`、`bsb_test_mirror_primary` 和 `bsb_test_mirror_mirror`；不要使用业务数据库名称。`pg_dump`、`pg_restore`、`psql` 必须在 PATH 中且版本兼容。
+
+双数据库演练使用真实应用、数据库、备份及签名协议，仅将 HTTPS 传输替换为回环 HTTP，覆盖首次初始化、离线投稿及依赖投票、重启恢复、重连、主站限流、鉴权启停与接管。因此该演练不等同于真实证书、Docker 网络与反向代理部署验证。公网地址过滤有独立反例测试。
+
+本次本地验证使用 Node 22.23.2、Windows、PostgreSQL 18.3 与隔离 Redis。镜像 10 项、统计 12 项及双数据库演练通过；TypeScript 与 lint 无错误。完整回归 1201 项通过、3 项既有 CID 文件缓存测试失败（POSIX 权限断言、并发文件操作超时及清理）；独立重跑 CID 用例为 6 通过、1 项 Windows 无法表达的 `0600` 权限断言失败。旧版本地 Redis 的客户端追踪与延迟保护仅在测试环境中调整。Linux PostgreSQL 16 / Redis 7 回归已加入 CI，尚未运行；本机无可用 Docker，尚未验证容器构建与启动。

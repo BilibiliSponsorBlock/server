@@ -1,4 +1,7 @@
 import { getOverview } from "./routes/getOverview";
+import { mirrorRouter } from "./service/mirror/routes";
+import { mirrorWriteMiddleware } from "./service/mirror/operations";
+import { businessReady } from "./service/mirror/status";
 import { getLeaderboard } from "./routes/getLeaderboard";
 import { createWebHosting } from "./middleware/webHosting";
 import { getCommunityStats } from "./routes/getCommunityStats";
@@ -81,12 +84,26 @@ export function createServer(callback: () => void): Server {
         next();
     });
     router.use("/api/", apiCspMiddleware);
+    router.use((req, res, next) => {
+        if (!businessReady() && !/^\/api\/(mirror|ready|status|capabilities)(\/|$)/i.test(req.path)) {
+            res.status(503).json({ error: "Mirror is initializing" });
+            return;
+        }
+        next();
+    });
     // router.use(hostHeader);
     router.use((req, res, next) => {
         if (!/^\/api\//i.test(req.path) && req.path !== "/etag") return next();
         cacheMiddleware(req, res, next);
     });
+    router.use("/api/mirror", (_req, res, next) => {
+        res.setHeader("Cache-Control", "no-store");
+        next();
+    }, express.json({ limit: config.mirror.requestMaxBytes }), rateLimitMiddleware({
+        windowMs: 60000, max: 600, statusCode: 429, message: "Too many mirror requests",
+    }, undefined, "rl:mirror:"), mirrorRouter());
     router.use(express.json());
+    router.use(mirrorWriteMiddleware);
 
     if (config.userCounterURL) router.use(userCounter);
 
@@ -94,7 +111,7 @@ export function createServer(callback: () => void): Server {
     if (config.mode === "development") app.set("json spaces", 2);
 
     // Set production mode
-    app.set("env", config.mode || "production");
+    app.set("env", config.mode === "mirror" ? "production" : config.mode || "production");
 
     warmOtaConfig();
     const server = app.listen(config.port, callback);

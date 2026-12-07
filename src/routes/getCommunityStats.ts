@@ -9,6 +9,7 @@ import { Logger } from "../utils/logger";
 import { contributionDate, contributionStatsAvailable } from "./getContributionStats";
 
 const pending = new Map<string, Promise<object>>();
+export function invalidateCommunityStats(): void { pending.clear(); }
 let activeReads = 0;
 export const communityStatsKey = (now: number, coverage: string): string =>
     `community.stats.v4.YouTube.${Math.floor(now / 300000)}.${Date.parse(coverage)}`;

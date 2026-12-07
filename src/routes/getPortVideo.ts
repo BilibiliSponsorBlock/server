@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { operationTime } from "../databases/operationContext";
 import {
     getPortVideoByBvIDCached,
     getPortVideoByHashPrefixCached,
@@ -127,7 +128,7 @@ export async function updateSegmentsFromSB(portVideo: PortVideoDB) {
         });
 
         // crate new segments
-        const timeSubmitted = Date.now();
+        const timeSubmitted = operationTime();
 
         const saveSegment: DBSegment[] = createSegmentsFromYTB(
             newSegments,

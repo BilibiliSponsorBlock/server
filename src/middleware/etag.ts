@@ -10,6 +10,8 @@ type ETag = `"${hashType};${VideoIDHash};${Service};${number};${string}"`;
 type hashKey = string | VideoID | VideoIDHash;
 
 export function cacheMiddleware(req: Request, res: Response, next: NextFunction): void {
+    if (/^\/api\/mirror(?:\/|$)/i.test(req.path)) return next();
+    if (/^\/api\/(voteOnSponsorTime|viewedVideoSponsorTime)\/?$/i.test(req.path)) return next();
     // These routes do not use the segment ETag format; never short-circuit them with another route's ETag.
     if (/^\/api\/(cidReplacement|contributionStats|communityStats|update)\/?$/i.test(req.path)) return next();
     const reqEtag = req.get("If-None-Match") as string;

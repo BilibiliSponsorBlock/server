@@ -49,6 +49,8 @@ working
 .DS_Store
 /.idea/
 /dist/
+/databases/mirror-state/
+/databases/mirror-backups/
 /.deploy/
 /doc/internal/
 

@@ -1,4 +1,5 @@
 import { config } from "../../config";
+import { operationTime } from "../../databases/operationContext";
 import { withTransaction } from "../../databases/transaction";
 import { ActionType } from "../../types/segments.model";
 
@@ -42,7 +43,7 @@ function dailySkipValues(segment: ViewedSegment, receivedAt: number): (string | 
 
 /** Commit the view counter and daily statistics in one PostgreSQL transaction. */
 export async function recordSegmentView(UUID: string): Promise<void> {
-    const receivedAt = Date.now();
+    const receivedAt = operationTime();
     await withTransaction(async (connection) => {
         const segment = await connection.prepare("get", updateViews, [UUID]) as ViewedSegment;
         const values = dailySkipValues(segment, receivedAt);

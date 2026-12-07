@@ -1,4 +1,5 @@
 import { config } from "../../config";
+import { operationTime } from "../../databases/operationContext";
 import { getCategoryDefinition, isCategoryEnabled } from "../../config/categories";
 import { withTransaction } from "../../databases/transaction";
 import { CategoryLock } from "../../dao/lockCategoryRepository";
@@ -234,7 +235,7 @@ export async function submitSegments(input: SubmissionInput, rawIP: IPAddress): 
         const hashedIP = (await getHashCache(rawIP + config.globalSalt)) as HashedIP;
         const isBanned = await checkBanStatus(userID, hashedIP);
         const reputation = await getReputation(userID);
-        const timeSubmitted = Date.now();
+        const timeSubmitted = operationTime();
         const hashedVideoID = getHash(input.videoID, 1) as VideoIDHash;
         const newSegments: { UUID: SegmentUUID; category: Category; segment: string[] }[] = [];
 

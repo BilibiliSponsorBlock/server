@@ -1,0 +1,12 @@
+{
+  "port": 9876,
+  "mode": "mirror",
+  "globalSalt": "REPLACE_WITH_THE_PRIMARY_GLOBAL_SALT",
+  "adminUserID": "",
+  "createDatabaseIfNotExist": true,
+  "readOnly": false,
+  "postgres": { "enabled": true, "host": "database", "user": "bsb", "db": "sponsorTimes" },
+  "redis": { "enabled": true, "socket": { "host": "redis", "port": 6379 } },
+  "crons": { "enabled": true },
+  "mirror": { "primaryURL": "https://primary.example.com", "publicURL": "https://mirror.example.com" }
+}

@@ -1,4 +1,5 @@
 import { config } from "../../config";
+import { operationContext } from "../../databases/operationContext";
 import { findSegmentsByHashPrefix, findSegmentsByVideoID } from "../../dao/segmentRepository";
 import { DBSegment, Service, VideoID, VideoIDHash } from "../../types/segments.model";
 import { UserID } from "../../types/user.model";
@@ -63,6 +64,11 @@ export interface SegmentCacheTarget {
 }
 
 export async function invalidateSegmentCaches(target: SegmentCacheTarget): Promise<void> {
+    const operation = operationContext.getStore();
+    if (operation) {
+        operation.afterCommit.push(() => invalidateSegmentCaches(target));
+        return;
+    }
     const service = target.service ?? Service.YouTube;
     const hashedVideoID = target.hashedVideoID ?? getHash(target.videoID, 1);
     const fourCharacterPrefix = hashedVideoID.substring(0, 4) as VideoIDHash;

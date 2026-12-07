@@ -15,6 +15,7 @@ export const contributionDate = (time: number): string => new Date(time + 8 * 36
 const midnight = (date: string): number => Date.parse(`${date}T00:00:00+08:00`);
 const CACHE_SECONDS = 300;
 const pending = new Map<string, Promise<object>>();
+export function invalidateContributionStats(): void { pending.clear(); }
 let activeReads = 0;
 // Fixed five-minute windows prevent Redis/local/CDN TTLs from adding together,
 // and force a new cache key at Beijing midnight. No separate dashboard LRU.

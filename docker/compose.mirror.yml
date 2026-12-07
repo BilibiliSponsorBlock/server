@@ -1,0 +1,62 @@
+# CI artifacts only. Run from the repository root with --project-directory .
+name: bsb-mirror
+services:
+  database:
+    image: postgres:16.15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bsb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: sponsorTimes
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U bsb -d sponsorTimes]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.4.11-alpine
+    restart: unless-stopped
+    command: [redis-server, --save, "", --appendonly, "no"]
+  server:
+    image: ${BSB_IMAGE:?set BSB_IMAGE to the verified CI image digest}
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      TZ: Asia/Shanghai
+      mode: ${BSB_MODE:-mirror}
+      port: "9876"
+      postgres_host: database
+      postgres_user: bsb
+      postgres_password: ${POSTGRES_PASSWORD}
+      postgres_db: sponsorTimes
+      redis_enabled: "true"
+      redis_socket_host: redis
+      redis_socket_port: "6379"
+      mirror_primaryURL: ${MIRROR_PRIMARY_URL:-}
+      mirror_publicURL: ${MIRROR_PUBLIC_URL:?set MIRROR_PUBLIC_URL}
+      mirror_name: ${MIRROR_NAME:-Mirror}
+      mirror_token: ${MIRROR_TOKEN:-}
+      mirror_requireAuth: ${MIRROR_REQUIRE_AUTH:-false}
+      mirror_directoryEnabled: ${MIRROR_DIRECTORY_ENABLED:-true}
+      mirror_stateDirectory: /var/lib/bsb/node
+      mirror_backupDirectory: /var/lib/bsb/backups
+    ports:
+      - "127.0.0.1:${BSB_PORT:-9876}:9876"
+    volumes:
+      - ${BSB_CONFIG_PATH:?set BSB_CONFIG_PATH to the local mirror config}:/usr/src/app/config.json:ro
+      - node-state:/var/lib/bsb/node
+      - backups:/var/lib/bsb/backups
+      - cid-cache:/usr/src/app/databases/cache/cid
+    stop_grace_period: 30s
+volumes:
+  database:
+  node-state:
+  backups:
+  cid-cache:

@@ -1,4 +1,5 @@
 import { config } from "../config";
+import { operationContext } from "../databases/operationContext";
 import { Service, VideoID, VideoIDHash } from "../types/segments.model";
 import { Feature, HashedUserID } from "../types/user.model";
 import { Logger } from "../utils/logger";
@@ -11,7 +12,13 @@ import {
 } from "../service/redis/redisKeys";
 import { getHash } from "./HashCacheUtil";
 
+let cacheGeneration = 0;
+/** Prevent reads started before replication from repopulating invalidated caches. */
+function invalidatePendingReads(): void { cacheGeneration++; }
+
 async function get<T>(fetchFromDB: () => Promise<T>, key: string, ttl = 0): Promise<T> {
+    if (operationContext.getStore()) return fetchFromDB();
+    const generation = cacheGeneration;
     try {
         const reply = await redis.getWithCache(key);
         if (reply) {
@@ -27,6 +34,7 @@ async function get<T>(fetchFromDB: () => Promise<T>, key: string, ttl = 0): Prom
 
     const data = await fetchFromDB();
 
+    if (generation !== cacheGeneration) return data;
     if (ttl >= 0) {
         redis.setExWithCache(key, ttl || config.redis?.expiryTime, JSON.stringify(data)).catch((err) => Logger.error(err));
     } else {
@@ -46,6 +54,8 @@ async function getTraced<T>(
     endTime: number;
 }> {
     const startTime = Date.now();
+    const generation = cacheGeneration;
+    if (operationContext.getStore()) return { data: await fetchFromDB(), startTime, dbStartTime: startTime, endTime: Date.now() };
 
     try {
         const reply = await redis.getWithCache(key);
@@ -67,7 +77,9 @@ async function getTraced<T>(
     const dbStartTime = Date.now();
     const data = await fetchFromDB();
 
-    redis.setExWithCache(key, config.redis?.expiryTime, JSON.stringify(data)).catch((err) => Logger.error(err));
+    if (generation === cacheGeneration) {
+        redis.setExWithCache(key, config.redis?.expiryTime, JSON.stringify(data)).catch((err) => Logger.error(err));
+    }
 
     return {
         data,
@@ -86,6 +98,8 @@ async function getAndSplit<T, U extends string>(
     splitKey: string,
     values: U[]
 ): Promise<Array<T>> {
+    if (operationContext.getStore()) return fetchFromDB(values);
+    const generation = cacheGeneration;
     const cachedValues = await Promise.all(
         values.map(async (value) => {
             const key = keyGenerator(value);
@@ -114,7 +128,7 @@ async function getAndSplit<T, U extends string>(
     if (valuesToBeFetched.length > 0) {
         data = await fetchFromDB(valuesToBeFetched);
 
-        void new Promise(() => {
+        if (generation === cacheGeneration) void new Promise(() => {
             const newResults: Record<string, T[]> = {};
             for (const item of data) {
                 const splitValue = (item as unknown as Record<string, string>)[splitKey];
@@ -164,12 +178,18 @@ function clearFeatureCache(userID: HashedUserID, feature: Feature): void {
 }
 
 function clearPortVideoCache(videoID: VideoID, prefix: string): void {
+    const operation = operationContext.getStore();
+    if (operation) {
+        operation.afterCommit.push(() => Promise.resolve().then(() => clearPortVideoCache(videoID, prefix)));
+        return;
+    }
     redis.del(portVideoCacheKey(videoID)).catch((err) => Logger.error(err));
     redis.del(portVideoByHashCacheKey(prefix)).catch((err) => Logger.error(err));
     redis.del(`updatePortSegment:${videoID}`).catch((err) => Logger.error(err));
 }
 
 export const QueryCacher = {
+    invalidatePendingReads,
     get,
     getTraced,
     getAndSplit,

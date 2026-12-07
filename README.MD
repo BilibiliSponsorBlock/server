@@ -54,6 +54,8 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 
 此命令需要先提供 Compose 要求的环境变量。生产发布须遵循[CI 产物部署流程](doc/Production-Deployment.md#ci-产物部署)。
 
+镜像节点的 Docker 配置、每日 PostgreSQL 备份、双向同步、鉴权和接管流程见[镜像部署与同步说明](doc/Mirror.md)。
+
 # API 文档
 
 移植部分的代码暂时没有接口文档，可以暂时参考[原项目文档](https://wiki.sponsor.ajay.app/index.php/API_Docs)

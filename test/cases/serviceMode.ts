@@ -5,7 +5,7 @@ import { validateServiceMode } from "../../src/utils/serviceMode";
 import { client } from "../utils/httpClient";
 
 describe("service modes", () => {
-    const supportedModes = ["", "production", "development", "test", "init-db-and-exit"] as const;
+    const supportedModes = ["", "production", "mirror", "development", "test", "init-db-and-exit"] as const;
 
     it("accepts supported modes", () => {
         for (const mode of supportedModes) {
@@ -14,14 +14,15 @@ describe("service modes", () => {
     });
 
     it("rejects unknown and removed modes during startup configuration", () => {
-        for (const mode of ["unknown", "mirror", "community-mirror"]) {
+        for (const mode of ["unknown", "community-mirror"]) {
             assert.throws(() => validateServiceMode(mode), /Unsupported service mode/);
         }
     });
 
-    it("does not expose removed mirror endpoints", async () => {
-        assert.strictEqual((await client.get("/api/mirror/status")).status, 404);
-        assert.strictEqual((await client.post("/api/mirror/report", {})).status, 404);
+    it("exposes mirror status but rejects unsigned registration and downloads", async () => {
+        assert.strictEqual((await client.get("/api/mirror/status")).status, 200);
+        assert.strictEqual((await client.post("/api/mirror/report", {})).status, 400);
+        assert.strictEqual((await client.get("/api/mirror/snapshot")).status, 401);
     });
 
     it("reports primary capabilities without heartbeat or internal topology", async () => {

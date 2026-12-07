@@ -53,9 +53,11 @@ openssl rand -hex 32
 
 ## 升级旧版镜像节点配置
 
-本版本已移除 `mirror` / `community-mirror` 角色、节点状态接口和心跳任务。旧角色配置会在启动时被拒绝；不要仅修改 `mode` 就把原只读副本当作主站部署。通用 `readOnly` 和 PostgreSQL 只读连接配置仍保留。
+本版本新增 `mode=mirror`，使用业务快照和 HTTP 增量同步。旧 `community-mirror` 角色仍不支持；旧节点必须按[镜像部署和接管说明](Mirror.md)初始化，不能复用已经删除的旧协议。镜像使用本机数据库，切主沿用原库。
 
 公共库第 47 号迁移删除 `public.mirrors` 注册表和 `public.config` 中的 `mirrorHeartbeat`，保留其他业务数据。历史第 44 号建表迁移保留，以便既有数据库按顺序升级。部署前保留这些已废弃数据的备份，以支持旧版本回滚。应用升级不会替部署环境删除已有 PostgreSQL 订阅、复制槽或 Nginx 分流规则，这些设施需在确认无使用方后单独退役。
+
+新实现由私有库第 18 号迁移创建 `private.mirror` 及同步元数据表。主站自动开启每日 06:00（Asia/Shanghai）的 PostgreSQL 一致性备份，与旧 CSV 导出配置独立。匿名镜像同步默认开启，包含 IP 哈希等业务内部数据；需要限制访问时配置 `mirror_requireAuth=true`。生产 Compose 使用 `BSB_IMAGE=ghcr.io/...@sha256:...` 指定核验后的 CI 产物，并持久化节点状态及备份卷。
 
 ## B 站 API 出口
 

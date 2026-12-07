@@ -21,7 +21,7 @@ describe("PostgreSQL schema layout", () => {
             assert.strictEqual(main.schema, "public");
             assert.strictEqual(secret.schema, "private");
             assert.strictEqual(main.value, "47");
-            assert.strictEqual(secret.value, "17");
+            assert.strictEqual(secret.value, "18");
         });
         await Promise.all(queries);
     });
@@ -41,7 +41,7 @@ describe("PostgreSQL schema layout", () => {
             await client.query("INSERT INTO private.config VALUES ('version', 'duplicate')");
         }), /duplicate key/);
         assert.strictEqual(await db.prepare("get", "SELECT value FROM config WHERE key=?", [key]), undefined);
-        assert.strictEqual((await privateDB.prepare("get", "SELECT value FROM config WHERE key='version'")).value, "17");
+        assert.strictEqual((await privateDB.prepare("get", "SELECT value FROM config WHERE key='version'")).value, "18");
     });
 
     it("tracks active transactions on commit and rollback", async () => {
@@ -122,7 +122,7 @@ describe("PostgreSQL migration startup checks", function() {
         const connection = adapter();
         try {
             await connection.init(true);
-            assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "17");
+            assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "18");
         } finally { await connection.close(); }
     });
 
@@ -166,7 +166,7 @@ describe("PostgreSQL migration startup checks", function() {
             const connection = adapter(false);
             try {
                 await connection.init();
-                assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "17");
+                assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "18");
                 assert.strictEqual((await fixtures.query("SELECT count(*)::int AS count FROM private.segment_daily_stats")).rows[0].count, 0);
                 assert.strictEqual((await fixtures.query("SELECT count(*)::int AS count FROM private.votes WHERE \"UUID\"='migration-vote'")).rows[0].count, 1);
                 assert.strictEqual((await fixtures.query("SELECT to_regclass('public.segment_daily_stats') AS name")).rows[0].name, null);

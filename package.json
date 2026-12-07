@@ -5,6 +5,7 @@
   "main": "src/index.ts",
   "scripts": {
     "test": "npm run tsc && ts-node test/test.ts",
+    "test:mirror": "npm run tsc && ts-node test/mirrorIntegration.ts",
     "cover": "nyc --nycrc-path config/nyc.json npm test",
     "cover:report": "nyc --nycrc-path config/nyc.json report",
     "dev": "nodemon --config config/nodemon.json",
