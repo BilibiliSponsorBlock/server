@@ -3,7 +3,13 @@ name: sponsorblockserver
 
 services:
   server:
-    image: ${BSB_IMAGE:?set BSB_IMAGE to the verified CI image digest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        NODE_IMAGE: docker.1ms.run/library/node:22.23.2-bookworm-slim
+        GIT_COMMIT: ${BSB_GIT_COMMIT:?set BSB_GIT_COMMIT to the full Git commit}
+    image: bsb-server:${BSB_IMAGE_TAG:?set BSB_IMAGE_TAG to the Git commit tag}
     container_name: bsb-server
     network_mode: host
     restart: unless-stopped

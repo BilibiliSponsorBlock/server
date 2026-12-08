@@ -20,7 +20,12 @@ services:
     restart: unless-stopped
     command: [redis-server, --save, "", --appendonly, "no"]
   server:
-    image: ${BSB_IMAGE:?set BSB_IMAGE to the verified CI image digest}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        GIT_COMMIT: ${BSB_GIT_COMMIT:-local}
+    image: ${BSB_IMAGE:-bsb-server:mirror}
     restart: unless-stopped
     depends_on:
       database:

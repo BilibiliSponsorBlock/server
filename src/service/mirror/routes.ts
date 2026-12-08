@@ -131,7 +131,7 @@ export function mirrorRouter(): Router {
             digest: event.digest, chunk, offset, nextOffset: offset + chunk.length,
             complete: offset + chunk.length === event.payload.length } });
     }));
-    router.post("/upload", rateLimitMiddleware({ windowMs: 60000, max: 12, statusCode: 429,
+    router.post("/upload", rateLimitMiddleware({ windowMs: 60000, max: 300, statusCode: 429,
         message: "Too many mirror uploads" }, undefined, "rl:mirror-upload:"), route(async (req, res) => {
         const operations = req.body?.operations;
         if (!Array.isArray(operations) || operations.length > 50) return res.sendStatus(400);

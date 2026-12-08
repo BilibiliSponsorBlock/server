@@ -137,8 +137,8 @@ describe("mirror replication", function() {
             assert.strictEqual((await client.post("/api/addUserAsVIP", {})).status, 403);
             for (const route of ["/api/VIEWEDVIDEOSPONSORTIME/", "/API/viewedVideoSponsorTime"]) {
                 const response = await client.get(route, { params: { UUID: "missing-mirror-segment" }, validateStatus: () => true });
-                assert.strictEqual(response.status, 200);
-                assert.strictEqual(response.headers["x-mirror-write-status"], "queued");
+                assert.strictEqual(response.status, 503);
+                assert.strictEqual(response.headers["x-mirror-write-status"], undefined);
                 assert.strictEqual((await client.head(route, { validateStatus: () => true })).status, 405);
             }
             assert.strictEqual((await client.post("/api/mirror/upload", { operations: [] })).status, 404);

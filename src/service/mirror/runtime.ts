@@ -7,7 +7,7 @@ import { Logger } from "../../utils/logger";
 import redis from "../redis/redis";
 import { mirrorPool, readState, writeState, installCapture, resetSequences, versions } from "./database";
 import { loadIdentity, uuidPattern } from "./identity";
-import { pendingOperations, replayOperation } from "./operations";
+import { pendingOperations, registerMirrorRuntimeHooks, replayOperation } from "./operations";
 import { applyTransaction, digest, expireLog, publishChanges } from "./replication";
 import { checkPgTools, createSnapshot, pgCommand, restoreSnapshot, Snapshot } from "./snapshots";
 import { isMirror, mirrorStatus } from "./status";
@@ -24,6 +24,8 @@ let backupJob: CronJob;
 let stopped = false;
 let primaryRunning = false;
 let lastReport = 0;
+let syncRequested = false;
+let activeSync: Promise<void> | null = null;
 
 async function reportMirror(): Promise<any> {
     const identity = await loadIdentity();
@@ -169,7 +171,7 @@ async function pullChangesWithReset(state: ReplicaState): Promise<ReplicaState> 
     }
 }
 
-export async function synchronizeMirror(): Promise<void> {
+async function runSynchronization(): Promise<void> {
     if (mirrorStatus.syncing || stopped) return;
     const lease = await mirrorPool.connect();
     let locked = false;
@@ -217,6 +219,42 @@ export async function synchronizeMirror(): Promise<void> {
         lease.release();
     }
 }
+
+export function synchronizeMirror(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    if (activeSync !== null) {
+        syncRequested = true;
+        return activeSync;
+    }
+    activeSync = runSynchronization().finally(() => {
+        activeSync = null;
+        if (syncRequested && !stopped) {
+            syncRequested = false;
+            void synchronizeMirror();
+        }
+    });
+    return activeSync;
+}
+
+async function syncAfterWrite(): Promise<void> {
+    if (stopped || !isMirror()) return;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+        const current = synchronizeMirror();
+        const waitForSync = syncRequested
+            ? current.then(() => (activeSync ?? synchronizeMirror()))
+            : current;
+        const timeout = new Promise<void>(resolve => {
+            timer = setTimeout(resolve, 2000);
+            timer.unref();
+        });
+        await Promise.race([waitForSync, timeout]);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+registerMirrorRuntimeHooks({ reportMirror, syncAfterWrite });
 
 async function primaryTick(): Promise<void> {
     if (stopped || primaryRunning) return;

@@ -56,6 +56,8 @@ ARG GIT_COMMIT=unknown
 COPY --from=pg-tools /usr/lib/postgresql/16/bin/pg_dump /usr/local/bin/pg_dump
 COPY --from=pg-tools /usr/lib/postgresql/16/bin/pg_restore /usr/local/bin/pg_restore
 COPY --from=pg-tools /usr/lib/postgresql/16/bin/psql /usr/local/bin/psql
+COPY --from=pg-tools /usr/lib/*-linux-gnu/libpq.so.5* /usr/local/lib/
+RUN ldconfig && pg_dump --version && pg_restore --version && psql --version
 ENV BSB_GIT_COMMIT=$GIT_COMMIT
 LABEL org.opencontainers.image.revision=$GIT_COMMIT
 

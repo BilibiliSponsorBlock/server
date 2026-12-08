@@ -17,21 +17,19 @@
 
 环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。先完成反向代理配置，使节点在初始化阶段也能被主站访问。参考 `deploy/mirror/nginx.conf.example`；代理应覆盖客户端传入的 `X-Forwarded-For`。
 
-1. 将代码合入 `master` 并推送，等待同一提交的 `Server checks`、`Build and publish server` 成功，核对镜像 revision 与 digest。开发分支不会自动发布生产镜像。
-2. 复制 `docker/mirror.env.example` 为部署环境文件，将 `BSB_IMAGE` 设置为核验后的 `ghcr.io/...@sha256:...`。
+1. 拉取对应提交代码，确认通过类型检查或 `Server checks`（如需直接使用 CI 产物，也可填入 `ghcr.io/...` 镜像引用）。
+2. 复制 `docker/mirror.env.example` 为部署环境文件（默认使用本地构建镜像 `bsb-server:mirror`，需先在主站为该节点签发 `MIRROR_TOKEN` 或显式允许匿名同步）。
 3. 复制 `deploy/mirror/config.json.example` 为 `.deploy/mirror.config.json`，通过可信运维渠道配置与主站一致的 `globalSalt`，并预设本机管理员身份等；环境文件中的 `BSB_CONFIG_PATH` 指向该文件。相同盐值确保复制过来的 IP 哈希和封禁判断保持一致。不要把本机凭据提交到仓库。
-4. 配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`；匿名模式下 `MIRROR_TOKEN` 留空。
-5. 启动：
+4. 配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。
+5. 本地构建并启动：
 
 ```sh
-docker compose --project-directory . --env-file .deploy/mirror.env -f docker/compose.mirror.yml up -d --no-build
+docker compose --project-directory . --env-file .deploy/mirror.env -f docker/compose.mirror.yml up -d --build
 ```
 
-Compose 启动 PostgreSQL 16、Redis 7 和应用，数据库及节点身份分别持久化。应用只绑定宿主机回环地址，由 HTTPS 代理提供公网访问。主站也可使用该 Compose 并设置 `BSB_MODE=production`，或继续使用 `docker/compose.prod.yml` 连接现有数据库。
+Compose 启动 PostgreSQL 16、Redis 7 和应用，数据库及节点身份分别持久化。应用只绑定宿主机回环地址，由 HTTPS 代理提供公网访问。主站也可使用该 Compose 并设置 `BSB_MODE=production`，或继续使用 `docker/compose.prod.yml` 在本地构建镜像并连接现有数据库。
 
 首次启动先初始化数据库结构，然后在 HTTPS 地址上提供状态与挑战接口。主站完成回源验证后，镜像下载快照、恢复、校验、追赶增量，最后 `/api/ready` 返回 200。初始化期间业务接口返回 503；不要用业务 readiness 阻断反向代理的挑战接口。
-
-配置或镜像变更上线同样遵循正常 CI/CD。Compose 不包含生产现场构建步骤。
 
 ## 配置与 token
 
@@ -85,20 +83,18 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 恢复前保留 `before-restore.dump`。恢复使用 `psql --single-transaction` 执行 `pg_restore` 生成的数据 SQL，在同一事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，不删除本机队列、身份或运维状态。游标超过 30 天保留窗口、数据代次变化或 TRUNCATE 会触发重新初始化。
 
-## 普通操作与离线服务
+## 普通操作与上游转发
 
-镜像提供已确认数据库的查询。投稿、普通/分类投票、普通用户名修改、跳过统计、搬运投稿/投票和刷新请求先在现有业务逻辑中模拟校验并回滚，再加密保存队列。成功保持现有 HTTP 200 和响应结构，并新增：
+镜像提供已确认数据库的只读查询。投稿、普通/分类投票、普通用户名修改、跳过统计、搬运投稿/投票和刷新请求收到后，**不再在本地假写回传 200**，而是同步通过 `/api/mirror/upload` 转发给主站（`mirror_primaryURL`），等待主站完成业务校验与事务提交后直接返回主站真实状态与响应正文；成功时额外附带：
 
 ```text
-X-Mirror-Write-Status: queued
+X-Mirror-Write-Status: forwarded
 X-Mirror-Operation-ID: 操作UUID
 ```
 
-查询结果在主站确认并下发后更新。主站断网时继续查询并接收队列；队列无法落盘或达到容量时返回 503。镜像管理接口返回 403。
+转发写入成功后，镜像会立即触发增量同步拉取最新变化（短超时保护），尽量保证客户端刷新即可查到结果。主站断网或不可达时，镜像仍继续提供本地只读查询，所有写操作直接返回 503（不丢数据也不会假返回 200）。镜像管理接口返回 403。
 
-每轮同步报告健康、拉取权威基线、按顺序上报最多 50 项操作、获取回执并继续拉取增量。积压跨后续轮次处理。主站重新执行业务校验和权限计算，不能从镜像直接设置 VIP、封禁、锁定字段或票数。业务写入和操作回执在同一事务提交，重复交付返回原回执。429/5xx 留待重试；永久拒绝记录结果后继续其他操作。超过 30 天的操作被拒绝，避免长期滞留事件重放到已变化业务状态。
-
-主站重放普通投票与跳过统计时保留原接口按客户端的访问限流及 VIP 例外；忽略超额统计请求时沿用原接口的 HTTP 200 行为，不增加计数。
+主站执行转发请求时重新进行完整业务校验、权限计算以及按客户端的访问限流/VIP 例外（包括超额跳过统计沿用原接口 HTTP 200 行为）；不能从镜像直接设置 VIP、封禁、锁定字段或票数。业务写入与操作回执在同一事务提交，网络重试导致的重复 `operation_id` 返回原回执。超过 30 天的操作将被拒绝。
 
 ## HTTP 协议 v1
 

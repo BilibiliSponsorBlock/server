@@ -77,39 +77,47 @@ async function main(): Promise<void> {
     assert.strictEqual(first.rows[0].views, "0");
     await stop(primary);
     const privateUser = `mirror-integration-${randomUUID()}`;
+    const offlineSubmission = await mirrorHttp.post("/api/skipSegments", {
+        videoID: "BV1xx411c7mD", cid: "1", userID: privateUser, videoDuration: 4980,
+        segments: [{ segment: [20, 25], category: "sponsor", actionType: "skip", description: "" }],
+    });
+    assert.strictEqual(offlineSubmission.status, 503);
+    const offlineView = await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" });
+    assert.strictEqual(offlineView.status, 503);
+    await stop(mirror);
+    mirror = await node("mirror");
+    assert.strictEqual((await mirrorHttp.get("/api/ready")).status, 200);
+    process.env.mirror_requireAuth = "false";
+    primary = await node("primary");
+    delete process.env.mirror_requireAuth;
     const submission = await mirrorHttp.post("/api/skipSegments", {
         videoID: "BV1xx411c7mD", cid: "1", userID: privateUser, videoDuration: 4980,
         segments: [{ segment: [20, 25], category: "sponsor", actionType: "skip", description: "" }],
     });
     assert.strictEqual(submission.status, 200, JSON.stringify(submission.data));
+    assert.strictEqual(submission.headers["x-mirror-write-status"], "forwarded");
     const submittedUUID = submission.data[0].UUID;
-    assert.strictEqual((await command(mirror, { command: "sql", sql: 'SELECT count(*)::text AS count FROM public."sponsorTimes" WHERE "UUID"=$1', params: [submittedUUID] })).rows[0].count, "0");
+    await command(mirror, { command: "sync" });
+    assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT count(*)::text AS count FROM public.\"sponsorTimes\" WHERE \"UUID\"=$1", params: [submittedUUID] })).rows[0].count, "1");
     const vote = await mirrorHttp.post("/api/voteOnSponsorTime", { UUID: submittedUUID, userID: privateUser, type: 0 });
     assert.strictEqual(vote.status, 200, JSON.stringify(vote.data));
+    assert.strictEqual(vote.headers["x-mirror-write-status"], "forwarded");
     const response = await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" });
     assert.strictEqual(response.status, 200);
-    assert.strictEqual(response.headers["x-mirror-write-status"], "queued");
+    assert.strictEqual(response.headers["x-mirror-write-status"], "forwarded");
     await command(mirror, { command: "sync" });
-    const offline = await command(mirror, { command: "sql", sql: 'SELECT views::text FROM public."sponsorTimes" WHERE "UUID"=\'integration-segment\'' });
-    assert.strictEqual(offline.rows[0].views, "0");
-    await stop(mirror);
-    mirror = await node("mirror");
-    assert.strictEqual((await mirrorHttp.get("/api/ready")).status, 200);
-    primary = await node("primary");
-    await command(mirror, { command: "sync" });
-    const synced = await command(mirror, { command: "sql", sql: 'SELECT views::text FROM public."sponsorTimes" WHERE "UUID"=\'integration-segment\'' });
+    const synced = await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" });
     assert.strictEqual(synced.rows[0].views, "1");
-    assert.strictEqual((await command(mirror, { command: "sql", sql: 'SELECT votes::text FROM public."sponsorTimes" WHERE "UUID"=$1', params: [submittedUUID] })).rows[0].votes, "-2");
-    await command(mirror, { command: "sync" });
-    assert.strictEqual((await command(primary, { command: "sql", sql: 'SELECT views::text FROM public."sponsorTimes" WHERE "UUID"=\'integration-segment\'' })).rows[0].views, "1");
-    // Primary replay must preserve the direct endpoint's per-client rate limit,
+    assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT votes::text FROM public.\"sponsorTimes\" WHERE \"UUID\"=$1", params: [submittedUUID] })).rows[0].votes, "-2");
+    assert.strictEqual((await command(primary, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" })).rows[0].views, "1");
+    // Primary forwarding must preserve the direct endpoint's per-client rate limit,
     // including the existing HTTP 200 response when a view is ignored.
     await command(primary, { command: "viewLimit", max: 1 });
     for (let index = 0; index < 2; index++) {
         assert.strictEqual((await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" })).status, 200);
     }
     await command(mirror, { command: "sync" });
-    assert.strictEqual((await command(mirror, { command: "sql", sql: 'SELECT views::text FROM public."sponsorTimes" WHERE "UUID"=\'integration-segment\'' })).rows[0].views, "2");
+    assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" })).rows[0].views, "2");
     await command(primary, { command: "viewLimit", max: 20 });
     assert.strictEqual((await mirrorHttp.post("/api/addUserAsVIP", {})).status, 403);
     // Switch authentication on at the main server and verify both rejection and recovery.
@@ -120,6 +128,7 @@ async function main(): Promise<void> {
     await command(mirror, { command: "sync" });
     const status = (await mirrorHttp.get("/api/mirror/status")).data;
     assert(status.error.includes("401"));
+    assert.strictEqual((await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" })).status, 503);
     const identity = JSON.parse(await fs.readFile(path.join(root, "mirror", "node", "identity.json"), "utf8"));
     const token = randomUUID();
     await command(primary, { command: "sql", sql: "UPDATE private.mirror SET token=$1 WHERE id=$2",
@@ -130,19 +139,22 @@ async function main(): Promise<void> {
     delete process.env.mirror_token;
     await command(mirror, { command: "sync" });
     assert.strictEqual((await mirrorHttp.get("/api/mirror/status")).data.error, null);
-    // Leave one unsubmitted event in the persistent outbox and promote the same database.
-    await stop(primary);
     assert.strictEqual((await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" })).status, 200);
+    await command(mirror, { command: "sync" });
+    assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" })).rows[0].views, "3");
+    // Promote the mirror database to primary and verify direct writes continue working.
+    await stop(primary);
     await stop(mirror);
     mirror = await node("mirror", "production");
+    assert.strictEqual((await mirrorHttp.get("/api/status")).data.role, "primary");
+    assert.strictEqual((await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" })).status, 200);
     for (let attempt = 0; attempt < 30; attempt++) {
-        if ((await command(mirror, { command: "sql", sql: 'SELECT views::text FROM public."sponsorTimes" WHERE "UUID"=\'integration-segment\'' })).rows[0].views === "3") break;
+        if ((await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" })).rows[0].views === "4") break;
         await wait(200);
     }
-    assert.strictEqual((await mirrorHttp.get("/api/status")).data.role, "primary");
-    assert.strictEqual((await command(mirror, { command: "sql", sql: 'SELECT views::text FROM public."sponsorTimes" WHERE "UUID"=\'integration-segment\'' })).rows[0].views, "3");
+    assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" })).rows[0].views, "4");
     assert.strictEqual((await mainHttp.get("/api/ready").catch(() => ({ status: 0 }))).status, 0);
-    process.stdout.write("Mirror integration passed: two databases, initialization, offline queue, restart, reconnect, token enforcement and promotion.\n");
+    process.stdout.write("Mirror integration passed: two databases, initialization, synchronous forwarding, restart, reconnect, token enforcement and promotion.\n");
 }
 void main().catch(error => { process.stderr.write(`${(error as Error).stack}\n`); process.exitCode = 1; })
     .finally(async () => { await Promise.all(children.map(stop)); await administrative.end(); });

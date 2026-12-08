@@ -16,6 +16,17 @@ import { inTransaction, mirrorPool } from "./database";
 import { decryptOperation, encryptOperation, loadIdentity, uuidPattern } from "./identity";
 import { digest } from "./replication";
 import { businessReady, isMirror } from "./status";
+import { MirrorHTTPError, mirrorRequest } from "./transport";
+import { Logger } from "../../utils/logger";
+
+interface MirrorRuntimeHooks {
+    reportMirror: () => Promise<unknown>;
+    syncAfterWrite: () => Promise<void>;
+}
+let runtimeHooks: MirrorRuntimeHooks | null = null;
+export function registerMirrorRuntimeHooks(hooks: MirrorRuntimeHooks): void {
+    runtimeHooks = hooks;
+}
 
 const handlers = { skipSegments: postSkipSegments, voteOnSponsorTime, setUsername,
     viewedVideoSponsorTime, portVideo: postPortVideo, votePort: voteOnPortVideo, updatePortedSegments };
@@ -179,7 +190,33 @@ export async function pendingOperations(): Promise<QueuedOperation[]> {
     return result;
 }
 
-const queueWrite = async (req: Request, res: Response, next: () => void): Promise<void> => {
+export async function forwardOperation(operation: QueuedOperation): Promise<OperationResult> {
+    if (!config.mirror.primaryURL) throw new Error("Mirror primary URL is not configured");
+    let upload: any;
+    try {
+        upload = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/upload", "POST", { operations: [operation] });
+    } catch (error) {
+        if (error instanceof MirrorHTTPError && error.status === 403 && runtimeHooks) {
+            await runtimeHooks.reportMirror();
+            upload = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/upload", "POST", { operations: [operation] });
+        } else {
+            throw error;
+        }
+    }
+    const result = upload?.results?.[0];
+    if (!result || result.id !== operation.id || typeof result.status !== "number") {
+        throw new Error("Invalid mirror upload receipt");
+    }
+    if (result.status >= 500) {
+        throw new Error(`Primary write failed: HTTP ${result.status}`);
+    }
+    if (result.status < 400 && runtimeHooks) {
+        await runtimeHooks.syncAfterWrite().catch(error => Logger.error(error));
+    }
+    return { status: result.status, body: result.body };
+}
+
+const forwardWrite = async (req: Request, res: Response, next: () => void): Promise<void> => {
     if (!isMirror()) return next();
     if (!businessReady()) { res.status(503).json({ error: "Mirror is initializing" }); return; }
     // Match Express's case-insensitive routes and optional trailing slash.
@@ -199,9 +236,9 @@ const queueWrite = async (req: Request, res: Response, next: () => void): Promis
         res.sendStatus(413); return;
     }
     try {
-        const result = await enqueueOperation(operation);
-        if (result.status < 400) res.set({ "X-Mirror-Write-Status": "queued", "X-Mirror-Operation-ID": operation.id });
+        const result = await forwardOperation(operation);
+        if (result.status < 400) res.set({ "X-Mirror-Write-Status": "forwarded", "X-Mirror-Operation-ID": operation.id });
         res.status(result.status).send(result.body);
-    } catch { res.status(503).json({ error: "Mirror could not persist the operation; retry later" }); }
+    } catch { res.status(503).json({ error: "Primary server is unavailable; write was not applied" }); }
 };
-export const mirrorWriteMiddleware: RequestHandler = (req, res, next) => { void queueWrite(req, res, next).catch(next); };
+export const mirrorWriteMiddleware: RequestHandler = (req, res, next) => { void forwardWrite(req, res, next).catch(next); };

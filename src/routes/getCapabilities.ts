@@ -8,7 +8,7 @@ export function getCapabilities(_req: Request, res: Response): Response {
         apiVersion: 1,
         role: isMirror() ? "mirror" : "primary",
         readOnly: config.readOnly,
-        writePolicy: config.readOnly ? "disabled" : isMirror() ? "queued" : "local",
+        writePolicy: config.readOnly ? "disabled" : isMirror() ? "forwarded" : "local",
         dataSource: isMirror() ? "replicated" : "authoritative",
         cidReplacement: {
             reporting: !isMirror() && !config.readOnly && config.cidReplacement.enabled && config.redis.enabled,
