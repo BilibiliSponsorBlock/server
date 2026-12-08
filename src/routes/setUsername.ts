@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { config } from "../config";
 import { db, privateDB } from "../databases/databases";
+import { operationTime } from "../databases/operationContext";
 import { isUserBanned } from "../service/checkBan";
 import { acquireLock } from "../service/redis/redisLock";
 import { HashedUserID } from "../types/user.model";
@@ -11,7 +12,7 @@ function logUserNameChange(userID: string, newUserName: string, oldUserName: str
     return privateDB.prepare(
         "run",
         `INSERT INTO "userNameLogs"("userID", "newUserName", "oldUserName", "updatedByAdmin", "updatedAt") VALUES(?, ?, ?, ?, ?)`,
-        [userID, newUserName, oldUserName, +updatedByAdmin, new Date().getTime()]
+        [userID, newUserName, oldUserName, +updatedByAdmin, operationTime()]
     );
 }
 

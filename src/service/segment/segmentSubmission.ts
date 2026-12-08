@@ -61,7 +61,7 @@ async function checkSubmissionPermissions(input: SubmissionInput, userID: Hashed
 async function checkActiveWarning(userID: HashedUserID): Promise<CheckResult> {
     const warnings = (await findActiveSubmissionWarnings(
         userID,
-        Date.now() - config.hoursAfterWarningExpires * 3600000
+        operationTime() - config.hoursAfterWarningExpires * 3600000
     )).sort((a, b) => (b?.reason?.length ?? 0) - (a?.reason?.length ?? 0));
     if (warnings.length < config.maxNumberOfActiveWarnings) return CHECK_PASS;
 

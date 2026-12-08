@@ -43,7 +43,7 @@ services:
       mirror_publicURL: ${MIRROR_PUBLIC_URL:?set MIRROR_PUBLIC_URL}
       mirror_name: ${MIRROR_NAME:-Mirror}
       mirror_token: ${MIRROR_TOKEN:-}
-      mirror_requireAuth: ${MIRROR_REQUIRE_AUTH:-false}
+      mirror_requireAuth: ${MIRROR_REQUIRE_AUTH:-true}
       mirror_directoryEnabled: ${MIRROR_DIRECTORY_ENABLED:-true}
       mirror_stateDirectory: /var/lib/bsb/node
       mirror_backupDirectory: /var/lib/bsb/backups

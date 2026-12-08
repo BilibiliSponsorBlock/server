@@ -1,5 +1,5 @@
 import { config } from "../../config";
-import { operationContext } from "../../databases/operationContext";
+import { operationContext, operationTime } from "../../databases/operationContext";
 import { isCategoryEnabled, supportsCategoryAction } from "../../config/categories";
 import { QueryExecutor, withTransaction } from "../../databases/transaction";
 import { updateSegmentVideoDuration } from "../../dao/segmentRepository";
@@ -72,7 +72,7 @@ async function voteForCategory(
 
     const nextCategoryInfo = await findCategoryVote(UUID, category, connection);
     const voteAmount = isVIP || isTempVIP ? 500 : 1;
-    const timeSubmitted = Date.now();
+    const timeSubmitted = operationTime();
     await addCategoryVote(UUID, category, voteAmount, connection);
 
     if (previousVote?.votes > 0) await subtractCategoryVote(UUID, previousVote.category, voteAmount, connection);
@@ -131,7 +131,7 @@ export async function voteSegment(
 
         const warnings = await findActiveVoteWarnings(
             nonAnonUserID,
-            Date.now() - config.hoursAfterWarningExpires * 3600000
+            operationTime() - config.hoursAfterWarningExpires * 3600000
         );
         if (warnings.length >= config.maxNumberOfActiveWarnings) {
             const warningReason = warnings[0]?.reason;

@@ -68,6 +68,15 @@ describe("mirror replication", function() {
         } finally { context.active = false; await connection.query("ROLLBACK"); connection.release(); }
         assert.strictEqual(await privateDB.prepare("get", "SELECT value FROM config WHERE key=?", [user]), undefined);
         assert(qualifyOperationQuery('SELECT * FROM private."sponsorTimes"', "public").includes('private."sponsorTimes"'));
+        const singleCte = qualifyOperationQuery("WITH recent AS (SELECT * FROM \"sponsorTimes\") SELECT * FROM recent", "public");
+        assert(singleCte.includes("FROM public.\"sponsorTimes\""));
+        assert(singleCte.includes("FROM recent"));
+        assert(!singleCte.includes("FROM public.recent"));
+        const multiCte = qualifyOperationQuery("WITH a (id) AS (SELECT id FROM votes), \"b\" AS (SELECT * FROM a) SELECT * FROM a JOIN \"b\" ON true", "private");
+        assert(multiCte.includes("FROM private.votes"));
+        assert(multiCte.includes("FROM a"));
+        assert(multiCte.includes("JOIN \"b\""));
+        assert(!multiCte.includes("private.a") && !multiCte.includes("private.\"b\""));
     });
     it("publishes committed transactions and excludes rolled-back writes", async () => {
         const connection = await mirrorPool.connect();

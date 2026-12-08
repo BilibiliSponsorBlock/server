@@ -57,7 +57,9 @@ async function main(): Promise<void> {
         const database = `bsb_test_mirror_${name}`;
         await administrative.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
     }
+    process.env.mirror_requireAuth = "false";
     let primary = await node("primary");
+    delete process.env.mirror_requireAuth;
     const mainHttp = http(58580);
     await command(primary, { command: "sql", sql: `INSERT INTO public."sponsorTimes"
         ("videoID","startTime","endTime","votes","UUID","userID","timeSubmitted","views","category","shadowHidden","cid","actionType","service")

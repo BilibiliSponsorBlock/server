@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { config } from "../config";
 import { db, privateDB } from "../databases/databases";
+import { operationTime } from "../databases/operationContext";
 import { PortVideoDB, PortVideoVotesDB, portVideoUUID } from "../types/portVideo.model";
 import { HiddenType, IPAddress, VideoID, VoteType } from "../types/segments.model";
 import { HashedUserID, UserID } from "../types/user.model";
@@ -134,7 +135,7 @@ export async function vote(
 
     // save to database
     try {
-        const timeSubmitted = Date.now();
+        const timeSubmitted = operationTime();
         if (existingVoteRow) {
             await privateDB.prepare(
                 "run",

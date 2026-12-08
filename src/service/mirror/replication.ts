@@ -8,7 +8,7 @@ export const digest = (value: string): string => createHash("sha256").update(val
 const identifier = (value: string): string => `"${value.replace(/"/g, '""')}"`;
 
 async function keyMatch(table: string, alias: string, parameter: string): Promise<string> {
-    return (await primaryKeys(table)).map(key => `${alias}.${identifier(key)} IS NOT DISTINCT FROM
+    return (await primaryKeys(table)).map(key => `${alias}.${identifier(key)} =
         (jsonb_populate_record(NULL::${tableSQL(table)},${parameter}::jsonb)).${identifier(key)}`).join(" AND ");
 }
 
@@ -67,9 +67,8 @@ export async function applyChange(client: PoolClient, change: Change): Promise<v
     if (change.row) {
         if (change.table.endsWith(".config") && JSON.parse(change.row).key === "version") throw new Error("Invalid config change");
         await client.query(`INSERT INTO ${table} SELECT * FROM jsonb_populate_record(NULL::${table},$1::jsonb)`, [change.row]);
-        const keys = await primaryKeys(change.table);
         const actual = (await client.query(`SELECT to_jsonb(t)::text AS row FROM ${table} t
-            WHERE ${keys.map(key => `t.${identifier(key)} IS NOT DISTINCT FROM (jsonb_populate_record(NULL::${table},$1::jsonb)).${identifier(key)}`).join(" AND ")}`, [change.row])).rows[0]?.row;
+            WHERE ${await keyMatch(change.table, "t", "$1")}`, [change.row])).rows[0]?.row;
         if (actual !== change.row) throw new Error("Applied row checksum mismatch");
     }
 }

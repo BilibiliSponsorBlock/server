@@ -11,7 +11,7 @@
 
 许可证、OAuth 令牌、镜像鉴权记录、本机操作队列及运行状态不对外分发。数据库配置中的结构版本由协议核验，普通增量不能修改。应用配置文件、`globalSalt`、管理员身份和节点私钥由部署者在每个站点预先配置，不经过同步接口下发。
 
-**默认允许匿名节点完整拉取上述业务表并上报普通操作。**这包括 IP 哈希、投票明细、权限及封禁记录。设置 `mirror_requireAuth=true` 可要求有效 token。匿名与 token 节点均必须提供可验证的公网 HTTPS 服务，使用本机持久化签名身份；匿名不等于任意客户端可直接下载。
+**默认开启 token 鉴权（`mirror_requireAuth=true`），仅允许已由主站签发 token 的可信镜像拉取上述业务表并上报普通操作**（包括 IP 哈希、投票明细、权限及封禁记录）。如需允许公开匿名镜像加入，须显式设置 `mirror_requireAuth=false`；注意业务表包含私密明细且镜像需配置相同 `globalSalt`，请谨慎评估公开匿名节点的信任边界。所有节点均必须提供可验证的公网 HTTPS 服务，使用本机持久化签名身份。
 
 ## Docker 快速配置
 
@@ -41,8 +41,8 @@ Compose 启动 PostgreSQL 16、Redis 7 和应用，数据库及节点身份分�
 | `mirror_primaryURL` | 镜像必填，上游 HTTPS origin，不包含 `/api` 路径 |
 | `mirror_publicURL` | 镜像必填，本机公网 HTTPS origin |
 | `mirror_name` | `Mirror` |
-| `mirror_token` | 空；鉴权开启时填写主站签发 token |
-| `mirror_requireAuth` | `false`；主站拉取和上报鉴权开关 |
+| `mirror_token` | 空；鉴权开启时必填主站签发 token |
+| `mirror_requireAuth` | `true`；主站拉取和上报鉴权开关（默认开启，设为 `false` 才允许匿名节点） |
 | `mirror_directoryEnabled` | `true`；主站镜像目录开关 |
 | `mirror_intervalMs` | `300000`；五分钟同步一次，启动时立即尝试 |
 | `mirror_backupSchedule` | `0 6 * * *`，Asia/Shanghai |

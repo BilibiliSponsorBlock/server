@@ -97,38 +97,43 @@ async function pullChanges(state: ReplicaState): Promise<void> {
     let transaction = "";
     const file = path.resolve(config.mirror.stateDirectory, "incoming-transaction.utf16");
     let payloadHash = "";
-    for (;;) {
-        if (stopped) return;
-        await renewReport();
-        const query = new URLSearchParams({ epoch: state.epoch, cursor: state.cursor, offset: String(offset), ...(highWater ? { highWater } : {}) });
-        const page = await mirrorRequest(config.mirror.primaryURL, `/api/mirror/changes?${query}`);
-        if (page.epoch !== state.epoch) throw new Error("Replication epoch mismatch");
-        highWater = page.highWater;
-        if (!page.event) {
-            if (state.cursor !== highWater) throw new Error("Missing incremental transaction");
-            break;
+    let appliedAny = false;
+    try {
+        for (;;) {
+            if (stopped) return;
+            await renewReport();
+            const query = new URLSearchParams({ epoch: state.epoch, cursor: state.cursor, offset: String(offset), ...(highWater ? { highWater } : {}) });
+            const page = await mirrorRequest(config.mirror.primaryURL, `/api/mirror/changes?${query}`);
+            if (page.epoch !== state.epoch) throw new Error("Replication epoch mismatch");
+            highWater = page.highWater;
+            if (!page.event) {
+                if (state.cursor !== highWater) throw new Error("Missing incremental transaction");
+                break;
+            }
+            const event = page.event;
+            if (event.offset !== offset || event.nextOffset !== offset + event.chunk.length || event.nextOffset <= offset
+                || BigInt(event.sequence) !== BigInt(state.cursor) + 1n) throw new Error("Invalid incremental chunk");
+            if (offset === 0) {
+                transaction = event.transaction;
+                payloadHash = event.digest;
+                await fs.writeFile(file, Buffer.from(event.chunk, "utf16le"), { mode: 0o600 });
+            } else {
+                if (transaction !== event.transaction || payloadHash !== event.digest) throw new Error("Incremental transaction changed");
+                await fs.appendFile(file, Buffer.from(event.chunk, "utf16le"));
+            }
+            offset = event.nextOffset;
+            if (!event.complete) continue;
+            const payload = await fs.readFile(file, "utf16le");
+            if (digest(payload) !== payloadHash) throw new Error("Incremental checksum mismatch");
+            await applyTransaction({ sequence: event.sequence, transaction, changes: JSON.parse(payload), digest: payloadHash }, state.epoch);
+            state.cursor = event.sequence;
+            offset = 0;
+            appliedAny = true;
         }
-        const event = page.event;
-        if (event.offset !== offset || event.nextOffset !== offset + event.chunk.length || event.nextOffset <= offset
-            || BigInt(event.sequence) !== BigInt(state.cursor) + 1n) throw new Error("Invalid incremental chunk");
-        if (offset === 0) {
-            transaction = event.transaction;
-            payloadHash = event.digest;
-            await fs.writeFile(file, Buffer.from(event.chunk, "utf16le"), { mode: 0o600 });
-        } else {
-            if (transaction !== event.transaction || payloadHash !== event.digest) throw new Error("Incremental transaction changed");
-            await fs.appendFile(file, Buffer.from(event.chunk, "utf16le"));
-        }
-        offset = event.nextOffset;
-        if (!event.complete) continue;
-        const payload = await fs.readFile(file, "utf16le");
-        if (digest(payload) !== payloadHash) throw new Error("Incremental checksum mismatch");
-        await applyTransaction({ sequence: event.sequence, transaction, changes: JSON.parse(payload), digest: payloadHash }, state.epoch);
-        state.cursor = event.sequence;
-        offset = 0;
-        await clearBusinessCaches();
+    } finally {
+        if (appliedAny) await clearBusinessCaches();
+        await fs.rm(file, { force: true });
     }
-    await fs.rm(file, { force: true });
 }
 
 async function initializeReplica(): Promise<ReplicaState> {
@@ -139,15 +144,29 @@ async function initializeReplica(): Promise<ReplicaState> {
         || !uuidPattern.test(snapshot.id) || !Number.isSafeInteger(snapshot.bytes) || snapshot.bytes <= 0) throw new Error("Incompatible snapshot");
     const directory = path.resolve(config.mirror.stateDirectory);
     const archive = path.join(directory, "incoming.dump");
-    // Keep an internal rollback archive before replacing any local business tables.
-    await pgCommand("pg_dump", ["--format=custom", "--no-publications", "--no-subscriptions", `--file=${path.join(directory, "before-restore.dump")}`]);
+    const backupFile = path.join(directory, "before-restore.dump");
+    // Keep an internal rollback archive only if restore fails.
+    await pgCommand("pg_dump", ["--format=custom", "--no-publications", "--no-subscriptions", `--file=${backupFile}`]);
     await renewReport();
     await mirrorRequest(config.mirror.primaryURL, `/api/mirror/snapshot/${snapshot.id}/download`, "GET", undefined, { file: archive, bytes: snapshot.bytes });
     mirrorStatus.phase = "restoring";
     await restoreSnapshot(snapshot, archive);
     await fs.rm(archive, { force: true });
+    await fs.rm(backupFile, { force: true });
     await clearBusinessCaches();
     return readState<ReplicaState>("replica", null);
+}
+
+async function pullChangesWithReset(state: ReplicaState): Promise<ReplicaState> {
+    try {
+        await pullChanges(state);
+        return state;
+    } catch (error) {
+        if (!(error instanceof MirrorHTTPError) || error.status !== 409) throw error;
+        const resetState = await initializeReplica();
+        await pullChanges(resetState);
+        return resetState;
+    }
 }
 
 export async function synchronizeMirror(): Promise<void> {
@@ -164,12 +183,7 @@ export async function synchronizeMirror(): Promise<void> {
         if (!state || state.epoch !== report.epoch) state = await initializeReplica();
         mirrorStatus.phase = mirrorStatus.ready ? "serving" : "catching-up";
         // Establish an authoritative baseline before validating queued operations at the primary.
-        try { await pullChanges(state); }
-        catch (error) {
-            if (!(error instanceof MirrorHTTPError) || error.status !== 409) throw error;
-            state = await initializeReplica();
-            await pullChanges(state);
-        }
+        state = await pullChangesWithReset(state);
         const operations = await pendingOperations();
         if (operations.length) {
             await renewReport();
@@ -181,7 +195,7 @@ export async function synchronizeMirror(): Promise<void> {
                     [result.status < 400 ? "accepted" : "rejected", JSON.stringify(result), result.id]);
             }
         }
-        await pullChanges(state);
+        state = await pullChangesWithReset(state);
         state.ready = true;
         // Preserve the actual inclusion set advanced by applyTransaction.
         const persisted = await readState<ReplicaState>("replica", state);

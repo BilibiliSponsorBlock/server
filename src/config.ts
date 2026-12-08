@@ -12,7 +12,7 @@ export const config: SBSConfig = JSON.parse(fs.readFileSync(configFile).toString
 migrate(config);
 addDefaults(config, {
     mirror: {
-        primaryURL: "", publicURL: "", name: "Mirror", token: "", requireAuth: false,
+        primaryURL: "", publicURL: "", name: "Mirror", token: "", requireAuth: true,
         directoryEnabled: true, intervalMs: 300000, stateDirectory: "./databases/mirror-state",
         backupDirectory: "./databases/mirror-backups", backupSchedule: "0 6 * * *",
         backupDays: 7, logDays: 30, queueMaxBytes: 104857600, requestMaxBytes: 1048576,
