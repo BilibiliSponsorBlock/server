@@ -1,6 +1,6 @@
 # Bilibili Sponsor Block服务端
 
-Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插件。本项目是插件的服务端代码，移植自YouTube的[Sponsor Block](https://github.com/ajayyy/SponsorBlockServer)。更详细的展示和安装请参考 <https://github.com/HSSkyBoy/BiliFlashDrop>。
+Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插件。本项目是插件的服务端代码，移植自YouTube的[Sponsor Block](https://github.com/ajayyy/SponsorBlockServer)。更详细的展示和安装请参考 <https://github.com/BilibiliSponsorBlock/plugin>。
 
 生产部署使用 Docker；从零部署请阅读下面的部署文档。本地开发步骤不等同于生产部署步骤。
 
@@ -8,7 +8,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 # 客户端
 
-浏览器插件客户端的项目地址: <https://github.com/HSSkyBoy/BiliFlashDrop>
+浏览器插件客户端的项目地址: <https://github.com/BilibiliSponsorBlock/plugin>
 
 # 构建项目
 

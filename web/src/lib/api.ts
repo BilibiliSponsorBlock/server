@@ -30,7 +30,7 @@ export function isLeaderboard(value: unknown): value is Leaderboard {
     && Array.isArray(value.rows) && value.rows.every(row => record(row) && typeof row.publicUserID === "string" && typeof row.userName === "string" && ["rank", "submissions", "skips", "savedMs"].every(key => count(row[key])));
 }
 export const GITHUB_ORG = "https://github.com/BilibiliSponsorBlock/";
-export const GITHUB_PLUGIN = "https://github.com/HSSkyBoy/BiliFlashDrop";
+export const GITHUB_PLUGIN = "https://github.com/BilibiliSponsorBlock/plugin";
 export const RELEASE_URL = `${GITHUB_PLUGIN}/releases/latest`;
 export const CHROME_STORE_URL =
   "https://chromewebstore.google.com/detail/%E6%88%91%E5%B0%86%E5%A6%82%E9%97%AA%E7%94%B5%E8%88%AC%E7%A9%BA%E9%99%8D/bpheenkkpfbnibpaigfbpgpdgegicnlk";

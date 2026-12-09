@@ -9,7 +9,7 @@ import { AddressInfo } from "net";
 const DIRECTORY_SHA = "a".repeat(40);
 const FILE_SHA = "b".repeat(40);
 const FILE_TEXT = JSON.stringify({ schemaVersion: 1, data: { enabled: true } });
-const API = "https://api.github.com/repos/hanydd/BilibiliSponsorBlock";
+const API = "https://api.github.com/repos/BilibiliSponsorBlock/plugin";
 
 function delayedResponse(value: unknown, delay: number, signal: AbortSignal): Promise<Response> {
     return new Promise((resolve, reject) => {

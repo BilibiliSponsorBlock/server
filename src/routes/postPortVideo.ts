@@ -74,7 +74,7 @@ export async function postPortVideo(req: Request, res: Response): Promise<Respon
         const [ytbSegments, biliVideoDetail] = await Promise.all([getYoutubeSegments(ytbID), getVideoDetails(bvID, true)]);
         if (!biliVideoDetail) {
             return res.status(400).send(`无法获取B站视频信息，请重试。
-如果始终无法提交，您可以前往项目地址反馈：https://github.com/hanydd/BilibiliSponsorBlock/issues/new`);
+如果始终无法提交，您可以前往项目地址反馈：https://github.com/BilibiliSponsorBlock/plugin/issues/new`);
         }
 
         if (!Array.isArray(ytbSegments)) {
@@ -103,7 +103,7 @@ export async function postPortVideo(req: Request, res: Response): Promise<Respon
         // we need all three durations to match to proceed
         if (!ytbDuration) {
             return res.status(500).send(`无法获取YouTube视频信息，请重试。
-如果始终无法提交，您可以前往项目地址反馈：https://github.com/hanydd/BilibiliSponsorBlock/issues/new`);
+如果始终无法提交，您可以前往项目地址反馈：https://github.com/BilibiliSponsorBlock/plugin/issues/new`);
         }
         // check cid
         if (biliVideoDetail?.page.filter((p) => p.cid == cid).length == 0) {
@@ -113,7 +113,7 @@ export async function postPortVideo(req: Request, res: Response): Promise<Respon
         const apiBiliDuration = biliVideoDetail?.page.filter((p) => p.cid == cid)[0].duration as VideoDuration;
         if (!paramBiliDuration || !apiBiliDuration) {
             return res.status(400).send(`无法获取B站视频信息，请重试。
-如果始终无法提交，您可以前往项目地址反馈：https://github.com/hanydd/BilibiliSponsorBlock/issues/new`);
+如果始终无法提交，您可以前往项目地址反馈：https://github.com/BilibiliSponsorBlock/plugin/issues/new`);
         }
         if (!durationEquals(paramBiliDuration, apiBiliDuration)) {
             Logger.info(`Submitted bili durations do not match: ${paramBiliDuration}, ${apiBiliDuration}`);

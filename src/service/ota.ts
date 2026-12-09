@@ -1,5 +1,5 @@
 /** 固定 GitHub 来源，避免请求参数被用于访问其他仓库或任意 URL。 */
-const GITHUB_API = "https://api.github.com/repos/hanydd/BilibiliSponsorBlock";
+const GITHUB_API = "https://api.github.com/repos/BilibiliSponsorBlock/plugin";
 const MAX_BYTES = 256 * 1024;
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_FILES = 32;

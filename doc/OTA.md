@@ -8,7 +8,7 @@
 
 默认关闭；主站部署示例已启用。扩展只访问 HTTPS 节点，因此需要节点前面的 HTTPS 反向代理。
 
-接口的 GitHub 来源固定为 `hanydd/BilibiliSponsorBlock` 仓库、`master` 分支、根目录 `ota/`。它自动收集目录内的普通 JSON 文件，不递归扫描子目录，不接受请求参数指定 URL、路径或仓库。无需 GitHub 访问密钥。
+接口的 GitHub 来源固定为 `BilibiliSponsorBlock/plugin` 仓库、`master` 分支、根目录 `ota/`。它自动收集目录内的普通 JSON 文件，不递归扫描子目录，不接受请求参数指定 URL、路径或仓库。无需 GitHub 访问密钥。
 
 源文件约定：
 
