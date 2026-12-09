@@ -9,7 +9,6 @@ import {
 } from "lucide-react";
 import {
   CHROME_STORE_URL,
-  EDGE_STORE_URL,
   FIREFOX_STORE_URL,
   GITHUB_PLUGIN,
   RELEASE_URL,
@@ -175,21 +174,6 @@ export function InstallPage() {
                   />
                 </a>
 
-                <a
-                  href={EDGE_STORE_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="store-item"
-                >
-                  <span>
-                    <strong>Edge 应用商店</strong>
-                    <small>Microsoft Edge 官方扩展商店</small>
-                  </span>
-                  <ExternalLink
-                    className="size-4 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                </a>
 
                 <a
                   href={FIREFOX_STORE_URL}
