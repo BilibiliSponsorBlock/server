@@ -52,3 +52,13 @@ export function installVideoDetailsMock(): void {
     videoDetailsStub = ImportMock.mockFunction(VideoDetailsModule, "getVideoDetails");
     videoDetailsStub.callsFake(getVideoDetailsMock);
 }
+
+export async function withRealVideoDetails<T>(fn: () => Promise<T>): Promise<T> {
+    if (!videoDetailsStub) return fn();
+    videoDetailsStub.callThrough();
+    try {
+        return await fn();
+    } finally {
+        videoDetailsStub.callsFake(getVideoDetailsMock);
+    }
+}

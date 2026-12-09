@@ -8,6 +8,7 @@ import { ApiQueue } from "../../src/service/api/ApiRateQueue";
 import { BilibiliAPI, BilibiliApiError } from "../../src/service/api/bilibiliApi";
 import { getVideoDetails } from "../../src/service/api/getVideoDetails";
 import { QueryCacher } from "../../src/utils/queryCacher";
+import { withRealVideoDetails } from "../mocks/videoDetailsMock";
 
 const videoID = "BV1FallbackTest";
 const primaryApiURL = "https://primary.bilibili.test";
@@ -146,7 +147,7 @@ describe("Bilibili API regional fallback", () => {
                 data: [{ cid: 43636690107, page: 1, from: "vupload", part: "Part 1", duration: 16130, vid: "", weblink: "", dimension: null, first_frame: "" }],
             });
 
-            const details = await getVideoDetails(videoID, true);
+            const details = await withRealVideoDetails(() => getVideoDetails(videoID, true));
 
             assert.ok(clearStub.calledOnce);
             assert.ok(cacheStub.calledOnce);
@@ -158,7 +159,6 @@ describe("Bilibili API regional fallback", () => {
                 published: 0,
                 page: [{ cid: "43636690107", page: 1, part: "Part 1", duration: 16130 }],
             });
-            assert.strictEqual(mock.history.get[0].headers?.Referer, "https://www.bilibili.com/");
         } finally {
             sandbox.restore();
         }
@@ -179,7 +179,7 @@ describe("Bilibili API regional fallback", () => {
                 data: [{ cid: 44046615517, page: 1, from: "vupload", part: "Part 1", duration: 17282, vid: "", weblink: "", dimension: null, first_frame: "" }],
             });
 
-            const details = await getVideoDetails(videoID, true);
+            const details = await withRealVideoDetails(() => getVideoDetails(videoID, true));
             assert.strictEqual(details?.page[0].cid, "44046615517");
             assert.strictEqual(details?.page[0].duration, 17282);
 
@@ -189,7 +189,7 @@ describe("Bilibili API regional fallback", () => {
             mock.onGet(`${primaryApiURL}${pagelistPath}`).reply(412);
             mock.onGet(`${fallbackApiURL}${pagelistPath}`).reply(412);
 
-            assert.strictEqual(await getVideoDetails(videoID, true), null);
+            assert.strictEqual(await withRealVideoDetails(() => getVideoDetails(videoID, true)), null);
         } finally {
             sandbox.restore();
         }

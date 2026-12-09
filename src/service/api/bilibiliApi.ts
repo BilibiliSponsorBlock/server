@@ -8,10 +8,6 @@ import { ApiQueue } from "./ApiRateQueue";
 const VIEW_API_PATH = "/x/web-interface/view";
 const PAGELIST_API_PATH = "/x/player/pagelist";
 const REQUEST_TIMEOUT_MS = 20000;
-const BILIBILI_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    Referer: "https://www.bilibili.com/",
-};
 
 export type BilibiliApiRoute = "primary" | "fallback";
 
@@ -105,7 +101,6 @@ async function requestBilibiliEndpoint<TResponse extends { code: number; message
     try {
         result = await axios.get<TResponse>(buildApiURL(baseURL, path), {
             params: { bvid: videoID },
-            headers: BILIBILI_HEADERS,
             timeout: REQUEST_TIMEOUT_MS,
         });
     } catch (error) {
