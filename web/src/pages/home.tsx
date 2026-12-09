@@ -67,7 +67,7 @@ export function HomePage() {
         <div className="bsb-hero__copy">
           <a
             className="bsb-badge"
-            href={GITHUB_ORG}
+            href={GITHUB_PLUGIN}
             target="_blank"
             rel="noopener noreferrer"
           >

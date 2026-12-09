@@ -110,7 +110,7 @@ export function Layout() {
             </Button>
 
             <a
-              href={GITHUB_ORG}
+              href={GITHUB_PLUGIN}
               target="_blank"
               rel="noopener noreferrer"
               className="header-github"

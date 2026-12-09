@@ -28,7 +28,7 @@ GRANT CONNECT ON DATABASE postgres TO bsb_app;
 获取代码并复制配置文件：
 
 ```sh
-git clone https://github.com/hanydd/BilibiliSponsorBlockServer.git SponsorBlockServer
+git clone https://github.com/BilibiliSponsorBlock/server.git SponsorBlockServer
 cd SponsorBlockServer
 umask 077
 cp deploy/primary/config.json.example config.json
