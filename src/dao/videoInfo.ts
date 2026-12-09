@@ -6,7 +6,13 @@ export async function saveVideoInfo(biliVideoDetail: VideoDetail) {
         await db.prepare(
             "run",
             `INSERT INTO "videoInfo" ("videoID", "cid", "channelID", "title", "part", "partTitile", "published")
-            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT ("videoID", "cid") DO NOTHING`,
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT ("videoID", "cid") DO UPDATE SET
+                "channelID" = CASE WHEN "videoInfo"."channelID" = '' THEN EXCLUDED."channelID" ELSE "videoInfo"."channelID" END,
+                "title" = CASE WHEN "videoInfo"."title" = '' THEN EXCLUDED."title" ELSE "videoInfo"."title" END,
+                "part" = CASE WHEN "videoInfo"."part" = 0 THEN EXCLUDED."part" ELSE "videoInfo"."part" END,
+                "partTitile" = CASE WHEN "videoInfo"."partTitile" = '' THEN EXCLUDED."partTitile" ELSE "videoInfo"."partTitile" END,
+                "published" = CASE WHEN "videoInfo"."published" = 0 THEN EXCLUDED."published" ELSE "videoInfo"."published" END`,
             [
                 biliVideoDetail.videoId,
                 page.cid,
