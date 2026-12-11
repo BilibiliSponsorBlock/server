@@ -35,6 +35,7 @@ import { endpoint as getSegmentInfo } from "./routes/getSegmentInfo";
 import { getSkipSegments, getSkipSegmentsByHash } from "./routes/getSkipSegments";
 import { getStatus } from "./routes/getStatus";
 import { getUserID } from "./routes/getUserID";
+import { getWrapped } from "./routes/getWrapped";
 import { endpoint as getUserInfo } from "./routes/getUserInfo";
 import { getUsername } from "./routes/getUsername";
 import { getUserStats } from "./routes/getUserStats";
@@ -171,6 +172,7 @@ function setupRoutes(router: Router, server: Server) {
     router.get("/api/communityStats", (_req, res, next) => { setContributionCacheHeaders(res); next(); }, rateLimitMiddleware({ windowMs: 60000, max: 60, statusCode: 429, passOnStoreError: true, message: "Too many community statistics requests" }, undefined, "rl:community:"), getCommunityStats);
     router.get("/api/overview", rateLimitMiddleware({ windowMs: 60000, max: 60, statusCode: 429, passOnStoreError: true, message: "Too many overview requests" }, undefined, "rl:overview:"), getOverview);
     router.get("/api/leaderboard", rateLimitMiddleware({ windowMs: 60000, max: 60, statusCode: 429, passOnStoreError: true, message: "Too many leaderboard requests" }, undefined, "rl:leaderboard:"), getLeaderboard);
+    router.get("/api/wrapped", rateLimitMiddleware({ windowMs: 60000, max: 10, statusCode: 429, passOnStoreError: true, message: "Too many wrapped requests" }, undefined, "rl:wrapped:"), getWrapped);
     router.get("/api/userInfo", getUserInfo);
     router.get("/api/userStats", getUserStats);
 
