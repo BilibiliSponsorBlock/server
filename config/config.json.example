@@ -53,11 +53,10 @@
     },
     "maxRewardTimePerSegmentInSeconds": 86400, // maximum time a user get rewarded in the leaderboard for a single segment
     "dumpDatabase": {
-        "enabled": true,
-        "minTimeBetweenMs": 60000, // 1 minute between dumps
-        "appExportPath": "./docker/database-export",
-        "postgresExportPath": "/opt/exports",
-        "s3Upload": { // Optional: Upload database backups to S3-compatible storage (e.g., Cloudflare R2)
+        "enabled": true, // Legacy HTTP CSV export flag; scheduled backups use production + !readOnly + crons.enabled
+        "minTimeBetweenMs": 60000, // Legacy HTTP CSV export throttle, not the scheduled backup interval
+        "appExportPath": "./docker/database-export", // Private full-database archives; do not serve this directory publicly
+        "s3Upload": { // Optional: Upload dated PostgreSQL .dump archives; no automatic retention/deletion
             "enabled": false, // Set to true to enable S3 uploads
             "endpoint": "https://your-account-id.r2.cloudflarestorage.com", // S3-compatible endpoint
             "bucket": "your-bucket-name", // S3 bucket name
@@ -66,7 +65,7 @@
             "region": "auto", // Region (use "auto" for Cloudflare R2)
             "path": "database-backups" // Optional: Path prefix in the bucket
         },
-        "tables": [{
+        "tables": [{ // Legacy CSV selection only; scheduled pg_dump includes every schema and table
             "name": "sponsorTimes",
             "order": "timeSubmitted"
         },

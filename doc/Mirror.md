@@ -69,7 +69,9 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 ## 快照与增量实现
 
-主站只有在 `mirror.enabled=true` 时启动增量发布与每日 `pg_dump`，不依赖旧 CSV 导出开关或业务 cron 开关。`mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到 `mirror.backupSchedule`，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建仍按复制恢复流程执行。镜像初始化备份与旧 CSV 导出相互独立。
+主站只有在 `mirror.enabled=true` 时启动增量发布与每日 `pg_dump`，不依赖旧 CSV 导出开关或业务 cron 开关。`mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到 `mirror.backupSchedule`，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建仍按复制恢复流程执行。
+
+镜像快照与 [`dumpDatabase` 的日期归档/S3 备份](Database-Backups.md)相互独立：后者不自动清理历史备份，Mirror 仍按 `mirror.backupDays` 清理自己的快照目录。
 
 没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像备份，也不要求初始化签名身份或执行 PostgreSQL 工具检查；普通业务读写继续工作。旧业务数据、回执及队列保留。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
 

@@ -156,10 +156,13 @@ export interface PostgresConfig {
 }
 
 export interface DumpDatabase {
+    /** Legacy HTTP CSV export settings; not filters or a schedule for the full pg_dump job. */
     enabled: boolean;
     minTimeBetweenMs: number;
+    /** Private local directory for dated PostgreSQL archives, also used by legacy CSV exports. */
     appExportPath: string;
     tables: DumpDatabaseTable[];
+    /** Upload the complete dated archive to S3; neither local nor remote history is expired. */
     s3Upload?: {
         enabled: boolean;
         endpoint: string;

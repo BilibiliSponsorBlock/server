@@ -56,6 +56,8 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 
 镜像节点的 Docker 配置、每日 PostgreSQL 备份、双向同步、鉴权和接管流程见[镜像部署与同步说明](doc/Mirror.md)。
 
+`dumpDatabase` 定时任务使用 `pg_dump` 生成包含 public/private 数据的完整 PostgreSQL 归档，并可上传同名文件到 S3。文件名包含 UTC 日期时间与唯一标识，本地和 S3 均不自动删除历史备份。配置、手动执行及恢复检查见 [数据库备份与 S3 上传](doc/Database-Backups.md)。
+
 # API 文档
 
 移植部分的代码暂时没有接口文档，可以暂时参考[原项目文档](https://wiki.sponsor.ajay.app/index.php/API_Docs)

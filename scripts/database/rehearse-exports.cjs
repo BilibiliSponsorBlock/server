@@ -26,11 +26,11 @@ async function main() {
     const csv = fs.readFileSync(path.join(config.dumpDatabase.appExportPath,files.find(f=>f.startsWith('config_'))),'utf8');
     assert.match(csv,/public-kept/); assert.doesNotMatch(csv,/private-kept|synthetic-access|synthetic-refresh/);
     const { dumpDatabase } = require('../../dist/src/cronjob/dumpDatabase');
-    await dumpDatabase();
-    const zip = path.join(config.dumpDatabase.appExportPath,'database.zip');
-    assert.deepEqual(execFileSync('unzip',['-Z1',zip],{encoding:'utf8'}).trim().split('\n').sort(),['config.csv','sponsorTimes.csv']);
-    const zippedCsv = execFileSync('unzip',['-p',zip,'config.csv'],{encoding:'utf8'});
-    assert.match(zippedCsv,/public-kept/); assert.doesNotMatch(zippedCsv,/private-kept|synthetic-access|synthetic-refresh/);
-    console.log('PASS HTTP CSV and cron ZIP exports use configured database and public schema');
+    const archive = await dumpDatabase();
+    assert.match(path.basename(archive), /^database-\d{4}-\d{2}-\d{2}T.*\.dump$/);
+    const restoredSql = execFileSync('pg_restore',['--data-only','--file=-',archive],{encoding:'utf8'});
+    assert.match(restoredSql,/public-kept/);
+    assert.match(restoredSql,/private-kept/);
+    console.log('PASS legacy HTTP CSV stays public-only; dated PostgreSQL archive includes public and private data');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{await db.close();await privateDB.close();});
