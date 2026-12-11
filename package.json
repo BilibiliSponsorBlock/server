@@ -13,7 +13,7 @@
     "web:build": "npm --prefix web run build",
     "build": "npm run tsc && npm run web:build",
     "dev:bash": "nodemon --config config/nodemon.json -x 'npm test ; npm start'",
-    "postgres:docker": "docker run --init -it --rm -p 5432:5432 -e POSTGRES_USER=ci_db_user -e POSTGRES_PASSWORD=ci_db_pass postgres:16-alpine",
+    "postgres:docker": "docker run --init -it --rm -p 5432:5432 -e POSTGRES_USER=ci_db_user -e POSTGRES_PASSWORD=ci_db_pass postgres:18-bookworm",
     "redis:docker": "docker run --init -it --rm -p 6379:6379 redis:7-alpine --save '' --appendonly no",
     "start": "ts-node src/index.ts",
     "start:otel": "node -r ts-node/register -r ./src/otel-register.ts src/index.ts",

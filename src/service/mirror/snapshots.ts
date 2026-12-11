@@ -68,7 +68,9 @@ export async function checkPgTools(): Promise<void> {
         child.on("close", code => code === 0 ? resolve() : reject(new Error("pg_dump is unavailable")));
     });
     const major = Number(output.match(/(\d+)\.\d+/)?.[1]);
-    if (!major || major < Math.floor(version / 10000)) throw new Error("pg_dump must be at least as new as PostgreSQL");
+    if (!major || major < Math.floor(version / 10000)) {
+        throw new Error(`pg_dump ${major || "unknown"} is older than PostgreSQL ${Math.floor(version / 10000)}; use a server image with matching or newer PostgreSQL client tools`);
+    }
     await pgCommand("pg_restore", ["--version"]);
     await pgCommand("psql", ["--version"]);
 }

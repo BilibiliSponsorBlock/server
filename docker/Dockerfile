@@ -1,6 +1,6 @@
 ARG NODE_IMAGE=node:22.23.2-bookworm-slim
 
-FROM postgres:16.15-bookworm AS pg-tools
+FROM postgres:18-bookworm AS pg-tools
 
 FROM ${NODE_IMAGE} AS web-builder
 WORKDIR /web
@@ -53,9 +53,9 @@ RUN if [ -n "$DEBIAN_MIRROR" ]; then \
     && rm -rf /var/lib/apt/lists/*
 
 ARG GIT_COMMIT=unknown
-COPY --from=pg-tools /usr/lib/postgresql/16/bin/pg_dump /usr/local/bin/pg_dump
-COPY --from=pg-tools /usr/lib/postgresql/16/bin/pg_restore /usr/local/bin/pg_restore
-COPY --from=pg-tools /usr/lib/postgresql/16/bin/psql /usr/local/bin/psql
+COPY --from=pg-tools /usr/lib/postgresql/18/bin/pg_dump /usr/local/bin/pg_dump
+COPY --from=pg-tools /usr/lib/postgresql/18/bin/pg_restore /usr/local/bin/pg_restore
+COPY --from=pg-tools /usr/lib/postgresql/18/bin/psql /usr/local/bin/psql
 COPY --from=pg-tools /usr/lib/*-linux-gnu/libpq.so.5* /usr/local/lib/
 RUN ldconfig && pg_dump --version && pg_restore --version && psql --version
 ENV BSB_GIT_COMMIT=$GIT_COMMIT

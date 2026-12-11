@@ -27,7 +27,7 @@
 docker compose --project-directory . --env-file .deploy/mirror.env -f docker/compose.mirror.yml up -d --build
 ```
 
-Compose 启动 PostgreSQL 16、Redis 7 和应用，数据库及节点身份分别持久化。应用只绑定宿主机回环地址，由 HTTPS 代理提供公网访问。主站也可使用该 Compose 并设置 `BSB_MODE=production`，或继续使用 `docker/compose.prod.yml` 在本地构建镜像并连接现有数据库。
+Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节点身份分别持久化。数据库显式保留 `PGDATA=/var/lib/postgresql/data` 和原挂载位置，避免绕过旧数据目录后误初始化空库。已有 PostgreSQL 16 卷不能直接交给 PostgreSQL 18 使用，需要先完成数据库大版本迁移；本应用更新不自动执行 `pg_upgrade`。应用只绑定宿主机回环地址，由 HTTPS 代理提供公网访问。生产应用应使用经过 CI 验证的镜像产物。
 
 首次启动先初始化数据库结构，然后在 HTTPS 地址上提供状态与挑战接口。主站完成回源验证后，镜像下载快照、恢复、校验、追赶增量，最后 `/api/ready` 返回 200。初始化期间业务接口返回 503；不要用业务 readiness 阻断反向代理的挑战接口。
 
@@ -75,7 +75,7 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 - `business.dump`：上述业务表的数据，由 `pg_restore` 恢复。
 - `manifest.json`：源站代次、数据库结构版本、发布游标、已包含但尚未发布的事务 ID、文件 SHA-256、逐表行数和每 10,000 行一组的内容哈希。
 
-通过临时目录完成后再原子发布，失败不会替换上一份快照。Docker 固定 PostgreSQL 16 客户端，启动时检查客户端不能旧于数据库服务器。使用 PostgreSQL 其他主版本时必须提供对应兼容客户端镜像，并经过 CI 构建验证。
+通过临时目录完成后再原子发布，失败不会替换上一份快照。Docker 使用 PostgreSQL 18 的 `pg_dump`、`pg_restore`、`psql` 及匹配的 libpq，启动时仍检查客户端不能旧于数据库服务器。主站和镜像的备份恢复链路按 PostgreSQL 18 验证；PG18 工具生成的 SQL 不保证能恢复到 PG16/17，镜像数据库应与主站对齐。已经使用 PG18 数据库的部署只需更新应用 CI 镜像，不需要修改连接配置或迁移数据库。
 
 触发器在业务事务内记录变更，回滚不会留下事件。单一发布者在 repeatable-read 视图中处理已经提交的事务。事务 ID 和自增分配顺序不代表提交顺序，因此发布时重新读取受影响主键的权威行状态；并发事务触及同一行时发布相同视图中的最终状态，避免旧事件覆盖新值。下发包含删除；TRUNCATE 会使原代次失效并生成新快照。
 

@@ -7,7 +7,7 @@
 ## 环境依赖
 
 - Linux、Git、Docker Engine 和 Docker Compose。
-- PostgreSQL 16，使用一个 `sponsorTimes` 数据库，分别在 `public` 和 `private` schema 保存数据。
+- PostgreSQL 18，使用一个 `sponsorTimes` 数据库，分别在 `public` 和 `private` schema 保存数据。应用镜像内的备份工具也使用 PostgreSQL 18。
 - Redis 7.x，用于缓存和限流。
 
 Compose 使用 host 网络，应用连接宿主机上的 PostgreSQL 和 Redis。数据库与 Redis 由部署环境提供，Compose 管理应用容器及 CID 验证缓存卷。Dockerfile 包含 Node.js 22 和构建依赖，宿主机无需安装 Node.js。
@@ -100,7 +100,7 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 应用代码、Dockerfile、Compose 和运行配置的变更均按以下顺序上线：提交并推送到 `master`，等待同一提交的 `Server checks` 和 `Build and publish server` 两个工作流成功，再部署该提交对应的 CI 产物。主站使用已核验产物，不在本机或服务器重新构建生产镜像。
 
-检查定义在 [checks.yml](../.github/workflows/checks.yml)，镜像构建发布定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。推送 `master` 时分别启动两个独立工作流：检查使用 Node.js 22、PostgreSQL 16、Redis 7，运行 `npm run lint` 和 `npm test`；构建不等待检查，独立发布 `dev`。PR 只运行检查。推送新建的 Git tag 只构建并发布 `latest`，不会再执行检查工作流。Dockerfile 内生成运行代码所需的 TypeScript 编译仍会执行。
+检查定义在 [checks.yml](../.github/workflows/checks.yml)，镜像构建发布定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。推送 `master` 时分别启动两个独立工作流：检查使用 Node.js 22、PostgreSQL 18、Redis 7，运行 `npm run lint` 和 `npm test`；构建不等待检查，独立发布 `dev`。PR 只运行检查。推送新建的 Git tag 只构建并发布 `latest`，不会再执行检查工作流。Dockerfile 内生成运行代码所需的 TypeScript 编译仍会执行。
 
 两个工作流可以分别手动触发：分支可运行检查，只有 `master` 的手动构建会发布 `dev`；tag 上手动检查会跳过，手动构建 tag、更新已有 tag 或删除 tag 均不发布镜像。检查失败不会阻止镜像发布，因此部署时仍须独立核对检查结果。
 

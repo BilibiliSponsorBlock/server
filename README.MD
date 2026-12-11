@@ -96,7 +96,7 @@ UPDATE_PUBLISH_KEY=
 
 后端使用两个独立工作流：
 
-- [Server checks](.github/workflows/checks.yml)：使用 Node.js 22、PostgreSQL 16 和 Redis 7，安装依赖后运行 ESLint、TypeScript 编译及完整测试。
+- [Server checks](.github/workflows/checks.yml)：使用 Node.js 22、PostgreSQL 18 和 Redis 7，安装依赖后运行 ESLint、TypeScript 编译及完整测试。
 - [Build and publish server](.github/workflows/build-and-publish.yml)：构建并发布 Docker 镜像，不依赖检查工作流的结果。
 
 | 触发方式 | 检查 | 镜像构建与发布 |

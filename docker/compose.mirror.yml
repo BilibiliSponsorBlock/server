@@ -2,12 +2,15 @@
 name: bsb-mirror
 services:
   database:
-    image: postgres:16.15-alpine
+    # Existing PG16 data volumes must be migrated before using this image.
+    image: postgres:18-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: bsb
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: sponsorTimes
+      # Keep the explicit location so an old volume is detected instead of bypassed.
+      PGDATA: /var/lib/postgresql/data
     volumes:
       - database:/var/lib/postgresql/data
     healthcheck:
