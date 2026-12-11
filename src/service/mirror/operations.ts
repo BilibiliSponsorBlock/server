@@ -13,7 +13,7 @@ import { postPortVideo } from "../../routes/postPortVideo";
 import { voteOnPortVideo } from "../../routes/voteOnPortVideo";
 import { updatePortedSegments } from "../../routes/getPortVideo";
 import { inTransaction, mirrorPool } from "./database";
-import { decryptOperation, encryptOperation, loadIdentity, uuidPattern } from "./identity";
+import { uuidPattern } from "./identity";
 import { digest } from "./replication";
 import { businessReady, isMirror } from "./status";
 import { MirrorHTTPError, mirrorRequest } from "./transport";
@@ -134,7 +134,6 @@ export async function replayOperation(nodeID: string, operation: QueuedOperation
 }
 
 export async function enqueueOperation(operation: QueuedOperation): Promise<OperationResult> {
-    const identity = await loadIdentity();
     const client = await mirrorPool.connect();
     let result: OperationResult;
     try {
@@ -144,11 +143,11 @@ export async function enqueueOperation(operation: QueuedOperation): Promise<Oper
             // Validate votes against a pending submission without exposing that submission to readers.
             const uuid = operation.query.UUID ?? operation.body.UUID;
             if (typeof uuid === "string") {
-                const dependencies = (await client.query(`SELECT encrypted,result FROM private.mirror_outbox
+                const dependencies = (await client.query(`SELECT payload,result FROM private.mirror_outbox
                     WHERE status IN ('queued','accepted') AND (result->'body' @> $1::jsonb OR result->'body' @> $2::jsonb)
                     ORDER BY position`, [JSON.stringify([{ UUID: uuid }]), JSON.stringify({ UUID: uuid })])).rows;
                 for (const dependency of dependencies) {
-                    await execute(decryptOperation(dependency.encrypted, identity.encryptionKey) as QueuedOperation);
+                    await execute(JSON.parse(dependency.payload) as QueuedOperation);
                 }
             }
             return execute(operation);
@@ -159,26 +158,25 @@ export async function enqueueOperation(operation: QueuedOperation): Promise<Oper
         client.release();
     }
     if (result.status >= 400) return result;
-    const encrypted = encryptOperation(operation, identity.encryptionKey);
+    const payload = JSON.stringify(operation);
     await inTransaction(async connection => {
         await connection.query("SELECT pg_advisory_xact_lock(76143004)");
         const size = BigInt((await connection.query("SELECT COALESCE(sum(bytes),0)::text AS bytes FROM private.mirror_outbox WHERE status IN ('queued','accepted')")).rows[0].bytes);
-        if (size + BigInt(Buffer.byteLength(encrypted)) > BigInt(config.mirror.queueMaxBytes)) throw new Error("Mirror outbox is full");
-        await connection.query("INSERT INTO private.mirror_outbox (id,encrypted,bytes,result) VALUES ($1,$2,$3,$4)",
-            [operation.id, encrypted, Buffer.byteLength(encrypted), JSON.stringify(result)]);
+        if (size + BigInt(Buffer.byteLength(payload)) > BigInt(config.mirror.queueMaxBytes)) throw new Error("Mirror outbox is full");
+        await connection.query("INSERT INTO private.mirror_outbox (id,payload,bytes,result) VALUES ($1,$2,$3,$4)",
+            [operation.id, payload, Buffer.byteLength(payload), JSON.stringify(result)]);
     });
     return result;
 }
 
 export async function pendingOperations(): Promise<QueuedOperation[]> {
-    const identity = await loadIdentity();
-    const rows = (await mirrorPool.query("SELECT id,encrypted FROM private.mirror_outbox WHERE status='queued' ORDER BY position LIMIT 50")).rows;
+    const rows = (await mirrorPool.query("SELECT id,payload FROM private.mirror_outbox WHERE status='queued' ORDER BY position LIMIT 50")).rows;
     const result: QueuedOperation[] = [];
     let bytes = 2;
     for (const row of rows) {
-        const operation = decryptOperation(row.encrypted, identity.encryptionKey) as QueuedOperation;
+        const operation = JSON.parse(row.payload) as QueuedOperation;
         if (operation.receivedAt < Date.now() - 30 * 86400000) {
-            await mirrorPool.query("UPDATE private.mirror_outbox SET status='rejected',encrypted='',result=$1 WHERE id=$2",
+            await mirrorPool.query("UPDATE private.mirror_outbox SET status='rejected',payload='',bytes=0,result=$1 WHERE id=$2",
                 [JSON.stringify({ status: 400, body: "Operation exceeded the 30 day replay window" }), row.id]);
             continue;
         }

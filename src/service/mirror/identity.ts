@@ -1,9 +1,9 @@
-import { createCipheriv, createDecipheriv, createHash, generateKeyPairSync, randomBytes, sign, verify } from "crypto";
+import { createHash, generateKeyPairSync, sign, verify } from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import { config } from "../../config";
 
-export interface NodeIdentity { id: string; publicKey: string; privateKey: string; encryptionKey: string }
+export interface NodeIdentity { id: string; publicKey: string; privateKey: string }
 export const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 let identity: NodeIdentity;
 export function nodeID(publicKey: string): string {
@@ -21,15 +21,17 @@ export async function loadIdentity(): Promise<NodeIdentity> {
         const keys = generateKeyPairSync("ed25519");
         const publicKey = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
         identity = { id: nodeID(publicKey), publicKey,
-            privateKey: keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString(), encryptionKey: randomBytes(32).toString("hex") };
+            privateKey: keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
         try { await fs.writeFile(file, JSON.stringify(identity), { mode: 0o600, flag: "wx" }); }
         catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
             identity = JSON.parse(await fs.readFile(file, "utf8"));
         }
     }
-    if (identity.id !== nodeID(identity.publicKey) || !/^[a-f0-9]{64}$/.test(identity.encryptionKey)) throw new Error("Invalid node identity file");
+    if (identity.id !== nodeID(identity.publicKey)) throw new Error("Invalid node identity file");
     if (!verify(null, Buffer.from(identity.id), identity.publicKey, sign(null, Buffer.from(identity.id), identity.privateKey))) throw new Error("Invalid node key pair");
+    // Old files may still contain a queue key until the startup migration completes.
+    identity = { id: identity.id, publicKey: identity.publicKey, privateKey: identity.privateKey };
     return identity;
 }
 export async function signedHeaders(method: string, route: string, body: unknown): Promise<Record<string, string>> {
@@ -40,16 +42,4 @@ export async function signedHeaders(method: string, route: string, body: unknown
 }
 export function signatureMessage(method: string, route: string, timestamp: string, body: unknown): string {
     return JSON.stringify([method, route, timestamp, body ?? null]);
-}
-export function encryptOperation(value: unknown, key: string): string {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "hex"), iv);
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
-}
-export function decryptOperation(value: string, key: string): unknown {
-    const bytes = Buffer.from(value, "base64");
-    const decipher = createDecipheriv("aes-256-gcm", Buffer.from(key, "hex"), bytes.subarray(0, 12));
-    decipher.setAuthTag(bytes.subarray(12, 28));
-    return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString("utf8"));
 }

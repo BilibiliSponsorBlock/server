@@ -7,6 +7,7 @@ import { Logger } from "../../utils/logger";
 import redis from "../redis/redis";
 import { mirrorPool, readState, writeState, installCapture, resetSequences, versions } from "./database";
 import { loadIdentity, uuidPattern } from "./identity";
+import { migrateLegacyQueue } from "./queueMigration";
 import { pendingOperations, registerMirrorRuntimeHooks, replayOperation } from "./operations";
 import { applyTransaction, digest, expireLog, publishChanges } from "./replication";
 import { checkPgTools, createSnapshot, pgCommand, restoreSnapshot, Snapshot } from "./snapshots";
@@ -46,6 +47,7 @@ export async function initializeMirrorService(): Promise<void> {
     await installCapture();
     await checkPgTools();
     const identity = await loadIdentity();
+    await migrateLegacyQueue(path.resolve(config.mirror.stateDirectory, "identity.json"));
     await writeState("nodeID", identity.id);
     const lastRole = await readState("lastRole", "primary");
     const replica = await readState<ReplicaState | null>("replica", null);
@@ -80,7 +82,7 @@ export async function initializeMirrorService(): Promise<void> {
 async function reconcileOutbox(): Promise<void> {
     const identity = await loadIdentity();
     await mirrorPool.query(`UPDATE private.mirror_outbox o SET status=CASE WHEN (r.result::jsonb->>'status')::int<400 THEN 'applied' ELSE 'rejected' END,
-        result=r.result::jsonb,encrypted='' FROM private.mirror_operation_receipts r WHERE o.id=r.operation_id AND r.node_id=$1`, [identity.id]);
+        result=r.result::jsonb,payload='',bytes=0 FROM private.mirror_operation_receipts r WHERE o.id=r.operation_id AND r.node_id=$1`, [identity.id]);
 }
 async function clearBusinessCaches(): Promise<void> {
     QueryCacher.invalidatePendingReads();
@@ -193,7 +195,7 @@ async function runSynchronization(): Promise<void> {
             for (const result of upload.results) {
                 if (!operations.some(operation => operation.id === result.id)) throw new Error("Unknown operation receipt");
                 if (result.status >= 500 || result.status === 429) break;
-                await mirrorPool.query("UPDATE private.mirror_outbox SET status=$1,result=$2,encrypted=CASE WHEN $1='rejected' THEN '' ELSE encrypted END WHERE id=$3 AND status='queued'",
+                await mirrorPool.query("UPDATE private.mirror_outbox SET status=$1,result=$2,payload=CASE WHEN $1='rejected' THEN '' ELSE payload END,bytes=CASE WHEN $1='rejected' THEN 0 ELSE bytes END WHERE id=$3 AND status='queued'",
                     [result.status < 400 ? "accepted" : "rejected", JSON.stringify(result), result.id]);
             }
         }
@@ -265,7 +267,7 @@ async function primaryTick(): Promise<void> {
             for (const operation of await pendingOperations()) {
                 const result = await replayOperation(identity.id, operation);
                 if (result.status >= 500 || result.status === 429) break;
-                await mirrorPool.query("UPDATE private.mirror_outbox SET status=$1,result=$2,encrypted='' WHERE id=$3",
+                await mirrorPool.query("UPDATE private.mirror_outbox SET status=$1,result=$2,payload='',bytes=0 WHERE id=$3",
                     [result.status < 400 ? "applied" : "rejected", JSON.stringify(result), operation.id]);
             }
             if (!(await pendingOperations()).length) await writeState("promotionPending", false);

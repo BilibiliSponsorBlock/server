@@ -1,5 +1,5 @@
 import assert from "assert";
-import { randomUUID } from "crypto";
+import { randomUUID, verify } from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import { config } from "../../src/config";
@@ -7,7 +7,8 @@ import { businessTables, Change, tableSQL } from "../../src/service/mirror/table
 import { installCapture, mirrorPool, readState, writeState } from "../../src/service/mirror/database";
 import { applyTransaction, digest, publishChanges } from "../../src/service/mirror/replication";
 import { createSnapshot, restoreSnapshot, tableManifest } from "../../src/service/mirror/snapshots";
-import { encryptOperation, decryptOperation, loadIdentity } from "../../src/service/mirror/identity";
+import { loadIdentity, signedHeaders, signatureMessage } from "../../src/service/mirror/identity";
+import { migrateLegacyQueue } from "../../src/service/mirror/queueMigration";
 import { isPublicAddress, httpsOrigin } from "../../src/service/mirror/transport";
 import { enqueueOperation, replayOperation, QueuedOperation } from "../../src/service/mirror/operations";
 import { db, privateDB } from "../../src/databases/databases";
@@ -37,12 +38,15 @@ describe("mirror replication", function() {
         await mirrorPool.query("TRUNCATE private.mirror_capture,private.mirror_log,private.mirror_outbox,private.mirror_operation_receipts");
         config.mirror = original;
     });
-    it("encrypts queued credentials and rejects modified ciphertext", () => {
-        const key = "a".repeat(64);
-        const encrypted = encryptOperation({ privateID: "credential" }, key);
-        assert(!encrypted.includes("credential"));
-        assert.deepStrictEqual(decryptOperation(encrypted, key), { privateID: "credential" });
-        assert.throws(() => decryptOperation(encrypted, "b".repeat(64)));
+    it("keeps node signing without a queue encryption key", async () => {
+        const node = await loadIdentity();
+        await migrateLegacyQueue(path.join(config.mirror.stateDirectory, "identity.json"));
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(node, "encryptionKey"), false);
+        const stored = JSON.parse(await fs.readFile(path.join(config.mirror.stateDirectory, "identity.json"), "utf8"));
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(stored, "encryptionKey"), false);
+        const headers = await signedHeaders("POST", "/api/mirror/ack", { cursor: "1" });
+        assert(verify(null, Buffer.from(signatureMessage("POST", "/api/mirror/ack", headers["X-Mirror-Time"], { cursor: "1" })),
+            node.publicKey, Buffer.from(headers["X-Mirror-Signature"], "base64")));
     });
     it("blocks private, mapped IPv6 and special addresses", () => {
         for (const address of ["127.0.0.1", "10.1.1.1", "169.254.169.254", "100.64.1.1", "::1", "::ffff:127.0.0.1",
@@ -119,7 +123,8 @@ describe("mirror replication", function() {
         assert.strictEqual(result.status, 200);
         assert.deepStrictEqual(await tableManifest(mirrorPool, "public.userNames"), before);
         const row = (await mirrorPool.query("SELECT * FROM private.mirror_outbox WHERE id=$1", [operation.id])).rows[0];
-        assert.deepStrictEqual(decryptOperation(row.encrypted, identity.encryptionKey), operation);
+        assert.deepStrictEqual(JSON.parse(row.payload), operation);
+        assert.strictEqual(Number(row.bytes), Buffer.byteLength(row.payload));
         const outcomes = await Promise.all([replayOperation(identity.id, operation), replayOperation(identity.id, operation)]);
         assert.strictEqual(outcomes[0].status, 200);
         assert.deepStrictEqual(outcomes[0], outcomes[1]);
