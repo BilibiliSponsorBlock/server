@@ -39,6 +39,8 @@ services:
       NODE_ENV: production
       TZ: Asia/Shanghai
       mode: ${BSB_MODE:-mirror}
+      mirror_enabled: ${MIRROR_ENABLED:-true}
+      mirror_backupOnStartup: ${MIRROR_BACKUP_ON_STARTUP:-true}
       port: "9876"
       postgres_host: database
       postgres_user: bsb

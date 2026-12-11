@@ -12,6 +12,7 @@ export const config: SBSConfig = JSON.parse(fs.readFileSync(configFile).toString
 migrate(config);
 addDefaults(config, {
     mirror: {
+        enabled: true, backupOnStartup: true,
         primaryURL: "", publicURL: "", name: "Mirror", token: "", requireAuth: true,
         directoryEnabled: true, intervalMs: 300000, stateDirectory: "./databases/mirror-state",
         backupDirectory: "./databases/mirror-backups", backupSchedule: "0 6 * * *",
@@ -187,7 +188,11 @@ config.categories = resolveCategories(config);
 config.categoryList = Object.keys(config.categories).filter((name) => config.categories[name].enabled);
 config.categorySupport = Object.fromEntries(Object.entries(config.categories).map(([name, definition]) => [name, [...definition.actions]]));
 validateServiceMode(config.mode);
+for (const key of ["enabled", "backupOnStartup"] as const) {
+    if (typeof config.mirror[key] !== "boolean") throw new Error(`mirror.${key} must be a boolean`);
+}
 if (config.mode === "mirror") {
+    if (!config.mirror.enabled) throw new Error("Mirror mode requires mirror.enabled=true");
     if (!config.mirror.primaryURL || !config.mirror.publicURL || config.readOnly) {
         throw new Error("Mirror mode requires mirror_primaryURL, mirror_publicURL and readOnly=false (the queue and replication need database writes)");
     }

@@ -20,6 +20,20 @@ function loadConfig(input: object, environment: Record<string, string> = {}) {
 }
 
 describe("nested configuration defaults", () => {
+    it("allows disabling primary replication independently of business writes", () => {
+        const result = loadConfig({ mode: "production", readOnly: false }, {
+            mirror_enabled: "false", mirror_backupOnStartup: "false",
+        });
+        assert.strictEqual(result.mirror.enabled, false);
+        assert.strictEqual(result.mirror.backupOnStartup, false);
+        assert.strictEqual(result.readOnly, false);
+        const defaults = loadConfig({ mode: "production" });
+        assert.strictEqual(defaults.mirror.enabled, true);
+        assert.strictEqual(defaults.mirror.backupOnStartup, true);
+        assert.throws(() => loadConfig({ mode: "mirror", mirror: { enabled: false } }), /mirror.enabled=true/);
+        assert.throws(() => loadConfig({ mirror: { enabled: "no" } }), /mirror.enabled must be a boolean/);
+    });
+
     it("supports mirror environment configuration and fail-closed auth defaults", () => {
         const result = loadConfig({ mode: "mirror" }, {
             mirror_primaryURL: "https://primary.example.com", mirror_publicURL: "https://mirror.example.com",
@@ -58,6 +72,8 @@ describe("nested configuration defaults", () => {
         assert.strictEqual(result.redis.clientCacheSize, 2000);
         assert.strictEqual(result.redis.socket.host, input.redis.socket.host);
         assert.strictEqual(result.postgres.host, input.postgres.host);
+        assert.strictEqual(result.mirror.enabled, false);
+        assert.strictEqual(result.mirror.backupOnStartup, false);
     });
     it("preserves explicit values, arrays and disabled optional configuration", () => {
         const result = loadConfig({ mode: "test", redis: { enabled: false, expiryTime: 10, clientCacheSize: 0 }, categoryList: ["sponsor"], crons: null });

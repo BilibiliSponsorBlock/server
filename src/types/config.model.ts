@@ -119,6 +119,8 @@ export interface SBSConfig {
 }
 
 export interface MirrorConfig {
+    enabled: boolean;
+    backupOnStartup: boolean;
     primaryURL: string;
     publicURL: string;
     name: string;

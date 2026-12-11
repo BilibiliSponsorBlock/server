@@ -3,6 +3,7 @@
   "contributionStats": { "enabled": false, "collectionStartedAt": null },
   "ota": { "enabled": true },
   "mode": "production",
+  "mirror": { "enabled": false, "backupOnStartup": false },
   "globalSalt": "REPLACE_WITH_A_STABLE_RANDOM_SECRET",
   "adminUserID": "",
   "createDatabaseIfNotExist": true,

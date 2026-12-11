@@ -5,7 +5,7 @@ import { CronJob } from "cron";
 import { config } from "../../config";
 import { Logger } from "../../utils/logger";
 import redis from "../redis/redis";
-import { mirrorPool, readState, writeState, installCapture, resetSequences, versions } from "./database";
+import { mirrorPool, readState, writeState, configureCapture, resetSequences, versions } from "./database";
 import { loadIdentity, uuidPattern } from "./identity";
 import { migrateLegacyQueue } from "./queueMigration";
 import { pendingOperations, registerMirrorRuntimeHooks, replayOperation } from "./operations";
@@ -23,13 +23,34 @@ interface ReplicaState { epoch: string; cursor: string; includedTransactions: st
 const timers: NodeJS.Timeout[] = [];
 let backupJob: CronJob;
 let stopped = false;
+let started = false;
 let primaryRunning = false;
 let lastReport = 0;
 let syncRequested = false;
 let activeSync: Promise<void> | null = null;
+let primaryWork = Promise.resolve();
+let stopping: Promise<void> | null = null;
+const backgroundWork = new Set<Promise<unknown>>();
+
+function trackWork<T>(work: Promise<T>): Promise<T> {
+    const tracked = work.finally(() => backgroundWork.delete(tracked));
+    backgroundWork.add(tracked);
+    return tracked;
+}
+
+function queuePrimaryWork(work: () => Promise<void>): Promise<void> {
+    if (stopped) return Promise.resolve();
+    // Publication, initial snapshot checks and scheduled backups share one queue.
+    primaryWork = trackWork(primaryWork.then(async () => {
+        if (!stopped) await work();
+    }).catch(error => Logger.error(error)));
+    return primaryWork;
+}
 
 async function reportMirror(): Promise<any> {
+    if (stopped) return;
     const identity = await loadIdentity();
+    if (stopped) return;
     const result = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/report", "POST", {
         id: identity.id, name: config.mirror.name, publicKey: identity.publicKey, url: config.mirror.publicURL,
         status: { ...mirrorStatus, commit: (global as any).HEADCOMMIT ?? "unknown" },
@@ -41,16 +62,29 @@ async function renewReport(): Promise<void> {
     if (Date.now() - lastReport >= 300000) await reportMirror();
 }
 
-export async function initializeMirrorService(): Promise<void> {
+export function initializeMirrorService(): Promise<void> {
+    if (stopped) return Promise.resolve();
+    return trackWork(initializeMirror());
+}
+
+async function initializeMirror(): Promise<void> {
     if (!["production", "mirror"].includes(config.mode)) return;
     if (config.readOnly) { mirrorStatus.phase = "read-only"; mirrorStatus.ready = true; return; }
-    await installCapture();
+    await configureCapture(config.mirror.enabled);
+    if (stopped) return;
+    if (!config.mirror.enabled) { mirrorStatus.phase = "disabled"; mirrorStatus.ready = true; return; }
     await checkPgTools();
+    if (stopped) return;
     const identity = await loadIdentity();
+    if (stopped) return;
     await migrateLegacyQueue(path.resolve(config.mirror.stateDirectory, "identity.json"));
+    if (stopped) return;
     await writeState("nodeID", identity.id);
+    if (stopped) return;
     const lastRole = await readState("lastRole", "primary");
+    if (stopped) return;
     const replica = await readState<ReplicaState | null>("replica", null);
+    if (stopped) return;
     if (isMirror()) {
         // A former primary may contain divergent writes absent from its old replica cursor.
         if (lastRole !== "mirror") await writeState("replica", null);
@@ -106,8 +140,10 @@ async function pullChanges(state: ReplicaState): Promise<void> {
         for (;;) {
             if (stopped) return;
             await renewReport();
+            if (stopped) return;
             const query = new URLSearchParams({ epoch: state.epoch, cursor: state.cursor, offset: String(offset), ...(highWater ? { highWater } : {}) });
             const page = await mirrorRequest(config.mirror.primaryURL, `/api/mirror/changes?${query}`);
+            if (stopped) return;
             if (page.epoch !== state.epoch) throw new Error("Replication epoch mismatch");
             highWater = page.highWater;
             if (!page.event) {
@@ -128,6 +164,7 @@ async function pullChanges(state: ReplicaState): Promise<void> {
             offset = event.nextOffset;
             if (!event.complete) continue;
             const payload = await fs.readFile(file, "utf16le");
+            if (stopped) return;
             if (digest(payload) !== payloadHash) throw new Error("Incremental checksum mismatch");
             await applyTransaction({ sequence: event.sequence, transaction, changes: JSON.parse(payload), digest: payloadHash }, state.epoch);
             state.cursor = event.sequence;
@@ -140,24 +177,31 @@ async function pullChanges(state: ReplicaState): Promise<void> {
     }
 }
 
-async function initializeReplica(): Promise<ReplicaState> {
+async function initializeReplica(): Promise<ReplicaState | null> {
+    if (stopped) return null;
     mirrorStatus.ready = false;
     mirrorStatus.phase = "downloading";
     const snapshot: Snapshot = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/snapshot");
+    if (stopped) return null;
     if (snapshot.protocol !== protocolVersion || JSON.stringify(snapshot.versions) !== JSON.stringify(await versions())
         || !uuidPattern.test(snapshot.id) || !Number.isSafeInteger(snapshot.bytes) || snapshot.bytes <= 0) throw new Error("Incompatible snapshot");
+    if (stopped) return null;
     const directory = path.resolve(config.mirror.stateDirectory);
     const archive = path.join(directory, "incoming.dump");
     const backupFile = path.join(directory, "before-restore.dump");
     // Keep an internal rollback archive only if restore fails.
     await pgCommand("pg_dump", ["--format=custom", "--no-publications", "--no-subscriptions", `--file=${backupFile}`]);
+    if (stopped) return null;
     await renewReport();
+    if (stopped) return null;
     await mirrorRequest(config.mirror.primaryURL, `/api/mirror/snapshot/${snapshot.id}/download`, "GET", undefined, { file: archive, bytes: snapshot.bytes });
+    if (stopped) return null;
     mirrorStatus.phase = "restoring";
     await restoreSnapshot(snapshot, archive);
     await fs.rm(archive, { force: true });
     await fs.rm(backupFile, { force: true });
     await clearBusinessCaches();
+    if (stopped) return null;
     return readState<ReplicaState>("replica", null);
 }
 
@@ -167,7 +211,9 @@ async function pullChangesWithReset(state: ReplicaState): Promise<ReplicaState> 
         return state;
     } catch (error) {
         if (!(error instanceof MirrorHTTPError) || error.status !== 409) throw error;
+        if (stopped) return state;
         const resetState = await initializeReplica();
+        if (stopped) return state;
         await pullChanges(resetState);
         return resetState;
     }
@@ -178,19 +224,27 @@ async function runSynchronization(): Promise<void> {
     const lease = await mirrorPool.connect();
     let locked = false;
     try {
+        if (stopped) return;
         locked = (await lease.query("SELECT pg_try_advisory_lock(76143005) AS locked")).rows[0].locked;
-        if (!locked) return;
+        if (!locked || stopped) return;
         mirrorStatus.syncing = true;
         const report = await reportMirror();
+        if (stopped) return;
         if (report.protocol !== protocolVersion || JSON.stringify(report.versions) !== JSON.stringify(await versions())) throw new Error("Primary schema/protocol mismatch");
+        if (stopped) return;
         let state = await readState<ReplicaState | null>("replica", null);
+        if (stopped) return;
         if (!state || state.epoch !== report.epoch) state = await initializeReplica();
+        if (stopped) return;
         mirrorStatus.phase = mirrorStatus.ready ? "serving" : "catching-up";
         // Establish an authoritative baseline before validating queued operations at the primary.
         state = await pullChangesWithReset(state);
+        if (stopped) return;
         const operations = await pendingOperations();
+        if (stopped) return;
         if (operations.length) {
             await renewReport();
+            if (stopped) return;
             const upload = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/upload", "POST", { operations });
             for (const result of upload.results) {
                 if (!operations.some(operation => operation.id === result.id)) throw new Error("Unknown operation receipt");
@@ -199,13 +253,17 @@ async function runSynchronization(): Promise<void> {
                     [result.status < 400 ? "accepted" : "rejected", JSON.stringify(result), result.id]);
             }
         }
+        if (stopped) return;
         state = await pullChangesWithReset(state);
+        if (stopped) return;
         state.ready = true;
         // Preserve the actual inclusion set advanced by applyTransaction.
         const persisted = await readState<ReplicaState>("replica", state);
         await writeState("replica", { ...persisted, ready: true });
         await reconcileOutbox();
+        if (stopped) return;
         await mirrorRequest(config.mirror.primaryURL, "/api/mirror/ack", "POST", { epoch: state.epoch, cursor: state.cursor });
+        if (stopped) return;
         mirrorStatus.ready = true;
         mirrorStatus.phase = "serving";
         mirrorStatus.lastSuccess = new Date().toISOString();
@@ -223,18 +281,18 @@ async function runSynchronization(): Promise<void> {
 }
 
 export function synchronizeMirror(): Promise<void> {
-    if (stopped) return Promise.resolve();
+    if (stopped || !config.mirror.enabled || config.readOnly || !isMirror()) return Promise.resolve();
     if (activeSync !== null) {
         syncRequested = true;
         return activeSync;
     }
-    activeSync = runSynchronization().finally(() => {
+    activeSync = trackWork(runSynchronization().catch(error => Logger.error(error)).finally(() => {
         activeSync = null;
         if (syncRequested && !stopped) {
             syncRequested = false;
             void synchronizeMirror();
         }
-    });
+    }));
     return activeSync;
 }
 
@@ -262,49 +320,85 @@ async function primaryTick(): Promise<void> {
     if (stopped || primaryRunning) return;
     primaryRunning = true;
     try {
-        if (await readState("promotionPending", false)) {
-            const identity = await loadIdentity();
-            for (const operation of await pendingOperations()) {
-                const result = await replayOperation(identity.id, operation);
-                if (result.status >= 500 || result.status === 429) break;
-                await mirrorPool.query("UPDATE private.mirror_outbox SET status=$1,result=$2,payload='',bytes=0 WHERE id=$3",
-                    [result.status < 400 ? "applied" : "rejected", JSON.stringify(result), operation.id]);
+        await queuePrimaryWork(async () => {
+            const promotionPending = await readState("promotionPending", false);
+            if (stopped) return;
+            if (promotionPending) {
+                const identity = await loadIdentity();
+                if (stopped) return;
+                for (const operation of await pendingOperations()) {
+                    if (stopped) return;
+                    const result = await replayOperation(identity.id, operation);
+                    if (result.status >= 500 || result.status === 429) break;
+                    await mirrorPool.query("UPDATE private.mirror_outbox SET status=$1,result=$2,payload='',bytes=0 WHERE id=$3",
+                        [result.status < 400 ? "applied" : "rejected", JSON.stringify(result), operation.id]);
+                }
+                if (stopped) return;
+                if (!(await pendingOperations()).length) await writeState("promotionPending", false);
             }
-            if (!(await pendingOperations()).length) await writeState("promotionPending", false);
-        }
-        await publishChanges();
-        if (await readState("requiresSnapshot", false)) await createSnapshot();
-    } catch (error) { Logger.error(error); }
-    finally { primaryRunning = false; }
+            if (stopped) return;
+            await publishChanges();
+            if (stopped) return;
+            const requiresSnapshot = await readState("requiresSnapshot", false);
+            if (requiresSnapshot && !stopped) await createSnapshot();
+        });
+    } finally { primaryRunning = false; }
 }
+
+async function backup(): Promise<void> {
+    if (stopped) return;
+    await publishChanges();
+    if (stopped) return;
+    await createSnapshot();
+    if (stopped) return;
+    await expireLog();
+}
+
+async function checkStartupSnapshot(): Promise<void> {
+    const snapshot = await readState<Snapshot | null>("snapshot", null);
+    if (stopped) return;
+    const epoch = await readState("epoch", "");
+    if (stopped) return;
+    let valid = snapshot?.epoch === epoch
+        && JSON.stringify(snapshot?.versions) === JSON.stringify(await versions());
+    if (stopped) return;
+    if (valid) {
+        try { await fs.access(path.resolve(config.mirror.backupDirectory, snapshot.id, "business.dump")); }
+        catch { valid = false; }
+    }
+    if (!valid && !stopped) await backup();
+}
+
 export function startMirrorService(): void {
-    if (config.readOnly) return;
+    if (stopped || started || !config.mirror.enabled || config.readOnly) return;
     if (isMirror()) {
+        started = true;
         void synchronizeMirror();
         timers.push(setInterval(() => void synchronizeMirror(), config.mirror.intervalMs));
     } else if (config.mode === "production") {
+        started = true;
         void primaryTick();
         timers.push(setInterval(() => void primaryTick(), 1000));
-        const backup = async () => {
-            try { await publishChanges(); await createSnapshot(); await expireLog(); }
-            catch (error) { Logger.error(error); }
-        };
-        backupJob = new CronJob(config.mirror.backupSchedule, () => void backup(), null, true, "Asia/Shanghai");
-        void (async () => {
-            const snapshot = await readState<Snapshot | null>("snapshot", null);
-            let valid = snapshot?.epoch === await readState("epoch", "")
-                && JSON.stringify(snapshot?.versions) === JSON.stringify(await versions());
-            if (valid) {
-                try { await fs.access(path.resolve(config.mirror.backupDirectory, snapshot.id, "business.dump")); }
-                catch { valid = false; }
-            }
-            if (!valid) await backup();
-        })().catch(error => Logger.error(error));
+        backupJob = new CronJob(config.mirror.backupSchedule, () => void queuePrimaryWork(backup), null, true, "Asia/Shanghai");
+        if (config.mirror.backupOnStartup) void queuePrimaryWork(checkStartupSnapshot);
     }
 }
-export async function stopMirrorService(): Promise<void> {
+
+export function pauseMirrorService(): void {
     stopped = true;
+    syncRequested = false;
     for (const timer of timers) clearInterval(timer);
+    timers.length = 0;
     backupJob?.stop();
-    await mirrorPool.end();
+}
+
+export function stopMirrorService(): Promise<void> {
+    pauseMirrorService();
+    if (stopping === null) stopping = (async () => {
+        // Pausing prevents producers and queued continuations from starting more work.
+        // Keep the pool usable until every in-flight job has released its connections.
+        await Promise.allSettled([...backgroundWork]);
+        await mirrorPool.end();
+    })();
+    return stopping;
 }

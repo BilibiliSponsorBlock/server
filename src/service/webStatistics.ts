@@ -3,9 +3,12 @@ import { db } from "../databases/databases";
 import { QueryExecutor, withTransaction } from "../databases/transaction";
 import { contributionDate, contributionStatsAvailable } from "../routes/getContributionStats";
 import { QueryCacher } from "../utils/queryCacher";
+import { Logger } from "../utils/logger";
 
 const DAY = 86400000;
 const WINDOW = 300000;
+const FAILURE_COOLDOWN = 60000;
+const MAX_SNAPSHOT_AGE = 30 * 60000;
 export type LeaderboardSort = "submissions" | "saved" | "skips";
 
 export interface WebContributor {
@@ -33,8 +36,9 @@ interface Snapshot {
 }
 type Rankings = Record<LeaderboardSort, WebContributor[]>;
 interface CachedSnapshot {
-    key: string;
+    identity: string;
     expiresAt: number;
+    staleUntil: number;
     snapshot: Snapshot;
     rankings: Rankings;
     categoryRankings: Record<string, Rankings>;
@@ -51,17 +55,26 @@ interface AggregateRow {
     savedMs: string | number;
 }
 
-// A single completed snapshot also works when Redis is disabled or unavailable.
-// No per-page cache: arbitrary pagination cannot multiply full-table scans or cache entries.
+// Both endpoints share admission, cooldown and a bounded last-good snapshot, even without Redis.
 let completed: CachedSnapshot | undefined;
-const pending = new Map<string, Promise<CachedSnapshot>>();
-let activeReads = 0;
+let pending: { identity: string; generation: number; promise: Promise<CachedSnapshot> } | undefined;
+let retryAt = 0;
 let generation = 0;
+
+export class WebStatisticsUnavailable extends Error {
+    constructor(private readonly retryAt: number) {
+        super("web_stats_temporarily_unavailable");
+    }
+
+    get retryAfter(): string {
+        return String(Math.max(1, Math.ceil((this.retryAt - Date.now()) / 1000)));
+    }
+}
 
 export function invalidateWebStatistics(): void {
     generation++;
     completed = undefined;
-    pending.clear();
+    // Keep admission occupied until the actual query settles. Invalidation is not cancellation.
 }
 
 function number(value: string | number): number {
@@ -79,30 +92,48 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
             await connection.prepare("run", "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
             await connection.prepare("run", "SET LOCAL statement_timeout = '10s'");
         }
-        // GROUPING SETS reads the public segment table once for all five summaries.
-        // The historical bucket is collapsed to NULL, keeping the result bounded to
-        // contributors x categories + categories + fourteen days, rather than returning segments.
+        // DISTINCT is needed only for the global video count. Keeping it out of the
+        // contributor aggregates permits hashing instead of sorting every grouping set.
+        // Reuse user/category totals for the other lifetime summaries; only recent dates
+        // need another pass over eligible rows. Internal IDs still count toward totals.
         // kind: 7 = total, 6 = per date, 5 = per category, 3 = per contributor,
         // 1 = per contributor and category.
         const rows: AggregateRow[] = await connection.prepare("all", `WITH eligible AS (
-            SELECT "userID", "category", "videoID", "actionType", "views", "startTime", "endTime",
+            SELECT "userID", "category", "videoID",
                 CASE WHEN "timeSubmitted" >= ? THEN
                     to_char(to_timestamp("timeSubmitted" / 1000.0) AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
-                END AS "date"
+                END AS "date",
+                CASE WHEN "actionType" = 'skip' THEN GREATEST(0, "views") ELSE 0 END AS "skips",
+                CASE WHEN "actionType" = 'skip' THEN GREATEST(0, "views")::numeric *
+                    ROUND((LEAST(?, GREATEST(0, "endTime" - "startTime")) * 1000)::numeric)
+                    ELSE 0 END AS "savedMs"
             FROM public."sponsorTimes"
             WHERE "service" = 'YouTube' AND "hidden" = 0 AND "shadowHidden" = 0
                 AND "votes" > -2 AND "timeSubmitted" <= ?
+        ), by_user_category AS (
+            SELECT "userID", "category", COUNT(*) AS "segments",
+                SUM("skips") AS "skips", SUM("savedMs") AS "savedMs"
+            FROM eligible GROUP BY "userID", "category"
         ), aggregates AS (
-            SELECT GROUPING("userID", "category", "date") AS "kind", "userID", "category", "date",
-                COUNT(*) AS "segments", COUNT(DISTINCT "videoID") AS "videos",
-                COALESCE(SUM(CASE WHEN "actionType" = 'skip' THEN GREATEST(0, "views") ELSE 0 END), 0) AS "skips",
-                COALESCE(SUM(CASE WHEN "actionType" = 'skip' THEN GREATEST(0, "views")::numeric *
-                    ROUND((LEAST(?, GREATEST(0, "endTime" - "startTime")) * 1000)::numeric)
-                    ELSE 0 END), 0) AS "savedMs"
-            FROM eligible GROUP BY GROUPING SETS ((), ("userID"), ("category"), ("date"), ("userID", "category"))
-            HAVING GROUPING("userID", "category", "date") NOT IN (1, 3) OR "userID" ~ '^[a-f0-9]{64}$'
+            SELECT 7 AS "kind", NULL::text AS "userID", NULL::text AS "category", NULL::text AS "date",
+                COALESCE(SUM("segments"), 0) AS "segments",
+                (SELECT COUNT(DISTINCT "videoID") FROM eligible) AS "videos",
+                COALESCE(SUM("skips"), 0) AS "skips", COALESCE(SUM("savedMs"), 0) AS "savedMs"
+            FROM by_user_category
+            UNION ALL
+            SELECT 3, "userID", NULL, NULL, SUM("segments"), 0, SUM("skips"), SUM("savedMs")
+            FROM by_user_category WHERE "userID" ~ '^[a-f0-9]{64}$' GROUP BY "userID"
+            UNION ALL
+            SELECT 1, "userID", "category", NULL, "segments", 0, "skips", "savedMs"
+            FROM by_user_category WHERE "userID" ~ '^[a-f0-9]{64}$'
+            UNION ALL
+            SELECT 5, NULL, "category", NULL, SUM("segments"), 0, 0, 0
+            FROM by_user_category GROUP BY "category"
+            UNION ALL
+            SELECT 6, NULL, NULL, "date", COUNT(*), 0, 0, 0
+            FROM eligible WHERE "date" IS NOT NULL GROUP BY "date"
         ) SELECT a.*, n."userName" FROM aggregates a LEFT JOIN public."userNames" n
-            ON a."kind" IN (1, 3) AND n."userID" = a."userID"`, [first, now, cap]);
+            ON a."kind" IN (1, 3) AND n."userID" = a."userID"`, [first, cap, now]);
         const total = rows.find(row => Number(row.kind) === 7);
         if (!total) throw new Error("missing_statistics_total");
         const contributor = (row: AggregateRow): WebContributor => ({
@@ -169,29 +200,55 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
 
 const compareID = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
-/** One snapshot and stable orderings (overall and per category) shared by both routes for five minutes. */
-export async function getWebStatistics(): Promise<CachedSnapshot> {
-    const readGeneration = generation;
-    const now = Date.now();
-    const expiresAt = (Math.floor(now / WINDOW) + 1) * WINDOW;
+function statisticsSettings() {
     const startedAt = contributionStatsAvailable() ? config.contributionStats.collectionStartedAt : null;
     const cap = Number.isFinite(config.maxRewardTimePerSegmentInSeconds)
         ? Math.max(0, config.maxRewardTimePerSegmentInSeconds) : 600;
-    const key = `web.stats.v2.YouTube.${Math.floor(now / WINDOW)}.${startedAt === null ? "disabled" : Date.parse(startedAt)}.${cap}`;
-    if (completed?.key === key && completed.expiresAt > now) return completed;
-    let task = pending.get(key);
-    if (task === undefined) {
-        if (pending.size >= 2) throw new Error("web_stats_busy");
-        task = (async () => {
+    return { startedAt, cap, identity: `${startedAt === null ? "disabled" : Date.parse(startedAt)}.${cap}.${config.readOnly}` };
+}
+
+/** One refresh and bounded last-good snapshot shared by all routes, sorts, pages and windows. */
+export async function getWebStatistics(): Promise<CachedSnapshot> {
+    const readGeneration = generation;
+    const now = Date.now();
+    const { startedAt, cap, identity } = statisticsSettings();
+    const isCurrent = () => readGeneration === generation && statisticsSettings().identity === identity;
+    const lastGood = () => isCurrent() && completed?.identity === identity && completed.staleUntil > Date.now()
+        ? completed : undefined;
+    const cached = lastGood();
+    if (cached && cached.expiresAt > now) return cached;
+    if (retryAt > now) {
+        if (cached) return cached;
+        throw new WebStatisticsUnavailable(retryAt);
+    }
+    if (pending && (pending.generation !== readGeneration || pending.identity !== identity)) {
+        if (cached) return cached;
+        throw new WebStatisticsUnavailable(now + 1000);
+    }
+    if (!pending) {
+        const expiresAt = (Math.floor(now / WINDOW) + 1) * WINDOW;
+        const key = `web.stats.v3.YouTube.${Math.floor(now / WINDOW)}.${identity}`;
+        const task = { identity, generation: readGeneration, promise: undefined as Promise<CachedSnapshot> };
+        // Register before any asynchronous work, and retain this slot through invalidation.
+        pending = task;
+        task.promise = Promise.resolve().then(async () => {
             const snapshot = await QueryCacher.get(async () => {
+                if (!isCurrent()) throw new WebStatisticsUnavailable(Date.now() + 1000);
                 const pool = db.getStats().pool;
-                if (activeReads >= 1 || (pool.idle === 0 && pool.total >= (config.postgres.max || 10))) {
+                if (pool.idle === 0 && pool.total >= (config.postgres.max || 10)) {
                     throw new Error("web_stats_busy");
                 }
-                activeReads++;
-                try { return await readSnapshot(now, startedAt, cap); }
-                finally { activeReads--; }
+                const result = await readSnapshot(now, startedAt, cap);
+                // Do not return obsolete DB data to QueryCacher for a Redis write.
+                if (!isCurrent()) throw new WebStatisticsUnavailable(Date.now() + 1000);
+                return result;
             }, key, Math.max(1, Math.floor((expiresAt - now) / 1000)));
+            if (!isCurrent()) throw new WebStatisticsUnavailable(Date.now() + 1000);
+            const generatedAt = Date.parse(snapshot.overview.generatedAt);
+            const staleUntil = generatedAt + MAX_SNAPSHOT_AGE;
+            if (!Number.isFinite(generatedAt) || generatedAt > Date.now() || staleUntil <= Date.now()) {
+                throw new Error("invalid_statistics_timestamp");
+            }
             const rank = (list: WebContributor[]): Rankings => {
                 const order = (metric: "submissions" | "skips" | "savedMs") => [...list]
                     .sort((a, b) => b[metric] - a[metric] || compareID(a.publicUserID, b.publicUserID));
@@ -201,12 +258,29 @@ export async function getWebStatistics(): Promise<CachedSnapshot> {
             for (const [category, list] of Object.entries(snapshot.categoryContributors ?? {})) {
                 categoryRankings[category] = rank(list);
             }
-            const result = { key, expiresAt, snapshot, rankings: rank(snapshot.contributors), categoryRankings };
-            if (readGeneration === generation && expiresAt > Date.now()) completed = result;
-            return result;
-        })();
-        pending.set(key, task);
+            completed = { identity, expiresAt: (Math.floor(generatedAt / WINDOW) + 1) * WINDOW, staleUntil,
+                snapshot, rankings: rank(snapshot.contributors), categoryRankings };
+            retryAt = 0;
+            return completed;
+        }).catch(error => {
+            if (error instanceof WebStatisticsUnavailable) throw error;
+            retryAt = Date.now() + FAILURE_COOLDOWN;
+            Logger.warn("Web statistics refresh failed; retrying after cooldown", {
+                reason: (error instanceof Error ? error.message : String(error)).slice(0, 200),
+                retryAfterSeconds: FAILURE_COOLDOWN / 1000,
+            });
+            throw new WebStatisticsUnavailable(retryAt);
+        }).finally(() => {
+            if (pending === task) pending = undefined;
+        });
     }
-    try { return await task; }
-    finally { if (pending.get(key) === task) pending.delete(key); }
+    try {
+        const result = await pending.promise;
+        if (!isCurrent() || result.staleUntil <= Date.now()) throw new WebStatisticsUnavailable(Date.now() + 1000);
+        return result;
+    } catch (error) {
+        const fallback = lastGood();
+        if (fallback) return fallback;
+        throw error;
+    }
 }

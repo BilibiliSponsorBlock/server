@@ -56,9 +56,13 @@ export function mirrorRouter(): Router {
     const route = (handler: (req: Request, res: Response) => Promise<unknown>) =>
         (req: Request, res: Response, next: NextFunction) => { void handler(req, res).catch(next); };
     router.get("/status", route(async (_req, res) => {
-        res.json({ protocol: protocolVersion, role: isMirror() ? "mirror" : "primary", ...mirrorStatus,
+        res.json({ protocol: protocolVersion, role: isMirror() ? "mirror" : "primary", enabled: config.mirror.enabled, ...mirrorStatus,
             healthy: await dependenciesHealthy() });
     }));
+    router.use((_req, res, next) => {
+        if (!config.mirror.enabled) { res.status(503).json({ error: "Mirror service is disabled" }); return; }
+        next();
+    });
     router.get("/challenge", route(async (req, res) => {
         const nonce = req.query.nonce;
         if (typeof nonce !== "string" || !/^[a-f0-9]{64}$/.test(nonce)) return res.sendStatus(400);

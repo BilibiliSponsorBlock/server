@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { config } from "../config";
-import { getWebStatistics, LeaderboardSort } from "../service/webStatistics";
+import { getWebStatistics, LeaderboardSort, WebStatisticsUnavailable } from "../service/webStatistics";
 import { setContributionCacheHeaders } from "../utils/cacheHeaders";
 import { Logger } from "../utils/logger";
 
@@ -32,8 +32,9 @@ export async function getLeaderboard(req: Request, res: Response): Promise<Respo
             apiVersion: 1, generatedAt: result.snapshot.overview.generatedAt, sort, category, rows,
             pagination: { page, limit, total: ranking.length, totalPages: Math.ceil(ranking.length / limit) },
         });
-    } catch {
-        Logger.warn("Web leaderboard statistics unavailable");
-        return res.status(503).set("Retry-After", "5").send({ error: "web_stats_temporarily_unavailable" });
+    } catch (error) {
+        if (!(error instanceof WebStatisticsUnavailable)) Logger.warn("Web leaderboard statistics unavailable");
+        const retryAfter = error instanceof WebStatisticsUnavailable ? error.retryAfter : "60";
+        return res.status(503).set("Retry-After", retryAfter).send({ error: "web_stats_temporarily_unavailable" });
     }
 }

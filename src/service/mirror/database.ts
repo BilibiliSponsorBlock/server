@@ -1,4 +1,5 @@
 import { Pool, PoolClient, types } from "pg";
+import { randomUUID } from "crypto";
 import { config } from "../../config";
 import { businessTables, tableSQL } from "./tables";
 import { Logger } from "../../utils/logger";
@@ -45,10 +46,10 @@ export async function primaryKeys(table: string): Promise<string[]> {
     return keys.get(table);
 }
 
-export async function installCapture(): Promise<void> {
+export async function installCapture(client: Pick<PoolClient, "query"> = mirrorPool): Promise<void> {
     for (const table of businessTables) {
         await primaryKeys(table);
-        await mirrorPool.query(`DO $install$ BEGIN
+        await client.query(`DO $install$ BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='${tableSQL(table)}'::regclass AND tgname='mirror_capture') THEN
                 CREATE TRIGGER mirror_capture AFTER INSERT OR UPDATE OR DELETE ON ${tableSQL(table)}
                     FOR EACH ROW EXECUTE FUNCTION private.mirror_capture_change();
@@ -57,6 +58,32 @@ export async function installCapture(): Promise<void> {
             END IF;
         END $install$`);
     }
+}
+
+/** A capture gap requires a new epoch and snapshot before replicas can resume. */
+export async function configureCapture(enabled: boolean): Promise<void> {
+    await inTransaction(async client => {
+        if (!enabled) {
+            for (const table of businessTables) {
+                await client.query(`DROP TRIGGER IF EXISTS mirror_capture ON ${tableSQL(table)}`);
+                await client.query(`DROP TRIGGER IF EXISTS mirror_capture_truncate ON ${tableSQL(table)}`);
+            }
+            await writeState("captureDisabled", true, client);
+            return;
+        }
+        await installCapture(client);
+        const disabled = (await client.query("SELECT value FROM private.mirror_state WHERE key='captureDisabled'")).rows[0]?.value;
+        if (disabled === true) {
+            // Only local replication history is reset; all business tables and receipts are retained.
+            await client.query("TRUNCATE private.mirror_capture, private.mirror_log");
+            await writeState("epoch", randomUUID(), client);
+            await writeState("published", "0", client);
+            await writeState("logFloor", "0", client);
+            await writeState("snapshot", null, client);
+            await writeState("requiresSnapshot", false, client);
+        }
+        await writeState("captureDisabled", false, client);
+    });
 }
 
 export async function versions(client: Pick<PoolClient, "query"> = mirrorPool): Promise<{ public: string; private: string }> {

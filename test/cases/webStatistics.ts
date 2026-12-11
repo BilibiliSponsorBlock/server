@@ -27,6 +27,7 @@ describe("web statistics APIs", () => {
     let previous: typeof config.contributionStats;
     let previousCap: number;
     let previousReadOnly: boolean;
+    let previousRedisEnabled: boolean;
     const queries: string[] = [];
     const cached = new Map<string, string>();
 
@@ -75,12 +76,17 @@ describe("web statistics APIs", () => {
         previous = config.contributionStats;
         previousCap = config.maxRewardTimePerSegmentInSeconds;
         previousReadOnly = config.readOnly;
+        previousRedisEnabled = config.redis.enabled;
+        // This suite provides an in-memory Redis stub, including cache-fill assertions.
+        config.redis.enabled = true;
         config.contributionStats = { enabled: false, collectionStartedAt: null };
         config.maxRewardTimePerSegmentInSeconds = 600;
         config.readOnly = false;
         // Every case has its own window, including after tests that cross midnight.
         now = origin + (++sequence) * 86400000;
         clock = sinon.stub(Date, "now").returns(now);
+        invalidateWebStatistics();
+        QueryCacher.invalidatePendingReads();
         cached.clear();
         queries.length = 0;
         redisGet = sinon.stub(redis, "getWithCache").callsFake(key => Promise.resolve(cached.get(String(key)) ?? null));
@@ -109,6 +115,7 @@ describe("web statistics APIs", () => {
         config.contributionStats = previous;
         config.maxRewardTimePerSegmentInSeconds = previousCap;
         config.readOnly = previousReadOnly;
+        config.redis.enabled = previousRedisEnabled;
         for (const table of ["sponsorTimes", "userNames", "segment_daily_stats"]) {
             await fixture(`TRUNCATE "${schema}"."${table}"`);
         }
@@ -135,6 +142,21 @@ describe("web statistics APIs", () => {
         assert.deepEqual(result.body.categories, [{ category: "sponsor", segments: 3 }, { category: "intro", segments: 1 }]);
         assert(!queries.some(sql => sql.includes('private."segment_daily_stats"')));
         assert.equal(result.headers["cache-control"], "public, max-age=60, s-maxage=300");
+    });
+
+    it("counts each video once across contributors, categories and submission dates", async () => {
+        await segment("shared-a", ids[0]);
+        await segment("shared-b", ids[1], { category: "intro", timeSubmitted: now - 86400000 });
+        await segment("shared-c", ids[0], { category: "intro" });
+        await segment("internal-video", "PORT", { videoID: "internal-video" });
+        await segment("excluded-video", ids[2], { videoID: "hidden-video", hidden: 1 });
+        const result = (await overview()).body;
+        assert.deepEqual(result.totals, { contributors: 2, segments: 4, videos: 2, skips: 8, savedMs: 161000 });
+        assert.deepEqual(result.categories, [{ category: "intro", segments: 2 }, { category: "sponsor", segments: 2 }]);
+        assert.equal(result.history[12].submissions, 1);
+        assert.equal(result.history[13].submissions, 3);
+        assert.deepEqual((await leaderboard()).body.rows.map((row: any) => [row.publicUserID, row.submissions]),
+            [[ids[0], 2], [ids[1], 1]]);
     });
 
     it("uses skip milliseconds, configured duration caps, and never rewards a negative duration", async () => {
@@ -283,7 +305,7 @@ describe("web statistics APIs", () => {
         assert.deepEqual(outro.rows, []);
         assert.equal(outro.pagination.total, 0);
         // All of the above share a single database snapshot.
-        assert.equal(queries.filter(sql => sql.includes("GROUPING SETS")).length, 1);
+        assert.equal(queries.filter(sql => sql.includes("WITH eligible AS")).length, 1);
     });
 
     it("rejects unknown or repeated category parameters", async () => {
@@ -325,7 +347,7 @@ describe("web statistics APIs", () => {
         const responses = await Promise.all(Array.from({ length: 8 }, (_, i) => i % 2 ? overview() : leaderboard()));
         assert(responses.every(result => result.status === 200));
         assert.equal(transaction.callCount, 1);
-        assert.equal(queries.filter(sql => sql.includes("GROUPING SETS")).length, 1);
+        assert.equal(queries.filter(sql => sql.includes("WITH eligible AS")).length, 1);
         await segment("second");
         clock.returns(now + 60000);
         const cachedResult = await overview();
@@ -364,20 +386,26 @@ describe("web statistics APIs", () => {
         assert.equal(redisSet.callCount, 1);
     });
 
-    it("returns uncached failures, recovers, and limits database admission", async () => {
+    it("shares a failure cooldown, recovers, and limits database admission", async () => {
         transaction.onFirstCall().rejects(new Error("test failure"));
         const failure = await overview();
         assert.equal(failure.status, 503);
         assert.equal(failure.headers["cache-control"], "no-store");
-        assert.equal(failure.headers["retry-after"], "5");
+        assert.equal(failure.headers["retry-after"], "60");
         assert.equal(redisSet.callCount, 0);
+        assert.equal((await leaderboard()).status, 503);
+        assert.equal(transaction.callCount, 1);
+        clock.returns(now + 60000);
         assert.equal((await overview()).status, 200);
         refresh();
+        invalidateWebStatistics();
         const pool = sinon.stub(db, "getStats").returns({ pool: { total: config.postgres.max || 10, idle: 0, waiting: 1 } } as any);
         try {
             assert.equal((await leaderboard()).status, 503);
-            pool.returns({ pool: { total: 1, idle: 0, waiting: 1 } } as any);
-            if ((config.postgres.max || 10) > 1) assert.equal((await leaderboard()).status, 200);
+            pool.returns({ pool: { total: 0, idle: 0, waiting: 0 } } as any);
+            assert.equal((await overview()).status, 503);
+            clock.returns(now + 60000);
+            assert.equal((await leaderboard()).status, 200);
         } finally { pool.restore(); }
     });
 });

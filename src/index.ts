@@ -8,7 +8,7 @@ import { connectionPromise } from "./service/redis/redis";
 import redis from "./service/redis/redis";
 import { Server } from "http";
 import { getCidDiskCache } from "./service/cid/cidDiskCache";
-import { initializeMirrorService, startMirrorService, stopMirrorService } from "./service/mirror/runtime";
+import { initializeMirrorService, startMirrorService, pauseMirrorService, stopMirrorService } from "./service/mirror/runtime";
 
 let server: Server | undefined;
 let shuttingDown = false;
@@ -19,13 +19,13 @@ async function shutdown(reason: string, exitCode: number): Promise<void> {
     Logger.warn("Server shutdown requested", { reason, exitCode });
 
     const forceExit = setTimeout(() => process.exit(1), 15000);
-    forceExit.unref();
+    pauseMirrorService();
 
     if (server) {
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-    await redis.quit().catch((error) => Logger.error(error));
     await stopMirrorService().catch((error) => Logger.error(error));
+    await redis.quit().catch((error) => Logger.error(error));
 
     clearTimeout(forceExit);
     process.exit(exitCode);
@@ -44,6 +44,7 @@ process.on("SIGTERM", () => void shutdown("SIGTERM", 0));
 process.on("SIGINT", () => void shutdown("SIGINT", 0));
 
 async function init() {
+    (global as any).HEADCOMMIT = config.mode === "development" ? "development" : config.mode === "test" ? "test" : (getCommit() as string);
     Logger.info("Service mode configured", {
         mode: config.mode,
         readOnly: config.readOnly,
@@ -53,19 +54,22 @@ async function init() {
 
     try {
         await initDb();
+        if (shuttingDown) return;
         await connectionPromise;
     } catch (e) {
         Logger.error(`Init Db: ${e}`);
         process.exit(1);
     }
 
+    if (shuttingDown) return;
     // Initialize PostgreSQL schemas without starting the HTTP server.
     if (config.mode === "init-db-and-exit") process.exit(0);
     await initializeMirrorService();
+    if (shuttingDown) return;
     if (config.mode !== "mirror" && !config.readOnly && config.cidReplacement.enabled) getCidDiskCache();
     // do not enable init-db-only mode for usage.
-    (global as any).HEADCOMMIT = config.mode === "development" ? "development" : config.mode === "test" ? "test" : (getCommit() as string);
     server = createServer(() => {
+        if (shuttingDown) return;
         Logger.info(`Server started on port ${config.port}.`);
 
         // ignite cron job after server created

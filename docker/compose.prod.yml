@@ -17,6 +17,9 @@ services:
       NODE_ENV: production
       TZ: Asia/Hong_Kong
       mode: production
+      # Enable explicitly on a primary that serves mirror replicas.
+      mirror_enabled: ${MIRROR_ENABLED:-false}
+      mirror_backupOnStartup: ${MIRROR_BACKUP_ON_STARTUP:-false}
       mirror_requireAuth: ${MIRROR_REQUIRE_AUTH:-true}
       mirror_directoryEnabled: ${MIRROR_DIRECTORY_ENABLED:-true}
       mirror_stateDirectory: /var/lib/bsb/node

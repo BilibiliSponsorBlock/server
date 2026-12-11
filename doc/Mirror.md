@@ -36,6 +36,8 @@ Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节�
 | 环境变量 | 默认值 / 说明 |
 | --- | --- |
 | `mode` | 主站 `production`，镜像 `mirror` |
+| `mirror_enabled` | 代码缺省 `true` 保持既有镜像兼容；普通主站 Compose/示例默认 `false`，有镜像时显式开启 |
+| `mirror_backupOnStartup` | 代码缺省 `true`；普通主站 Compose 默认 `false`，控制启动时缺少有效快照是否立即生成 |
 | `mirror_primaryURL` | 镜像必填，上游 HTTPS origin，不包含 `/api` 路径 |
 | `mirror_publicURL` | 镜像必填，本机公网 HTTPS origin |
 | `mirror_name` | `Mirror` |
@@ -67,7 +69,13 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 ## 快照与增量实现
 
-主站生产模式自动开启每日 `pg_dump`，不依赖旧 CSV 导出开关或业务 cron 开关。没有有效快照时启动后立即生成。镜像初始化备份与旧 `/api/dump` CSV 导出相互独立。
+主站只有在 `mirror.enabled=true` 时启动增量发布与每日 `pg_dump`，不依赖旧 CSV 导出开关或业务 cron 开关。`mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到 `mirror.backupSchedule`，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建仍按复制恢复流程执行。镜像初始化备份与旧 CSV 导出相互独立。
+
+没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像备份，也不要求初始化签名身份或执行 PostgreSQL 工具检查；普通业务读写继续工作。旧业务数据、回执及队列保留。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
+
+重新启用后，程序在安装捕获触发器的同一事务中重置本地复制日志、epoch 和快照引用。关闭期间的数据修改无法补成旧增量，因此既有镜像必须获取新快照；不要在仍需保持增量连续性的主站关闭此开关。
+
+节点身份和备份目录必须挂载持久卷。重建未持久化的容器会丢失身份和快照文件，导致重新初始化。停止服务时先停止后台调度，排空 HTTP 请求，再等待已开始的复制/备份任务结束，最后关闭镜像数据库池和 Redis；进程的硬退出期限仍保留。
 
 同一 PostgreSQL 导出快照生成：
 

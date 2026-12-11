@@ -63,6 +63,7 @@ LABEL org.opencontainers.image.revision=$GIT_COMMIT
 
 COPY --from=production-dependencies ./node_modules ./node_modules
 COPY --from=builder ./dist ./dist
+RUN printf '%s\n' "$GIT_COMMIT" > ./dist/commit.txt
 COPY --from=web-builder /web/dist ./web/dist
 COPY docker/entrypoint.sh .
 COPY databases/*.sql databases/

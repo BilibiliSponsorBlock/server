@@ -47,7 +47,7 @@ openssl rand -hex 32
 | `globalSalt` | 使用生成的随机值；部署更新时保持不变 |
 | `adminUserID` | 管理员的哈希用户 ID；未配置时留空 |
 
-[主站配置示例](../deploy/primary/config.json.example)启用业务定时任务，默认关闭数据库导出。配置文件必须是合法 JSON。
+[主站配置示例](../deploy/primary/config.json.example)启用业务定时任务，默认关闭数据库导出和镜像后台任务。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，保留 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于 JSON。配置文件必须是合法 JSON。
 
 首次安装空库会初始化两个 schema，后续启动执行结构升级。已有双库部署必须先使用[数据库切换工具](../scripts/database/cutover.cjs)完成迁移，并在内部操作清单中明确切换与回退步骤，不能直接升级镜像并删除旧配置。迁移后设置 `createDatabaseIfNotExist=false`。
 
@@ -57,7 +57,7 @@ openssl rand -hex 32
 
 公共库第 47 号迁移删除 `public.mirrors` 注册表和 `public.config` 中的 `mirrorHeartbeat`，保留其他业务数据。历史第 44 号建表迁移保留，以便既有数据库按顺序升级。部署前保留这些已废弃数据的备份，以支持旧版本回滚。应用升级不会替部署环境删除已有 PostgreSQL 订阅、复制槽或 Nginx 分流规则，这些设施需在确认无使用方后单独退役。
 
-新实现由私有库第 18 号迁移创建 `private.mirror` 及同步元数据表。主站自动开启每日 06:00（Asia/Shanghai）的 PostgreSQL 一致性备份，与旧 CSV 导出配置独立。镜像同步默认开启 token 鉴权（`mirror_requireAuth=true`），因业务表包含 IP 哈希等内部数据，仅在明确接受风险时可显式设为 `false` 开放匿名拉取。生产 Compose 在本地构建 `bsb-server:${BSB_IMAGE_TAG}` 并持久化节点状态及备份卷。
+新实现由私有库第 18 号迁移创建 `private.mirror` 及同步元数据表。启用镜像功能的主站按配置生成 PostgreSQL 一致性备份，默认计划为每日 06:00（Asia/Shanghai），与旧 CSV 导出配置独立。镜像同步默认开启 token 鉴权（`mirror_requireAuth=true`），因业务表包含 IP 哈希等内部数据，仅在明确接受风险时可显式设为 `false` 开放匿名拉取。生产 Compose 持久化节点状态及备份卷，应用镜像按下文 CI 产物流程发布。
 
 ## B 站 API 出口
 
@@ -107,6 +107,8 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 当前仓库发布 `linux/amd64` 镜像到 `ghcr.io/bilibilisponsorblock/server`。每次发布同时附带 `sha-<完整提交号>` 标签，`dev` 与 `latest` 分别对应开发构建和新 tag 发布。正式版本应先将提交合并到 `master` 并确认该提交的检查通过，再创建并推送对应 Git tag，等待 tag 的镜像构建成功；tag 工作流不重复检查。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出本次镜像的完整 digest。
 
 部署前记录目标完整提交号、成功的 CI 运行链接和镜像 digest。CI 会发布 `sha-<完整提交号>` 标签；拉取后固定 digest，核对镜像的 `org.opencontainers.image.revision` 与目标提交一致。仅镜像可拉取不代表测试已经全部通过。
+
+CI 镜像将提交号写入 `dist/commit.txt`，应用日志优先读取这个构建标记，旧的运行时 `BSB_GIT_COMMIT` 不再覆盖镜像身份。源码运行没有构建标记时才回退到环境变量和 Git。已有部署应移除过期版本覆盖，并保留 `/var/lib/bsb/node`、`/var/lib/bsb/backups` 的持久挂载；仅设置目录环境变量不会创建持久卷。
 
 升级已有节点时，从当前容器的 Compose 标签和 `.deploy/` 记录还原实际命令、环境文件、配置路径及挂载。先备份旧镜像引用和配置，准备能直接执行的回滚命令。比较新旧 Compose 解析结果及应用生效配置，排除本次范围之外的变化。
 
