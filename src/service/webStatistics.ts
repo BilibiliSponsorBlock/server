@@ -28,12 +28,16 @@ export interface WebOverview {
 interface Snapshot {
     overview: WebOverview;
     contributors: WebContributor[];
+    /** The same per-contributor totals, restricted to one category. */
+    categoryContributors: Record<string, WebContributor[]>;
 }
+type Rankings = Record<LeaderboardSort, WebContributor[]>;
 interface CachedSnapshot {
     key: string;
     expiresAt: number;
     snapshot: Snapshot;
-    rankings: Record<LeaderboardSort, WebContributor[]>;
+    rankings: Rankings;
+    categoryRankings: Record<string, Rankings>;
 }
 interface AggregateRow {
     kind: number;
@@ -75,9 +79,11 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
             await connection.prepare("run", "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
             await connection.prepare("run", "SET LOCAL statement_timeout = '10s'");
         }
-        // GROUPING SETS reads the public segment table once for all four summaries.
+        // GROUPING SETS reads the public segment table once for all five summaries.
         // The historical bucket is collapsed to NULL, keeping the result bounded to
-        // contributors + categories + fourteen days, rather than returning segments.
+        // contributors x categories + categories + fourteen days, rather than returning segments.
+        // kind: 7 = total, 6 = per date, 5 = per category, 3 = per contributor,
+        // 1 = per contributor and category.
         const rows: AggregateRow[] = await connection.prepare("all", `WITH eligible AS (
             SELECT "userID", "category", "videoID", "actionType", "views", "startTime", "endTime",
                 CASE WHEN "timeSubmitted" >= ? THEN
@@ -93,17 +99,23 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
                 COALESCE(SUM(CASE WHEN "actionType" = 'skip' THEN GREATEST(0, "views")::numeric *
                     ROUND((LEAST(?, GREATEST(0, "endTime" - "startTime")) * 1000)::numeric)
                     ELSE 0 END), 0) AS "savedMs"
-            FROM eligible GROUP BY GROUPING SETS ((), ("userID"), ("category"), ("date"))
-            HAVING GROUPING("userID", "category", "date") <> 3 OR "userID" ~ '^[a-f0-9]{64}$'
+            FROM eligible GROUP BY GROUPING SETS ((), ("userID"), ("category"), ("date"), ("userID", "category"))
+            HAVING GROUPING("userID", "category", "date") NOT IN (1, 3) OR "userID" ~ '^[a-f0-9]{64}$'
         ) SELECT a.*, n."userName" FROM aggregates a LEFT JOIN public."userNames" n
-            ON a."kind" = 3 AND n."userID" = a."userID"`, [first, now, cap]);
+            ON a."kind" IN (1, 3) AND n."userID" = a."userID"`, [first, now, cap]);
         const total = rows.find(row => Number(row.kind) === 7);
         if (!total) throw new Error("missing_statistics_total");
-        const contributors = rows.filter(row => Number(row.kind) === 3).map(row => ({
+        const contributor = (row: AggregateRow): WebContributor => ({
             publicUserID: row.userID,
             userName: row.userName?.trim().slice(0, 512) || row.userID,
             submissions: number(row.segments), skips: number(row.skips), savedMs: number(row.savedMs),
-        }));
+        });
+        const contributors = rows.filter(row => Number(row.kind) === 3).map(contributor);
+        const categoryContributors: Record<string, WebContributor[]> = {};
+        for (const row of rows) {
+            if (Number(row.kind) !== 1) continue;
+            (categoryContributors[row.category] ??= []).push(contributor(row));
+        }
         const submissions = new Map(rows.filter(row => Number(row.kind) === 6 && row.date)
             .map(row => [row.date, number(row.segments)]));
         const impact = new Map<string, { skips: number; savedMs: number }>();
@@ -146,6 +158,7 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
                     .sort((a, b) => b.segments - a.segments || compareID(a.category, b.category)),
             },
             contributors,
+            categoryContributors,
         };
     };
     // Postgres.transaction rejects read-only deployments before running work.
@@ -156,7 +169,7 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
 
 const compareID = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
 
-/** One snapshot and three stable orderings shared by both routes for five minutes. */
+/** One snapshot and stable orderings (overall and per category) shared by both routes for five minutes. */
 export async function getWebStatistics(): Promise<CachedSnapshot> {
     const readGeneration = generation;
     const now = Date.now();
@@ -164,7 +177,7 @@ export async function getWebStatistics(): Promise<CachedSnapshot> {
     const startedAt = contributionStatsAvailable() ? config.contributionStats.collectionStartedAt : null;
     const cap = Number.isFinite(config.maxRewardTimePerSegmentInSeconds)
         ? Math.max(0, config.maxRewardTimePerSegmentInSeconds) : 600;
-    const key = `web.stats.v1.YouTube.${Math.floor(now / WINDOW)}.${startedAt === null ? "disabled" : Date.parse(startedAt)}.${cap}`;
+    const key = `web.stats.v2.YouTube.${Math.floor(now / WINDOW)}.${startedAt === null ? "disabled" : Date.parse(startedAt)}.${cap}`;
     if (completed?.key === key && completed.expiresAt > now) return completed;
     let task = pending.get(key);
     if (task === undefined) {
@@ -179,10 +192,16 @@ export async function getWebStatistics(): Promise<CachedSnapshot> {
                 try { return await readSnapshot(now, startedAt, cap); }
                 finally { activeReads--; }
             }, key, Math.max(1, Math.floor((expiresAt - now) / 1000)));
-            const order = (metric: "submissions" | "skips" | "savedMs") => [...snapshot.contributors]
-                .sort((a, b) => b[metric] - a[metric] || compareID(a.publicUserID, b.publicUserID));
-            const result = { key, expiresAt, snapshot,
-                rankings: { submissions: order("submissions"), saved: order("savedMs"), skips: order("skips") } };
+            const rank = (list: WebContributor[]): Rankings => {
+                const order = (metric: "submissions" | "skips" | "savedMs") => [...list]
+                    .sort((a, b) => b[metric] - a[metric] || compareID(a.publicUserID, b.publicUserID));
+                return { submissions: order("submissions"), saved: order("savedMs"), skips: order("skips") };
+            };
+            const categoryRankings: Record<string, Rankings> = {};
+            for (const [category, list] of Object.entries(snapshot.categoryContributors ?? {})) {
+                categoryRankings[category] = rank(list);
+            }
+            const result = { key, expiresAt, snapshot, rankings: rank(snapshot.contributors), categoryRankings };
             if (readGeneration === generation && expiresAt > Date.now()) completed = result;
             return result;
         })();

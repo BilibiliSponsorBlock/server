@@ -251,6 +251,48 @@ describe("web statistics APIs", () => {
         assert.equal((await overview()).body.totals.contributors, 4);
     });
 
+    it("ranks contributors within one category from the same snapshot", async () => {
+        await segment("a-sponsor-1", ids[0], { views: 1 });
+        await segment("a-sponsor-2", ids[0], { views: 1, videoID: "video-b" });
+        await segment("a-intro", ids[0], { category: "intro", views: 50 });
+        await segment("b-sponsor", ids[1], { views: 9 });
+        await segment("b-hidden-intro", ids[1], { category: "intro", hidden: 1, views: 999 });
+        await segment("c-intro", ids[2], { category: "intro", views: 3 });
+        await segment("internal", "PORT", { views: 100 });
+        await fixture(`INSERT INTO "${schema}"."userNames" ("userID","userName") VALUES (?,?)`, [ids[1], "  Bob  "]);
+
+        const sponsor = await leaderboard({ category: "sponsor" });
+        assert.equal(sponsor.status, 200);
+        assert.equal(sponsor.body.category, "sponsor");
+        assert.deepEqual(sponsor.body.rows.map((row: any) => [row.publicUserID, row.submissions, row.skips]),
+            [[ids[0], 2, 2], [ids[1], 1, 9]]);
+        assert.equal(sponsor.body.rows[1].userName, "Bob");
+        assert.deepEqual(sponsor.body.pagination, { page: 1, limit: 20, total: 2, totalPages: 1 });
+
+        const intro = (await leaderboard({ category: "intro", sort: "skips" })).body;
+        assert.deepEqual(intro.rows.map((row: any) => [row.rank, row.publicUserID, row.skips]),
+            [[1, ids[0], 50], [2, ids[2], 3]]);
+
+        // Overall ranking keeps its totals and reports no category.
+        const overall = (await leaderboard()).body;
+        assert.equal(overall.category, null);
+        assert.equal(overall.rows.find((row: any) => row.publicUserID === ids[0]).submissions, 3);
+
+        // A known category with no public segments is an honest empty page.
+        const outro = (await leaderboard({ category: "outro" })).body;
+        assert.deepEqual(outro.rows, []);
+        assert.equal(outro.pagination.total, 0);
+        // All of the above share a single database snapshot.
+        assert.equal(queries.filter(sql => sql.includes("GROUPING SETS")).length, 1);
+    });
+
+    it("rejects unknown or repeated category parameters", async () => {
+        for (const category of ["unknown", "", ["sponsor", "intro"], "SPONSOR"]) {
+            assert.equal((await leaderboard({ category })).status, 400, JSON.stringify(category));
+        }
+        assert.equal(queries.length, 0);
+    });
+
     it("rejects malformed, duplicate and excessive parameters before querying", async () => {
         const bad: Record<string, unknown>[] = [{ sort: "unknown" }, { sort: ["saved", "skips"] }, { sort: {} }];
         for (const key of ["page", "limit"]) {

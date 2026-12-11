@@ -989,6 +989,45 @@ a.demo-bvid:hover {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 1px var(--border);
 }
 
+.category-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 14px 20px 6px;
+}
+
+.category-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.category-chip:hover {
+  color: var(--foreground);
+}
+
+.category-chip[data-active="true"] {
+  border-color: var(--brand);
+  background: var(--bg-soft);
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.category-chip__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
 .mode-tab__tag {
   font-size: 0.75rem;
   font-weight: 600;

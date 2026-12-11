@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { config } from "../config";
 import { getWebStatistics, LeaderboardSort } from "../service/webStatistics";
 import { setContributionCacheHeaders } from "../utils/cacheHeaders";
 import { Logger } from "../utils/logger";
@@ -15,17 +16,20 @@ export async function getLeaderboard(req: Request, res: Response): Promise<Respo
     const sort = req.query.sort ?? "submissions";
     const page = positiveInteger(req.query.page, 1, 10000);
     const limit = positiveInteger(req.query.limit, 20, 50);
-    if ((sort !== "submissions" && sort !== "saved" && sort !== "skips") || page === null || limit === null) {
+    const category = req.query.category ?? null;
+    if ((sort !== "submissions" && sort !== "saved" && sort !== "skips") || page === null || limit === null
+        || (category !== null && (typeof category !== "string" || !config.categoryList.includes(category)))) {
         return res.status(400).send({ error: "invalid_leaderboard_query" });
     }
     try {
         const result = await getWebStatistics();
-        const ranking = result.rankings[sort as LeaderboardSort];
+        const rankings = category === null ? result.rankings : result.categoryRankings[category as string];
+        const ranking = rankings?.[sort as LeaderboardSort] ?? [];
         const offset = (page - 1) * limit;
         const rows = ranking.slice(offset, offset + limit).map((row, index) => ({ rank: offset + index + 1, ...row }));
         setContributionCacheHeaders(res, (result.expiresAt - Date.now()) / 1000);
         return res.send({
-            apiVersion: 1, generatedAt: result.snapshot.overview.generatedAt, sort, rows,
+            apiVersion: 1, generatedAt: result.snapshot.overview.generatedAt, sort, category, rows,
             pagination: { page, limit, total: ranking.length, totalPages: Math.ceil(ranking.length / limit) },
         });
     } catch {

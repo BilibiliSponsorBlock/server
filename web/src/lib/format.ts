@@ -42,6 +42,7 @@ export const categoryNames: Record<string, string> = {
   poi_highlight: "精彩时刻",
   padding: "填充画面",
   jumpscare: "惊吓内容",
+  aigc: "AIGC 内容",
 };
 
 export const categoryColors: Record<string, string> = {
@@ -57,4 +58,5 @@ export const categoryColors: Record<string, string> = {
   poi_highlight: "#ff1684",
   padding: "#8e8899",
   jumpscare: "#e53935",
+  aigc: "#6d7d8c",
 };
