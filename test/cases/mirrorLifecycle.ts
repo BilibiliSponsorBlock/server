@@ -39,6 +39,8 @@ function runtimeFixture() {
     const state: Record<string, any> = { epoch: "epoch", lastRole: "primary" };
     const config = {
         mode: "production", readOnly: false,
+        crons: { enabled: true },
+        dumpDatabase: { enabled: false, schedule: "0 6 * * *" },
         mirror: { enabled: true, backupOnStartup: true, intervalMs: 300000, backupSchedule: "0 0 * * *",
             stateDirectory: "unused-state", backupDirectory: "unused-backups", primaryURL: "https://primary.example.test" },
     };
@@ -62,8 +64,9 @@ function runtimeFixture() {
         configureCapture: sinon.stub().resolves(), resetSequences: sinon.stub().resolves(),
         versions: sinon.stub().resolves({ public: "1", private: "19" }),
     };
-    const snapshots = { checkPgTools: sinon.stub().resolves(), createSnapshot: sinon.stub().resolves(),
+    const snapshots = { checkPgTools: sinon.stub().resolves(),
         pgCommand: sinon.stub().resolves(), restoreSnapshot: sinon.stub().resolves() };
+    const backups = { dumpDatabase: sinon.stub().resolves("shared-archive.dump") };
     const replication = { publishChanges: sinon.stub().resolves(), expireLog: sinon.stub().resolves(),
         applyTransaction: sinon.stub().resolves(), digest: sinon.stub().returns("digest") };
     const identity = { loadIdentity: sinon.stub().resolves({ id: "node", publicKey: "key" }), uuidPattern: /.*/ };
@@ -80,23 +83,25 @@ function runtimeFixture() {
     const intervals: (() => void)[] = [];
     const setInterval = sinon.spy((callback: () => void) => { intervals.push(callback); return callback; });
     const clearInterval = sinon.spy();
-    const crons: { fire: () => void; stop: sinon.SinonSpy }[] = [];
+    const crons: { fire: () => void; stop: sinon.SinonSpy; schedule: string }[] = [];
     class CronJob {
         stop = sinon.spy();
-        constructor(_schedule: string, public fire: () => void) { crons.push(this); }
+        constructor(public schedule: string, public fire: () => void) { crons.push(this); }
     }
     const runtime = loadIsolated<typeof MirrorRuntime>("service/mirror/runtime.ts", {
         crypto: { randomUUID: () => "new-epoch" }, "fs/promises": fileSystem, path, cron: { CronJob },
         "../../config": { config }, "../../utils/logger": { Logger: logger }, "../redis/redis": redis,
         "./database": database, "./identity": identity, "./queueMigration": queueMigration,
         "./operations": operations, "./replication": replication, "./snapshots": snapshots,
+        "./snapshotArtifact": { businessSnapshotFile: "business.sql.gz", businessSnapshotFormat: "sql-gzip" },
+        "../../cronjob/dumpDatabase": backups,
         "./status": { isMirror: () => config.mode === "mirror", mirrorStatus }, "./transport": transport,
         "./tables": { protocolVersion: 1 }, "../../utils/queryCacher": { QueryCacher: { invalidatePendingReads: sinon.spy() } },
         "../webStatistics": { invalidateWebStatistics: sinon.spy() },
         "../../routes/getContributionStats": { invalidateContributionStats: sinon.spy() },
         "../../routes/getCommunityStats": { invalidateCommunityStats: sinon.spy() },
     }, { setInterval, clearInterval, setTimeout, clearTimeout });
-    return { runtime, events, state, config, mirrorStatus, mirrorPool, database, snapshots, replication, identity, operations,
+    return { runtime, events, state, config, mirrorStatus, mirrorPool, database, snapshots, backups, replication, identity, operations,
         queueMigration, fileSystem, logger, transport, lease, intervals, setInterval, clearInterval, crons };
 }
 
@@ -134,6 +139,60 @@ function indexFixture(runtime: typeof MirrorRuntime, events: string[]) {
 }
 
 describe("mirror service lifecycle", () => {
+    it("schedules one shared backup when both consumers are enabled", async () => {
+        const f = runtimeFixture();
+        f.config.dumpDatabase.enabled = true;
+        f.config.mirror.backupOnStartup = false;
+        f.runtime.startMirrorService();
+        await flush();
+        assert.strictEqual(f.crons.length, 1);
+        assert.strictEqual(f.crons[0].schedule, f.config.mirror.backupSchedule);
+        f.crons[0].fire();
+        await flush();
+        sinon.assert.calledOnce(f.backups.dumpDatabase);
+        await f.runtime.stopMirrorService();
+    });
+
+    it("schedules and drains standalone backup without capture publication or node identity", async () => {
+        const f = runtimeFixture();
+        f.config.mirror.enabled = false;
+        f.config.dumpDatabase.enabled = true;
+        const archive = deferred();
+        f.backups.dumpDatabase.returns(archive.promise);
+        await f.runtime.initializeMirrorService();
+        f.runtime.startMirrorService();
+        await flush();
+        sinon.assert.calledOnce(f.snapshots.checkPgTools);
+        sinon.assert.notCalled(f.identity.loadIdentity);
+        assert.strictEqual(f.intervals.length, 0);
+        assert.strictEqual(f.crons.length, 1);
+        assert.strictEqual(f.crons[0].schedule, f.config.dumpDatabase.schedule);
+        sinon.assert.notCalled(f.backups.dumpDatabase);
+        f.crons[0].fire();
+        await flush();
+        sinon.assert.calledOnce(f.backups.dumpDatabase);
+        sinon.assert.notCalled(f.replication.publishChanges);
+        const stopping = f.runtime.stopMirrorService();
+        await flush();
+        sinon.assert.notCalled(f.mirrorPool.end);
+        archive.resolve();
+        await stopping;
+        sinon.assert.calledOnce(f.mirrorPool.end);
+        sinon.assert.notCalled(f.replication.expireLog);
+    });
+
+    it("does not schedule standalone backup when business crons are disabled", async () => {
+        const f = runtimeFixture();
+        f.config.mirror.enabled = false;
+        f.config.dumpDatabase.enabled = true;
+        f.config.crons.enabled = false;
+        await f.runtime.initializeMirrorService();
+        f.runtime.startMirrorService();
+        assert.strictEqual(f.crons.length, 0);
+        sinon.assert.notCalled(f.snapshots.checkPgTools);
+        await f.runtime.stopMirrorService();
+    });
+
     it("disables capture without loading identity, requiring PG tools, polling or dumping", async () => {
         const f = runtimeFixture();
         f.config.mirror.enabled = false;
@@ -145,7 +204,7 @@ describe("mirror service lifecycle", () => {
         sinon.assert.calledOnceWithExactly(f.database.configureCapture, false);
         assert.strictEqual(f.mirrorStatus.phase, "disabled");
         assert.strictEqual(f.mirrorStatus.ready, true);
-        for (const stub of [f.snapshots.checkPgTools, f.snapshots.createSnapshot, f.snapshots.pgCommand,
+        for (const stub of [f.snapshots.checkPgTools, f.backups.dumpDatabase, f.snapshots.pgCommand,
             f.identity.loadIdentity, f.queueMigration.migrateLegacyQueue, f.database.readState,
             f.replication.publishChanges, f.mirrorPool.connect, f.setInterval]) sinon.assert.notCalled(stub);
         assert.strictEqual(f.crons.length, 0);
@@ -185,12 +244,12 @@ describe("mirror service lifecycle", () => {
             f.config.mirror.backupOnStartup = backupOnStartup;
             f.runtime.startMirrorService();
             await flush();
-            assert.strictEqual(f.snapshots.createSnapshot.callCount, backupOnStartup ? 1 : 0);
+            assert.strictEqual(f.backups.dumpDatabase.callCount, backupOnStartup ? 1 : 0);
             assert.strictEqual(f.database.readState.getCalls().some(call => call.args[0] === "snapshot"), backupOnStartup);
             assert.strictEqual(f.crons.length, 1);
             f.crons[0].fire();
             await flush();
-            assert.strictEqual(f.snapshots.createSnapshot.callCount, backupOnStartup ? 2 : 1);
+            assert.strictEqual(f.backups.dumpDatabase.callCount, backupOnStartup ? 2 : 1);
             assert.strictEqual(f.replication.expireLog.callCount, backupOnStartup ? 2 : 1);
             await f.runtime.stopMirrorService();
         });
@@ -198,11 +257,11 @@ describe("mirror service lifecycle", () => {
 
     it("reuses a valid startup snapshot", async () => {
         const f = runtimeFixture();
-        f.state.snapshot = { id: "snapshot", epoch: "epoch", versions: { public: "1", private: "19" } };
+        f.state.snapshot = { id: "snapshot", protocol: 1, format: "sql-gzip", epoch: "epoch", versions: { public: "1", private: "19" } };
         f.runtime.startMirrorService();
         await flush();
         sinon.assert.calledOnce(f.fileSystem.access);
-        sinon.assert.notCalled(f.snapshots.createSnapshot);
+        sinon.assert.notCalled(f.backups.dumpDatabase);
         await f.runtime.stopMirrorService();
     });
 
@@ -230,7 +289,7 @@ describe("mirror service lifecycle", () => {
         await stopping;
         assert.deepStrictEqual(f.events, ["published", "pool.end"]);
         sinon.assert.calledOnce(f.replication.publishChanges);
-        sinon.assert.notCalled(f.snapshots.createSnapshot);
+        sinon.assert.notCalled(f.backups.dumpDatabase);
         assert.strictEqual(f.database.readState.getCalls().some(call => call.args[0] === "snapshot"), false);
         sinon.assert.calledOnce(f.clearInterval);
         assert.ok(f.crons[0].stop.called);
@@ -248,7 +307,7 @@ describe("mirror service lifecycle", () => {
         sinon.assert.notCalled(f.mirrorPool.end);
         snapshot.resolve(null);
         await stopping;
-        sinon.assert.notCalled(f.snapshots.createSnapshot);
+        sinon.assert.notCalled(f.backups.dumpDatabase);
         sinon.assert.calledOnce(f.replication.publishChanges);
         assert.strictEqual(f.database.readState.getCalls().some(call => call.args[0] === "epoch"), false);
     });
@@ -259,7 +318,7 @@ describe("mirror service lifecycle", () => {
             const snapshot = deferred();
             f.config.mirror.backupOnStartup = source === "startup";
             f.state.requiresSnapshot = source === "required";
-            f.snapshots.createSnapshot.callsFake(async () => {
+            f.backups.dumpDatabase.callsFake(async () => {
                 await snapshot.promise;
                 await f.mirrorPool.query();
                 f.events.push("snapshot.finished");
@@ -267,7 +326,7 @@ describe("mirror service lifecycle", () => {
             f.runtime.startMirrorService();
             await flush();
             if (source === "scheduled") { f.crons[0].fire(); await flush(); }
-            sinon.assert.calledOnce(f.snapshots.createSnapshot);
+            sinon.assert.calledOnce(f.backups.dumpDatabase);
             f.intervals[0]();
             f.crons[0].fire();
             const stopping = f.runtime.stopMirrorService();
@@ -276,7 +335,7 @@ describe("mirror service lifecycle", () => {
             snapshot.resolve();
             await stopping;
             assert.deepStrictEqual(f.events, ["snapshot.finished", "pool.end"]);
-            sinon.assert.calledOnce(f.snapshots.createSnapshot);
+            sinon.assert.calledOnce(f.backups.dumpDatabase);
             sinon.assert.notCalled(f.replication.expireLog);
             assert.strictEqual(f.logger.error.callCount, 0);
         });
@@ -285,18 +344,18 @@ describe("mirror service lifecycle", () => {
     it("serializes scheduled backups and publication behind the startup snapshot", async () => {
         const f = runtimeFixture();
         const firstSnapshot = deferred();
-        f.snapshots.createSnapshot.onFirstCall().returns(firstSnapshot.promise);
+        f.backups.dumpDatabase.onFirstCall().returns(firstSnapshot.promise);
         f.runtime.startMirrorService();
         await flush();
         f.crons[0].fire();
         f.intervals[0]();
         f.intervals[0]();
         await flush();
-        sinon.assert.calledOnce(f.snapshots.createSnapshot);
+        sinon.assert.calledOnce(f.backups.dumpDatabase);
         assert.strictEqual(f.replication.publishChanges.callCount, 2);
         firstSnapshot.resolve();
         await flush();
-        assert.strictEqual(f.snapshots.createSnapshot.callCount, 2);
+        assert.strictEqual(f.backups.dumpDatabase.callCount, 2);
         assert.strictEqual(f.replication.publishChanges.callCount, 4);
         assert.strictEqual(f.replication.expireLog.callCount, 2);
         await f.runtime.stopMirrorService();

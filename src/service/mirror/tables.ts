@@ -27,4 +27,5 @@ export interface PublishedTransaction {
     digest: string;
 }
 
-export const protocolVersion = 1;
+// v2 transports filtered SQL-gzip snapshots derived from a shared full archive.
+export const protocolVersion = 2;

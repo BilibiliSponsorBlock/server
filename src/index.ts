@@ -49,7 +49,7 @@ async function init() {
         mode: config.mode,
         readOnly: config.readOnly,
         cronsEnabled: config.crons?.enabled === true,
-        databaseExportEnabled: config.dumpDatabase?.enabled === true,
+        databaseBackupEnabled: config.dumpDatabase?.enabled === true,
     });
 
     try {

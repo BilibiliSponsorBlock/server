@@ -16,6 +16,7 @@ describe("PostgreSQL backup restore", function() {
     it("restores public/private schemas, data, indexes, and sequences into a new database", async () => {
         const originalPostgres = config.postgres;
         const originalDump = config.dumpDatabase;
+        const originalMode = config.mode;
         const connection = { host: originalPostgres.host, port: originalPostgres.port, user: originalPostgres.user,
             password: originalPostgres.password, connectionTimeoutMillis: 5000 };
         const admin = new Pool({ ...connection, database: "postgres" });
@@ -34,10 +35,10 @@ describe("PostgreSQL backup restore", function() {
                 CREATE UNIQUE INDEX backup_note ON public.backup_probe(note);
                 INSERT INTO public.backup_probe(note) VALUES ('公开数据'), ('quote '' and newline' || chr(10) || 'end');
                 INSERT INTO private.backup_probe VALUES (9007199254740993, 'private restore probe');`);
+            config.mode = "test";
             config.postgres = { ...originalPostgres, db: sourceName };
             config.dumpDatabase = { ...originalDump, appExportPath: directory,
-                // Legacy CSV table selection must not narrow the full PostgreSQL backup.
-                tables: [{ name: "nonexistent_legacy_table" }], s3Upload: { ...originalDump.s3Upload, enabled: false } };
+                s3Upload: { ...originalDump.s3Upload, enabled: false } };
             const archive = await dumpDatabase();
             const header = await fs.open(archive, "r");
             try {
@@ -58,6 +59,7 @@ describe("PostgreSQL backup restore", function() {
             await assert.rejects(restored.query("INSERT INTO public.backup_probe(note) VALUES ('after restore')"), /duplicate key/);
             assert.deepStrictEqual(await fs.readdir(directory), [path.basename(archive)]);
         } finally {
+            config.mode = originalMode;
             config.postgres = originalPostgres;
             config.dumpDatabase = originalDump;
             await Promise.all([source?.end(), restored?.end()]);

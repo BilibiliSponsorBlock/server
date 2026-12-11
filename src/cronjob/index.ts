@@ -1,6 +1,5 @@
 import { config } from "../config";
 import { Logger } from "../utils/logger";
-import { dumpDatabaseJob } from "./dumpDatabase";
 import { refreshCidJob } from "./refreshCid";
 
 export function startAllCrons(): void {
@@ -8,7 +7,6 @@ export function startAllCrons(): void {
         Logger.info("Crons started");
 
         if (config.mode === "production") {
-            dumpDatabaseJob.start();
             refreshCidJob.start();
         }
     } else {

@@ -9,10 +9,12 @@ import { PoolClient } from "pg";
 import { config } from "../../config";
 import { businessTables, protocolVersion, tableSQL } from "./tables";
 import { mirrorPool, readState, versions, writeState } from "./database";
+import { businessSnapshotFile, businessSnapshotFormat, deriveBusinessSnapshot, unpackBusinessSnapshot } from "./snapshotArtifact";
 
 export interface Snapshot {
     id: string;
     protocol: number;
+    format: typeof businessSnapshotFormat;
     epoch: string;
     cursor: string;
     includedTransactions: string[];
@@ -75,7 +77,14 @@ export async function checkPgTools(): Promise<void> {
     await pgCommand("psql", ["--version"]);
 }
 
-export async function createSnapshot(): Promise<Snapshot | null> {
+let activeSnapshot: Promise<Snapshot | null> | undefined;
+
+export function createSnapshot(): Promise<Snapshot | null> {
+    if (!activeSnapshot) activeSnapshot = buildSnapshot().finally(() => { activeSnapshot = undefined; });
+    return activeSnapshot;
+}
+
+async function buildSnapshot(): Promise<Snapshot | null> {
     const client = await mirrorPool.connect();
     const root = path.resolve(config.mirror.backupDirectory);
     const id = randomUUID();
@@ -96,19 +105,22 @@ export async function createSnapshot(): Promise<Snapshot | null> {
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
         const exported = (await client.query("SELECT pg_export_snapshot() AS snapshot")).rows[0].snapshot;
         const manifest: Snapshot = {
-            id, protocol: protocolVersion, epoch: (await client.query("SELECT value FROM private.mirror_state WHERE key='epoch'")).rows[0].value,
+            id, protocol: protocolVersion, format: businessSnapshotFormat, epoch: (await client.query("SELECT value FROM private.mirror_state WHERE key='epoch'")).rows[0].value,
             cursor: (await client.query("SELECT value FROM private.mirror_state WHERE key='published'")).rows[0]?.value ?? "0",
             includedTransactions: (await client.query("SELECT DISTINCT transaction_id FROM private.mirror_capture")).rows.map(row => row.transaction_id),
             versions: await versions(client), createdAt: new Date().toISOString(), sha256: "", bytes: 0, tables: {},
         };
-        const common = ["--format=custom", "--no-owner", "--no-acl", "--no-publications", "--no-subscriptions", `--snapshot=${exported}`];
-        await pgCommand("pg_dump", [...common, `--file=${path.join(temporary, "internal.dump")}`]);
-        await pgCommand("pg_dump", [...common, "--data-only", ...businessTables.map(table => `--table=${tableSQL(table)}`),
-            `--file=${path.join(temporary, "business.dump")}`]);
+        const archive = path.join(temporary, "internal.dump");
+        await fs.writeFile(archive, "", { flag: "wx", mode: 0o600 });
+        // Export the database once. The mirror artifact is extracted from this archive offline.
+        await pgCommand("pg_dump", ["--format=custom", "--compress=gzip:1", "--no-owner", "--no-acl",
+            "--no-publications", "--no-subscriptions", `--snapshot=${exported}`, `--file=${archive}`]);
         for (const table of businessTables) manifest.tables[table] = await tableManifest(client, table);
         await client.query("COMMIT");
-        manifest.sha256 = await fileDigest(path.join(temporary, "business.dump"));
-        manifest.bytes = (await fs.stat(path.join(temporary, "business.dump"))).size;
+        const businessFile = path.join(temporary, businessSnapshotFile);
+        await deriveBusinessSnapshot(archive, businessFile);
+        manifest.sha256 = await fileDigest(businessFile);
+        manifest.bytes = (await fs.stat(businessFile)).size;
         await fs.writeFile(path.join(temporary, "manifest.json"), JSON.stringify(manifest), { mode: 0o600 });
         await fs.rename(temporary, path.join(root, id));
         await writeState("snapshot", manifest);
@@ -123,6 +135,7 @@ export async function createSnapshot(): Promise<Snapshot | null> {
         return manifest;
     } catch (error) {
         await client.query("ROLLBACK");
+        await fs.rm(temporary, { recursive: true, force: true });
         throw error;
     } finally {
         if (publicationLock) await client.query("SELECT pg_advisory_unlock(76143001)");
@@ -132,45 +145,47 @@ export async function createSnapshot(): Promise<Snapshot | null> {
 }
 
 export async function restoreSnapshot(manifest: Snapshot, archive: string): Promise<void> {
-    if (manifest.protocol !== protocolVersion || JSON.stringify(manifest.versions) !== JSON.stringify(await versions())) {
+    if (manifest.protocol !== protocolVersion || manifest.format !== businessSnapshotFormat
+        || JSON.stringify(manifest.versions) !== JSON.stringify(await versions())) {
         throw new Error("Snapshot protocol/schema mismatch; deploy matching server versions");
     }
     if (JSON.stringify(Object.keys(manifest.tables).sort()) !== JSON.stringify([...businessTables].sort())) throw new Error("Snapshot table set mismatch");
     if (await fileDigest(archive) !== manifest.sha256) throw new Error("Snapshot checksum mismatch");
-    const sqlFile = `${archive}.sql`;
-    const prefix = `${archive}.prefix.sql`;
-    const suffix = `${archive}.suffix.sql`;
-    await pgCommand("pg_restore", ["--no-owner", "--no-acl", "--file=-", archive], sqlFile);
-    await fs.writeFile(prefix, `SET LOCAL bsb.replication_apply='on';\nTRUNCATE ${businessTables.map(tableSQL).join(",")};\n`, { mode: 0o600 });
-    let verification = "";
-    for (const table of businessTables) {
-        // Verify restored contents inside the same transaction, before opening the service.
-        const expected = manifest.tables[table];
-        verification += `DO $verify$ DECLARE actual jsonb; BEGIN
-            WITH rows AS MATERIALIZED (SELECT md5(to_jsonb(t)::text) AS hash FROM ${tableSQL(table)} t),
-            numbered AS (SELECT hash,(row_number() OVER (ORDER BY hash)-1)/10000 AS block FROM rows),
-            blocks AS (SELECT block,md5(string_agg(hash,'' ORDER BY hash)) AS hash FROM numbered GROUP BY block)
-            SELECT jsonb_build_object('count',(SELECT count(*)::text FROM rows),'blocks',
-                COALESCE((SELECT jsonb_agg(hash ORDER BY block) FROM blocks),'[]'::jsonb)) INTO actual;
-            IF actual <> ${quote(JSON.stringify(expected))}::jsonb THEN RAISE EXCEPTION 'Mirror table verification failed: ${table}'; END IF;
-        END $verify$;\n`;
-    }
-    verification += `DO $sequences$ DECLARE r record; n bigint; BEGIN
-        FOR r IN SELECT table_schema,table_name,column_name,pg_get_serial_sequence(format('%I.%I',table_schema,table_name),column_name) AS sequence
-            FROM information_schema.columns WHERE format('%s.%s',table_schema,table_name)=ANY(ARRAY[${businessTables.map(quote).join(",")}]) LOOP
-            IF r.sequence IS NOT NULL THEN
-                EXECUTE format('SELECT max(%I) FROM %I.%I',r.column_name,r.table_schema,r.table_name) INTO n;
-                PERFORM setval(r.sequence::regclass,GREATEST(COALESCE(n,0),1),COALESCE(n,0)>0);
-            END IF;
-        END LOOP;
-    END $sequences$;\n`;
-    const replica = { epoch: manifest.epoch, cursor: manifest.cursor, includedTransactions: manifest.includedTransactions, ready: false };
-    verification += `INSERT INTO private.mirror_state VALUES ('replica',${quote(JSON.stringify(replica))}::jsonb)
-        ON CONFLICT (key) DO UPDATE SET value=excluded.value;\n`;
-    await fs.writeFile(suffix, verification, { mode: 0o600 });
+    const staging = await fs.mkdtemp(path.join(path.dirname(archive), ".restore-"));
+    const sqlFile = path.join(staging, "data.sql");
+    const prefix = path.join(staging, "prefix.sql");
+    const suffix = path.join(staging, "suffix.sql");
     try {
+        await unpackBusinessSnapshot(archive, sqlFile);
+        await fs.writeFile(prefix, `SET LOCAL bsb.replication_apply='on';\nTRUNCATE ${businessTables.map(tableSQL).join(",")};\n`, { mode: 0o600 });
+        let verification = "";
+        for (const table of businessTables) {
+            // Verify restored contents inside the same transaction, before opening the service.
+            const expected = manifest.tables[table];
+            verification += `DO $verify$ DECLARE actual jsonb; BEGIN
+                WITH rows AS MATERIALIZED (SELECT md5(to_jsonb(t)::text) AS hash FROM ${tableSQL(table)} t),
+                numbered AS (SELECT hash,(row_number() OVER (ORDER BY hash)-1)/10000 AS block FROM rows),
+                blocks AS (SELECT block,md5(string_agg(hash,'' ORDER BY hash)) AS hash FROM numbered GROUP BY block)
+                SELECT jsonb_build_object('count',(SELECT count(*)::text FROM rows),'blocks',
+                    COALESCE((SELECT jsonb_agg(hash ORDER BY block) FROM blocks),'[]'::jsonb)) INTO actual;
+                IF actual <> ${quote(JSON.stringify(expected))}::jsonb THEN RAISE EXCEPTION 'Mirror table verification failed: ${table}'; END IF;
+            END $verify$;\n`;
+        }
+        verification += `DO $sequences$ DECLARE r record; n bigint; BEGIN
+            FOR r IN SELECT table_schema,table_name,column_name,pg_get_serial_sequence(format('%I.%I',table_schema,table_name),column_name) AS sequence
+                FROM information_schema.columns WHERE format('%s.%s',table_schema,table_name)=ANY(ARRAY[${businessTables.map(quote).join(",")}]) LOOP
+                IF r.sequence IS NOT NULL THEN
+                    EXECUTE format('SELECT max(%I) FROM %I.%I',r.column_name,r.table_schema,r.table_name) INTO n;
+                    PERFORM setval(r.sequence::regclass,GREATEST(COALESCE(n,0),1),COALESCE(n,0)>0);
+                END IF;
+            END LOOP;
+        END $sequences$;\n`;
+        const replica = { epoch: manifest.epoch, cursor: manifest.cursor, includedTransactions: manifest.includedTransactions, ready: false };
+        verification += `INSERT INTO private.mirror_state VALUES ('replica',${quote(JSON.stringify(replica))}::jsonb)
+            ON CONFLICT (key) DO UPDATE SET value=excluded.value;\n`;
+        await fs.writeFile(suffix, verification, { mode: 0o600 });
         await pgCommand("psql", ["-X", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file", prefix, "--file", sqlFile, "--file", suffix]);
     } finally {
-        await Promise.all([prefix, sqlFile, suffix].map(file => fs.rm(file, { force: true })));
+        await fs.rm(staging, { recursive: true, force: true });
     }
 }

@@ -11,6 +11,7 @@ import { isMirror, mirrorStatus } from "./status";
 import { replayOperation, validOperation } from "./operations";
 import { protocolVersion } from "./tables";
 import { Snapshot } from "./snapshots";
+import { businessSnapshotFile, businessSnapshotFormat } from "./snapshotArtifact";
 import { publishChanges } from "./replication";
 import { rateLimitMiddleware } from "../../middleware/requestRateLimit";
 
@@ -106,15 +107,19 @@ export function mirrorRouter(): Router {
     router.use((req, res, next) => { void authorize(req, res, next).catch(next); });
     router.get("/snapshot", route(async (_req, res) => {
         const snapshot = await readState<Snapshot | null>("snapshot", null);
-        if (!snapshot || snapshot.epoch !== await readState("epoch", "") || await readState("requiresSnapshot", false)) return res.status(503).json({ error: "No complete snapshot available yet" });
+        if (!snapshot || snapshot.protocol !== protocolVersion || snapshot.format !== businessSnapshotFormat
+            || snapshot.epoch !== await readState("epoch", "") || await readState("requiresSnapshot", false)) return res.status(503).json({ error: "No complete snapshot available yet" });
         return res.json(snapshot);
     }));
     router.get("/snapshot/:id/download", route(async (req, res) => {
         const id = req.params.id;
         if (!uuidPattern.test(id)) return res.sendStatus(400);
         const root = path.resolve(config.mirror.backupDirectory, id);
-        await fs.access(path.join(root, "manifest.json"));
-        return res.download(path.join(root, "business.dump"), "business.dump");
+        const manifest = JSON.parse(await fs.readFile(path.join(root, "manifest.json"), "utf8")) as Snapshot;
+        if (manifest.protocol !== protocolVersion || manifest.format !== businessSnapshotFormat) {
+            return res.status(409).json({ error: "snapshot_required" });
+        }
+        return res.download(path.join(root, businessSnapshotFile), businessSnapshotFile);
     }));
     router.get("/changes", route(async (req, res) => {
         const cursor = String(req.query.cursor ?? "0");

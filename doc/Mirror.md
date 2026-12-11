@@ -69,11 +69,11 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 ## 快照与增量实现
 
-主站只有在 `mirror.enabled=true` 时启动增量发布与每日 `pg_dump`，不依赖旧 CSV 导出开关或业务 cron 开关。`mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到 `mirror.backupSchedule`，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建仍按复制恢复流程执行。
+主站启用镜像时使用 `mirror.backupSchedule` 统一调度，自动备份和镜像初始化共用一次完整 `pg_dump`。同时开启 `dumpDatabase.enabled` 时，将这份 `internal.dump` 保留为带 UTC 日期的归档，并按配置上传 S3，不再次读取业务数据库。独立日期归档不自动过期；镜像快照目录仍按 `mirror.backupDays` 清理。
 
-镜像快照与 [`dumpDatabase` 的日期归档/S3 备份](Database-Backups.md)相互独立：后者不自动清理历史备份，Mirror 仍按 `mirror.backupDays` 清理自己的快照目录。
+`mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到计划时间，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建也走同一导出入口。旧 CSV/ZIP 导出及独立定时器已经删除。关闭镜像且开启 `dumpDatabase.enabled`、`crons.enabled` 时，只按 `dumpDatabase.schedule` 生成完整备份。
 
-没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像备份，也不要求初始化签名身份或执行 PostgreSQL 工具检查；普通业务读写继续工作。旧业务数据、回执及队列保留。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
+没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像快照；若仍启用独立备份，则保留相应 PostgreSQL 工具检查和定时备份。普通业务读写继续工作。旧业务数据、回执及队列保留。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
 
 重新启用后，程序在安装捕获触发器的同一事务中重置本地复制日志、epoch 和快照引用。关闭期间的数据修改无法补成旧增量，因此既有镜像必须获取新快照；不要在仍需保持增量连续性的主站关闭此开关。
 
@@ -82,8 +82,10 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 同一 PostgreSQL 导出快照生成：
 
 - `internal.dump`：完整内部备份，不经下载接口提供；不含挂载在文件系统的应用配置和节点私钥，需另行保管这些卷。
-- `business.dump`：上述业务表的数据，由 `pg_restore` 恢复。
-- `manifest.json`：源站代次、数据库结构版本、发布游标、已包含但尚未发布的事务 ID、文件 SHA-256、逐表行数和每 10,000 行一组的内容哈希。
+- `business.sql.gz`：从 `internal.dump` 的归档目录中严格筛选白名单 `TABLE DATA` 条目，使用 `pg_restore` 离线生成并以低压缩级别 gzip 打包；不包含其他表的数据、结构或可执行函数。
+- `manifest.json`：协议版本 2、`format: "sql-gzip"`、源站代次、数据库结构版本、发布游标、已包含但尚未发布的事务 ID、文件 SHA-256、逐表行数和每 10,000 行一组的内容哈希。
+
+共用的是完整归档中的数据：数据库只执行一次 `pg_dump`，但白名单行数/哈希校验仍会扫描业务表，镜像文件的筛选和压缩也仍需要 CPU/I/O。此改动不承诺备份完全没有负载。
 
 通过临时目录完成后再原子发布，失败不会替换上一份快照。Docker 使用 PostgreSQL 18 的 `pg_dump`、`pg_restore`、`psql` 及匹配的 libpq，启动时仍检查客户端不能旧于数据库服务器。主站和镜像的备份恢复链路按 PostgreSQL 18 验证；PG18 工具生成的 SQL 不保证能恢复到 PG16/17，镜像数据库应与主站对齐。已经使用 PG18 数据库的部署只需更新应用 CI 镜像，不需要修改连接配置或迁移数据库。
 
@@ -91,7 +93,9 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 镜像按事务分块下载，校验 SHA-256 后原子应用数据和游标。行 JSON 与 64 位游标以字符串传输，避免 JavaScript 数字截断。快照中已包含的待发布事务按事务 ID 跳过。大事务传输分块在磁盘暂存，完整应用时仍需要与事务大小相应的内存。
 
-恢复前保留 `before-restore.dump`。恢复使用 `psql --single-transaction` 执行 `pg_restore` 生成的数据 SQL，在同一事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，不删除本机队列、身份或运维状态。游标超过 30 天保留窗口、数据代次变化或 TRUNCATE 会触发重新初始化。
+恢复前保留 `before-restore.dump`。镜像校验 gzip 文件 SHA-256 后解压白名单 SQL，使用 `psql --single-transaction` 在同一事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，不删除本机队列、身份或运维状态。游标超过 30 天保留窗口、数据代次变化或 TRUNCATE 会触发重新初始化。恢复前的本地保护备份与主站的定时导出用途不同，仍独立生成。
+
+升级需要主站和镜像同时支持协议 v2。旧 v1 的 `business.dump` 不会冒充新格式提供下载；升级后需生成一次新快照。若关闭了 `backupOnStartup`，新快照在下一计划时间或手动共用导出后可用。数据库 schema 版本保持不变。
 
 ## 普通操作与上游转发
 
@@ -114,7 +118,7 @@ X-Mirror-Operation-ID: 操作UUID
 
 升级前需保留配套的数据库与节点身份文件备份；缺少旧密钥或存在损坏的待处理密文时，启动会报告迁移错误，不静默丢弃请求。主站和镜像需升级到相同 schema 版本后恢复同步。已经转换的数据库及身份文件不支持直接运行仍读取 `encrypted` 的旧镜像；回退需恢复匹配的升级前备份。
 
-## HTTP 协议 v1
+## HTTP 协议 v2
 
 所有接口位于 `/api/mirror`，禁止业务 ETag 短路及共享缓存。
 
@@ -124,7 +128,7 @@ X-Mirror-Operation-ID: 操作UUID
 | `GET /challenge?nonce=...` | 节点对 nonce、ID、健康状态签名，供主站 HTTPS 回源验证 |
 | `POST /report` | 节点 ID、名称、公钥、公网地址及状态；回源验证后才能同步 |
 | `GET /snapshot` | 当前完整业务快照清单；未生成时 503 |
-| `GET /snapshot/:id/download` | 只下载对应 `business.dump` |
+| `GET /snapshot/:id/download` | 只下载对应 `business.sql.gz`，从不下发完整归档 |
 | `GET /changes?epoch=...&cursor=...&offset=...&highWater=...` | 固定高水位内逐事务分块；需重建时 409 |
 | `POST /upload` | `{operations:[...]}`；返回按序逐项操作结果 |
 | `POST /ack` | `{epoch,cursor}`，确认落库游标 |

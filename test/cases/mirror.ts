@@ -2,6 +2,10 @@ import assert from "assert";
 import { randomUUID, verify } from "crypto";
 import fs from "fs/promises";
 import path from "path";
+import childProcess from "child_process";
+import { gunzipSync } from "zlib";
+import sinon from "sinon";
+import { businessSnapshotFile } from "../../src/service/mirror/snapshotArtifact";
 import { config } from "../../src/config";
 import { businessTables, Change, tableSQL } from "../../src/service/mirror/tables";
 import { installCapture, mirrorPool, readState, writeState } from "../../src/service/mirror/database";
@@ -152,11 +156,32 @@ describe("mirror replication", function() {
     it("restores a real pg_dump and skips transactions already present in its snapshot", async () => {
         // Intentionally leave this update unpublished at snapshot creation.
         await mirrorPool.query('UPDATE public."userNames" SET "userName"=\'snapshot-value\' WHERE "userID"=$1', [user]);
-        const snapshot = await createSnapshot();
+        const privateMarker = `private-archive-only-${randomUUID()}`;
+        await mirrorPool.query('INSERT INTO private."licenseKeys" ("licenseKey","time","type") VALUES ($1,\'1\',\'test\')', [privateMarker]);
+        const spawn = sinon.spy(childProcess, "spawn");
+        let snapshot: Awaited<ReturnType<typeof createSnapshot>>;
+        try {
+            const pending = createSnapshot();
+            assert.strictEqual(createSnapshot(), pending, "concurrent snapshot consumers share one export");
+            snapshot = await pending;
+            assert.strictEqual(spawn.getCalls().filter(call => call.args[0] === "pg_dump").length, 1);
+        } finally {
+            spawn.restore();
+            await mirrorPool.query('DELETE FROM private."licenseKeys" WHERE "licenseKey"=$1', [privateMarker]);
+        }
         assert(snapshot);
+        assert.strictEqual(snapshot.protocol, 2);
+        assert.strictEqual(snapshot.format, "sql-gzip");
         assert(snapshot.includedTransactions.length > 0);
         assert(!Object.keys(snapshot.tables).includes("private.oauthLicenseKeys"));
-        const archive = path.join(config.mirror.backupDirectory, snapshot.id, "business.dump");
+        const archive = path.join(config.mirror.backupDirectory, snapshot.id, businessSnapshotFile);
+        const sql = gunzipSync(await fs.readFile(archive)).toString("utf8");
+        assert(!sql.includes(privateMarker));
+        assert(!sql.includes('COPY private."licenseKeys"'));
+        assert(sql.includes("snapshot-value"));
+        const internal = childProcess.execFileSync("pg_restore", ["--data-only", "--table=licenseKeys", "--file=-",
+            path.join(config.mirror.backupDirectory, snapshot.id, "internal.dump")], { encoding: "utf8" });
+        assert(internal.includes(privateMarker), "full internal backup retains non-mirror data");
         const node = await loadIdentity();
         await mirrorPool.query('UPDATE public."userNames" SET "userName"=\'incremental-value\' WHERE "userID"=$1', [user]);
         await publishChanges();

@@ -95,39 +95,8 @@ addDefaults(config, {
     postgresPrivateMax: 10,
     dumpDatabase: {
         enabled: false,
-        minTimeBetweenMs: 180000,
+        schedule: "0 6 * * *",
         appExportPath: "./docker/database-export",
-        tables: [
-            {
-                name: "sponsorTimes",
-                order: "timeSubmitted",
-            },
-            {
-                name: "userNames",
-            },
-            {
-                name: "categoryVotes",
-            },
-            {
-                name: "lockCategories",
-            },
-            {
-                name: "warnings",
-                order: "issueTime",
-            },
-            {
-                name: "vipUsers",
-            },
-            {
-                name: "unlistedVideos",
-            },
-            {
-                name: "videoInfo",
-            },
-            {
-                name: "cidMigrationLog",
-            },
-        ],
     },
     diskCacheURL: null,
     crons: null,

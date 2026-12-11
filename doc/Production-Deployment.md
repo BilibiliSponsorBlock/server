@@ -57,7 +57,7 @@ openssl rand -hex 32
 
 公共库第 47 号迁移删除 `public.mirrors` 注册表和 `public.config` 中的 `mirrorHeartbeat`，保留其他业务数据。历史第 44 号建表迁移保留，以便既有数据库按顺序升级。部署前保留这些已废弃数据的备份，以支持旧版本回滚。应用升级不会替部署环境删除已有 PostgreSQL 订阅、复制槽或 Nginx 分流规则，这些设施需在确认无使用方后单独退役。
 
-新实现由私有库第 18 号迁移创建 `private.mirror` 及同步元数据表。启用镜像功能的主站按配置生成 PostgreSQL 一致性备份，默认计划为每日 06:00（Asia/Shanghai），与旧 CSV 导出配置独立。镜像同步默认开启 token 鉴权（`mirror_requireAuth=true`），因业务表包含 IP 哈希等内部数据，仅在明确接受风险时可显式设为 `false` 开放匿名拉取。生产 Compose 持久化节点状态及备份卷，应用镜像按下文 CI 产物流程发布。
+新实现由私有库第 18 号迁移创建 `private.mirror` 及同步元数据表。启用镜像功能的主站按配置统一生成 PostgreSQL 一致性备份与镜像数据，默认计划为每日 06:00（Asia/Shanghai）；两者共用一次 `pg_dump`，旧 CSV/ZIP 导出已移除。镜像同步默认开启 token 鉴权（`mirror_requireAuth=true`），因业务表包含 IP 哈希等内部数据，仅在明确接受风险时可显式设为 `false` 开放匿名拉取。生产 Compose 持久化节点状态及备份卷，应用镜像按下文 CI 产物流程发布。
 
 ## B 站 API 出口
 

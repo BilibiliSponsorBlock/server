@@ -46,7 +46,6 @@ RUN if [ -n "$DEBIAN_MIRROR" ]; then \
     apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       libpq5 libreadline8 liblz4-1 libzstd1 libssl3 libgssapi-krb5-2 zlib1g \
-      zip \
       tzdata \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
     && echo "$TZ" > /etc/timezone \

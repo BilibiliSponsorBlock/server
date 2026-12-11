@@ -10,7 +10,9 @@ import { loadIdentity, uuidPattern } from "./identity";
 import { migrateLegacyQueue } from "./queueMigration";
 import { pendingOperations, registerMirrorRuntimeHooks, replayOperation } from "./operations";
 import { applyTransaction, digest, expireLog, publishChanges } from "./replication";
-import { checkPgTools, createSnapshot, pgCommand, restoreSnapshot, Snapshot } from "./snapshots";
+import { checkPgTools, pgCommand, restoreSnapshot, Snapshot } from "./snapshots";
+import { businessSnapshotFile, businessSnapshotFormat } from "./snapshotArtifact";
+import { dumpDatabase } from "../../cronjob/dumpDatabase";
 import { isMirror, mirrorStatus } from "./status";
 import { MirrorHTTPError, mirrorRequest } from "./transport";
 import { protocolVersion } from "./tables";
@@ -72,7 +74,12 @@ async function initializeMirror(): Promise<void> {
     if (config.readOnly) { mirrorStatus.phase = "read-only"; mirrorStatus.ready = true; return; }
     await configureCapture(config.mirror.enabled);
     if (stopped) return;
-    if (!config.mirror.enabled) { mirrorStatus.phase = "disabled"; mirrorStatus.ready = true; return; }
+    if (!config.mirror.enabled) {
+        if (config.dumpDatabase.enabled && config.crons?.enabled) await checkPgTools();
+        mirrorStatus.phase = "disabled";
+        mirrorStatus.ready = true;
+        return;
+    }
     await checkPgTools();
     if (stopped) return;
     const identity = await loadIdentity();
@@ -183,11 +190,12 @@ async function initializeReplica(): Promise<ReplicaState | null> {
     mirrorStatus.phase = "downloading";
     const snapshot: Snapshot = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/snapshot");
     if (stopped) return null;
-    if (snapshot.protocol !== protocolVersion || JSON.stringify(snapshot.versions) !== JSON.stringify(await versions())
+    if (snapshot.protocol !== protocolVersion || snapshot.format !== businessSnapshotFormat
+        || JSON.stringify(snapshot.versions) !== JSON.stringify(await versions())
         || !uuidPattern.test(snapshot.id) || !Number.isSafeInteger(snapshot.bytes) || snapshot.bytes <= 0) throw new Error("Incompatible snapshot");
     if (stopped) return null;
     const directory = path.resolve(config.mirror.stateDirectory);
-    const archive = path.join(directory, "incoming.dump");
+    const archive = path.join(directory, "incoming.sql.gz");
     const backupFile = path.join(directory, "before-restore.dump");
     // Keep an internal rollback archive only if restore fails.
     await pgCommand("pg_dump", ["--format=custom", "--no-publications", "--no-subscriptions", `--file=${backupFile}`]);
@@ -340,18 +348,18 @@ async function primaryTick(): Promise<void> {
             await publishChanges();
             if (stopped) return;
             const requiresSnapshot = await readState("requiresSnapshot", false);
-            if (requiresSnapshot && !stopped) await createSnapshot();
+            if (requiresSnapshot && !stopped) await dumpDatabase();
         });
     } finally { primaryRunning = false; }
 }
 
 async function backup(): Promise<void> {
     if (stopped) return;
-    await publishChanges();
+    if (config.mirror.enabled) await publishChanges();
     if (stopped) return;
-    await createSnapshot();
+    await dumpDatabase();
     if (stopped) return;
-    await expireLog();
+    if (config.mirror.enabled) await expireLog();
 }
 
 async function checkStartupSnapshot(): Promise<void> {
@@ -359,28 +367,34 @@ async function checkStartupSnapshot(): Promise<void> {
     if (stopped) return;
     const epoch = await readState("epoch", "");
     if (stopped) return;
-    let valid = snapshot?.epoch === epoch
-        && JSON.stringify(snapshot?.versions) === JSON.stringify(await versions());
+    let valid = snapshot?.protocol === protocolVersion && snapshot.format === businessSnapshotFormat && snapshot.epoch === epoch
+        && JSON.stringify(snapshot.versions) === JSON.stringify(await versions());
     if (stopped) return;
     if (valid) {
-        try { await fs.access(path.resolve(config.mirror.backupDirectory, snapshot.id, "business.dump")); }
+        try { await fs.access(path.resolve(config.mirror.backupDirectory, snapshot.id, businessSnapshotFile)); }
         catch { valid = false; }
     }
     if (!valid && !stopped) await backup();
 }
 
 export function startMirrorService(): void {
-    if (stopped || started || !config.mirror.enabled || config.readOnly) return;
+    if (stopped || started || config.readOnly) return;
     if (isMirror()) {
+        if (!config.mirror.enabled) return;
         started = true;
         void synchronizeMirror();
         timers.push(setInterval(() => void synchronizeMirror(), config.mirror.intervalMs));
     } else if (config.mode === "production") {
+        if (!config.mirror.enabled && !(config.dumpDatabase.enabled && config.crons?.enabled)) return;
         started = true;
-        void primaryTick();
-        timers.push(setInterval(() => void primaryTick(), 1000));
-        backupJob = new CronJob(config.mirror.backupSchedule, () => void queuePrimaryWork(backup), null, true, "Asia/Shanghai");
-        if (config.mirror.backupOnStartup) void queuePrimaryWork(checkStartupSnapshot);
+        if (config.mirror.enabled) {
+            void primaryTick();
+            timers.push(setInterval(() => void primaryTick(), 1000));
+        }
+        const schedule = config.mirror.enabled ? config.mirror.backupSchedule : config.dumpDatabase.schedule;
+        // One scheduler and one archive pipeline, even when both backup consumers are enabled.
+        backupJob = new CronJob(schedule, () => void queuePrimaryWork(backup), null, true, "Asia/Shanghai");
+        if (config.mirror.enabled && config.mirror.backupOnStartup) void queuePrimaryWork(checkStartupSnapshot);
     }
 }
 

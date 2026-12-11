@@ -7,7 +7,8 @@ import { createServer, Server } from "http";
 import { AddressInfo } from "net";
 import sinon from "sinon";
 import { config } from "../../src/config";
-import { dumpDatabase, dumpDatabaseJob } from "../../src/cronjob/dumpDatabase";
+import { dumpDatabase } from "../../src/cronjob/dumpDatabase";
+import * as snapshots from "../../src/service/mirror/snapshots";
 import { Logger } from "../../src/utils/logger";
 
 // Process failures and S3 transport are exercised without a real bucket or database.
@@ -15,6 +16,9 @@ describe("dated PostgreSQL backups", function() {
     this.timeout(10000);
     const sandbox = sinon.createSandbox();
     const originalSettings = config.dumpDatabase;
+    const originalMode = config.mode;
+    const originalMirror = config.mirror;
+    let createSnapshot: sinon.SinonStub;
     let directory: string;
     let server: Server | undefined;
     const archive = Buffer.from("PGDMP synthetic unit-test archive");
@@ -23,7 +27,10 @@ describe("dated PostgreSQL backups", function() {
 
     beforeEach(async () => {
         directory = await fs.mkdtemp(path.join(os.tmpdir(), "bsb-dump-test-"));
-        config.dumpDatabase = { ...originalSettings, appExportPath: path.join(directory, "export with spaces"), s3Upload: { enabled: false } as any };
+        config.mode = "test";
+        config.dumpDatabase = { ...originalSettings, enabled: true, appExportPath: path.join(directory, "export with spaces"), s3Upload: { enabled: false } as any };
+        config.mirror = { ...originalMirror, enabled: true, backupDirectory: path.join(directory, "snapshots") };
+        createSnapshot = sandbox.stub(snapshots, "createSnapshot").rejects(new Error("Unexpected mirror snapshot"));
         sandbox.stub(Logger, "error");
         let ready: (value: { args: string[]; options: ExecFileOptions }) => void;
         invoked = new Promise(resolve => { ready = resolve; });
@@ -40,6 +47,8 @@ describe("dated PostgreSQL backups", function() {
     afterEach(async () => {
         sandbox.restore();
         config.dumpDatabase = originalSettings;
+        config.mode = originalMode;
+        config.mirror = originalMirror;
         if (server) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
         server = undefined;
         await fs.rm(directory, { recursive: true, force: true });
@@ -65,10 +74,10 @@ describe("dated PostgreSQL backups", function() {
 
     it("waits for pg_dump, dumps all schemas without shell commands, and streams the dated archive to S3", async () => {
         const requests = await s3();
-        config.dumpDatabase.tables = [{ name: "ignoredTableFilter" }];
         const pending = dumpDatabase();
         const { args, options } = await invoked;
         assert.ok(args.includes("--format=custom"));
+        assert.ok(args.includes("--compress=gzip:1"));
         assert.ok(args.includes("--no-publications") && args.includes("--no-subscriptions"));
         assert.ok(!args.some(arg => /--(table|schema|data-only)/.test(arg)));
         assert.ok(!options.shell);
@@ -157,12 +166,120 @@ describe("dated PostgreSQL backups", function() {
         assert.deepStrictEqual(await fs.readdir(config.dumpDatabase.appExportPath), []);
     });
 
-    it("handles scheduled failures without an unhandled rejection", async () => {
-        void dumpDatabaseJob.fireOnTick();
-        const rejected = assert.rejects(dumpDatabase(), /scheduled failure/);
+    async function prepareSnapshot(): Promise<string> {
+        config.mode = "production";
+        const snapshot = { id: "594b55ad-b25c-4781-9ee9-626cf0c56236" } as snapshots.Snapshot;
+        const snapshotDirectory = path.join(config.mirror.backupDirectory, snapshot.id);
+        await fs.mkdir(snapshotDirectory, { recursive: true });
+        const file = path.join(snapshotDirectory, "internal.dump");
+        await fs.writeFile(file, archive, { mode: 0o600 });
+        createSnapshot.resolves(snapshot);
+        return file;
+    }
+
+    it("creates an explicit standalone backup when automatic backups are disabled", async () => {
+        config.mode = "production";
+        config.mirror.enabled = false;
+        config.dumpDatabase.enabled = false;
+        const pending = dumpDatabase();
         await invoked;
-        await exitDump(new Error("scheduled failure"));
-        await rejected;
-        assert.ok((Logger.error as sinon.SinonStub).calledWithMatch(/Backup failed/));
+        await exitDump();
+        assert.deepStrictEqual(await fs.readFile(await pending), archive);
+        assert.ok(createSnapshot.notCalled);
+    });
+
+    it("coalesces mirror triggers, retains a hard link, and uploads that completed archive without pg_dump", async () => {
+        const source = await prepareSnapshot();
+        const requests = await s3();
+        let finishSnapshot: (snapshot: snapshots.Snapshot) => void;
+        const snapshot = { id: path.basename(path.dirname(source)) } as snapshots.Snapshot;
+        createSnapshot.returns(new Promise(resolve => { finishSnapshot = resolve; }));
+        const pending = dumpDatabase();
+        assert.strictEqual(dumpDatabase(), pending);
+        await assert.rejects(fs.access(config.dumpDatabase.appExportPath), { code: "ENOENT" });
+        assert.strictEqual(requests.length, 0);
+        finishSnapshot(snapshot);
+        const retained = await pending;
+        assert.ok(createSnapshot.calledOnce);
+        assert.ok((childProcess.execFile as unknown as sinon.SinonStub).notCalled);
+        assert.notStrictEqual(retained, source);
+        assert.strictEqual((await fs.stat(source)).ino, (await fs.stat(retained)).ino);
+        assert.deepStrictEqual(await fs.readFile(retained), archive);
+        assert.deepStrictEqual(await fs.readdir(config.dumpDatabase.appExportPath), [path.basename(retained)]);
+        assert.deepStrictEqual(requests.map(request => request.body), [archive]);
+        assert.ok(requests[0].key.endsWith(`/${path.basename(retained)}`));
+        await fs.rm(path.dirname(source), { recursive: true });
+        assert.deepStrictEqual(await fs.readFile(retained), archive, "mirror cleanup cannot remove the retained backup");
+    });
+
+    it("returns the mirror internal archive without dated retention or S3 when disabled", async () => {
+        const source = await prepareSnapshot();
+        const requests = await s3();
+        config.dumpDatabase.enabled = false;
+        assert.strictEqual(await dumpDatabase(), source);
+        assert.ok(createSnapshot.calledOnce);
+        assert.ok((childProcess.execFile as unknown as sinon.SinonStub).notCalled);
+        await assert.rejects(fs.access(config.dumpDatabase.appExportPath), { code: "ENOENT" });
+        assert.strictEqual(requests.length, 0);
+    });
+
+    for (const code of ["EXDEV", "ENOTSUP", "EPERM"]) {
+        it(`copies the completed mirror archive when hard linking fails with ${code}`, async () => {
+            const source = await prepareSnapshot();
+            sandbox.stub(fs, "link").rejects(Object.assign(new Error("hard link unavailable"), { code }));
+            const retained = await dumpDatabase();
+            assert.notStrictEqual((await fs.stat(source)).ino, (await fs.stat(retained)).ino);
+            await fs.rm(path.dirname(source), { recursive: true });
+            assert.deepStrictEqual(await fs.readFile(retained), archive);
+            if (process.platform !== "win32") assert.strictEqual((await fs.stat(retained)).mode & 0o777, 0o600);
+            assert.ok((childProcess.execFile as unknown as sinon.SinonStub).notCalled);
+            assert.deepStrictEqual(await fs.readdir(config.dumpDatabase.appExportPath), [path.basename(retained)]);
+        });
+    }
+
+    it("does not publish or upload a partial mirror copy and leaves the source intact", async () => {
+        const source = await prepareSnapshot();
+        const requests = await s3();
+        sandbox.stub(fs, "link").rejects(Object.assign(new Error("different device"), { code: "EXDEV" }));
+        sandbox.stub(fs, "copyFile").callsFake(async (_source, target) => {
+            await fs.writeFile(target, "partial");
+            throw new Error("copy interrupted");
+        });
+        await assert.rejects(dumpDatabase(), /copy interrupted/);
+        assert.deepStrictEqual(await fs.readdir(config.dumpDatabase.appExportPath), []);
+        assert.deepStrictEqual(await fs.readFile(source), archive);
+        assert.strictEqual(requests.length, 0);
+    });
+
+    it("keeps both completed mirror and dated archives when S3 fails", async () => {
+        const source = await prepareSnapshot();
+        await s3(403);
+        await assert.rejects(dumpDatabase(), /test denial/);
+        const files = await fs.readdir(config.dumpDatabase.appExportPath);
+        assert.strictEqual(files.length, 1);
+        assert.deepStrictEqual(await fs.readFile(path.join(config.dumpDatabase.appExportPath, files[0])), archive);
+        assert.deepStrictEqual(await fs.readFile(source), archive);
+        assert.ok((childProcess.execFile as unknown as sinon.SinonStub).notCalled);
+    });
+
+    it("rejects a skipped snapshot without exporting again and allows retry", async () => {
+        config.mode = "production";
+        createSnapshot.resolves(null);
+        await assert.rejects(dumpDatabase(), /No ready mirror snapshot/);
+        const source = await prepareSnapshot();
+        config.dumpDatabase.enabled = false;
+        assert.strictEqual(await dumpDatabase(), source);
+        assert.ok((childProcess.execFile as unknown as sinon.SinonStub).notCalled);
+    });
+
+    it("rejects missing or empty internal archives even when retention is disabled", async () => {
+        const source = await prepareSnapshot();
+        config.dumpDatabase.enabled = false;
+        await fs.writeFile(source, "");
+        await assert.rejects(dumpDatabase(), /no completed internal archive/);
+        await fs.rm(source);
+        await assert.rejects(dumpDatabase(), { code: "ENOENT" });
+        await assert.rejects(fs.access(config.dumpDatabase.appExportPath), { code: "ENOENT" });
+        assert.ok((childProcess.execFile as unknown as sinon.SinonStub).notCalled);
     });
 });

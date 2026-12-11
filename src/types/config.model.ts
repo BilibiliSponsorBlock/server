@@ -156,12 +156,12 @@ export interface PostgresConfig {
 }
 
 export interface DumpDatabase {
-    /** Legacy HTTP CSV export settings; not filters or a schedule for the full pg_dump job. */
+    /** Enable automatic standalone backups, or retain/upload dated copies of mirror snapshots. */
     enabled: boolean;
-    minTimeBetweenMs: number;
-    /** Private local directory for dated PostgreSQL archives, also used by legacy CSV exports. */
+    /** Standalone backup schedule; production mirrors use mirror.backupSchedule instead. */
+    schedule: string;
+    /** Private local directory for dated full PostgreSQL archives. */
     appExportPath: string;
-    tables: DumpDatabaseTable[];
     /** Upload the complete dated archive to S3; neither local nor remote history is expired. */
     s3Upload?: {
         enabled: boolean;
@@ -172,11 +172,6 @@ export interface DumpDatabase {
         region: string;
         path?: string;
     };
-}
-
-export interface DumpDatabaseTable {
-    name: string;
-    order?: string;
 }
 
 export interface CronJobDefault {
