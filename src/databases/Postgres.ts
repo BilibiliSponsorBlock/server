@@ -5,7 +5,7 @@ import { Client, Pool, PoolClient, QueryResult, types } from "pg";
 import fs from "fs";
 import { operationContext, qualifyOperationQuery } from "./operationContext";
 import { CustomPostgresReadOnlyConfig, CustomWritePostgresConfig } from "../types/config.model";
-import { timeoutPomise, PromiseWithState, savePromiseState, nextFulfilment } from "../utils/promise";
+import { PromiseTimeoutError } from "../utils/promise";
 
 // return numeric (pg_type oid=1700) as float
 types.setTypeParser(1700, function(val) {
@@ -187,12 +187,7 @@ export class Postgres implements IDatabase {
 
         // Convert query to use numbered parameters
         let count = 1;
-        for (let char = 0; char < query.length; char++) {
-            if (query.charAt(char) === "?") {
-                query = `${query.slice(0, char)}$${count}${query.slice(char + 1)}`;
-                count++;
-            }
-        }
+        query = query.replace(/\?/g, () => `$${count++}`);
 
         const context = operationContext.getStore();
         if (context) {
@@ -200,7 +195,7 @@ export class Postgres implements IDatabase {
             const result = await context.client.query(qualifyOperationQuery(query, this.config.schema ?? "public"), params);
             return type === "get" ? result.rows[0] : type === "all" ? result.rows : undefined;
         }
-        Logger.debug(`prepare (postgres): type: ${type}, query: ${query}`);
+        Logger.debug(() => `prepare (postgres): type: ${type}, query: ${query}`);
 
         if (this.config.postgres.maxActiveRequests && this.isReadQuery(type)
                 && this.activePostgresRequests > this.config.postgres.maxActiveRequests) {
@@ -208,42 +203,57 @@ export class Postgres implements IDatabase {
         }
 
         const start = Date.now();
-        const pendingQueries: PromiseWithState<QueryResult<any>>[] = [];
+        const pendingQueries = new Map<Pool, Promise<QueryResult<any>>>();
         let tries = 0;
         let lastPool: Pool = null;
+        let nextPool: Pool;
+        let queryResult: QueryResult<any>;
         const maxTries = () => (lastPool === this.pool
             ? this.config.postgres.maxTries : this.config.postgresReadOnly.maxTries);
         do {
-            tries++;
-
+            let timer: ReturnType<typeof setTimeout>;
+            let timedOut = false;
+            let fallbackPool: Pool;
             try {
-                this.activePostgresRequests++;
-                lastPool = this.getPool(type, options);
-
-                pendingQueries.push(savePromiseState(lastPool.query({ text: query, values: params })));
-                const currentPromises = [...pendingQueries];
-                if (options.useReplica && maxTries() - tries > 1) currentPromises.push(savePromiseState(timeoutPomise(this.config.postgresReadOnly.readTimeout)));
-                else if (this.config.postgres.timeout) currentPromises.push(savePromiseState(timeoutPomise(this.config.postgres.timeout)));
-                const queryResult = await nextFulfilment(currentPromises);
-
-                this.updateResponseTime(type, start);
-
-                this.activePostgresRequests--;
-                switch (type) {
-                    case "get": {
-                        const value = queryResult.rows[0];
-                        Logger.debug(`result (postgres): ${JSON.stringify(value)}`);
-                        return value;
-                    }
-                    case "all": {
-                        const values = queryResult.rows;
-                        Logger.debug(`result (postgres): ${JSON.stringify(values)}`);
-                        return values;
-                    }
-                    case "run": {
-                        return;
-                    }
+                lastPool = nextPool ?? this.getPool(type, options);
+                nextPool = undefined;
+                // A timeout does not cancel pg.query: keep at most one outstanding query per pool.
+                if (!pendingQueries.has(lastPool)) {
+                    tries++;
+                    const pool = lastPool;
+                    this.activePostgresRequests++;
+                    const pending = (async () => {
+                        try {
+                            return await pool.query({ text: query, values: params });
+                        } finally {
+                            this.activePostgresRequests--;
+                        }
+                    })();
+                    pendingQueries.set(pool, pending.catch((err) => {
+                        pendingQueries.delete(pool);
+                        throw err;
+                    }));
                 }
+
+                if (this.isReadQuery(type) && options.useReplica && this.poolRead && tries < maxTries()
+                        && this.activePostgresRequests < this.config.postgresReadOnly.stopRetryThreshold) {
+                    const alternative = lastPool === this.poolRead ? this.pool
+                        : this.getPool(type, { ...options, forceReplica: true });
+                    if (alternative !== lastPool && !pendingQueries.has(alternative)) fallbackPool = alternative;
+                }
+                const currentPromises = [...pendingQueries.values()];
+                const timeout = fallbackPool ? this.config.postgresReadOnly.readTimeout : this.config.postgres.timeout;
+                if (timeout) {
+                    currentPromises.push(new Promise((_, reject) => {
+                        timer = setTimeout(() => {
+                            timedOut = true;
+                            reject(new PromiseTimeoutError());
+                        }, timeout);
+                    }));
+                }
+                queryResult = await Promise.race(currentPromises);
+                this.updateResponseTime(type, start);
+                break;
             } catch (err) {
                 if (lastPool === this.pool) {
                     // Only applies if it is get or all request
@@ -257,13 +267,34 @@ export class Postgres implements IDatabase {
                 }
 
                 this.updateResponseTime(type, start, this.failedResponseTime);
-                this.activePostgresRequests--;
                 Logger.error(`prepare (postgres) try ${tries}: ${err}`);
+                if (timedOut) {
+                    // Only hedge to a different pool; an uncancelled query must never be replayed here.
+                    if (!fallbackPool) break;
+                    nextPool = fallbackPool;
+                }
+            } finally {
+                clearTimeout(timer);
             }
         } while (this.isReadQuery(type) && tries < maxTries()
             && this.activePostgresRequests < this.config.postgresReadOnly.stopRetryThreshold);
 
-        throw new Error(`prepare (postgres): ${type} ${query} failed after ${tries} tries`);
+        if (!queryResult) throw new Error(`prepare (postgres): ${type} ${query} failed after ${tries} tries`);
+        switch (type) {
+            case "get": {
+                const value = queryResult.rows[0];
+                Logger.debug(() => `result (postgres): ${JSON.stringify(value)}`);
+                return value;
+            }
+            case "all": {
+                const values = queryResult.rows;
+                Logger.debug(() => `result (postgres): ${JSON.stringify(values)}`);
+                return values;
+            }
+            case "run": {
+                return;
+            }
+        }
     }
 
     private getPool(type: string, options: QueryOption): Pool {

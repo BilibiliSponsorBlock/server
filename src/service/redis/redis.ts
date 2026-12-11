@@ -45,7 +45,10 @@ let exportClient: RedisSB = {
     setWithCache: () => Promise.resolve(null),
     setEx: () => Promise.resolve(null),
     setExWithCache: () => Promise.resolve(null),
-    del: () => Promise.resolve(null),
+    del: (...keys) => {
+        for (const key of keys) invalidateLocalKey(key);
+        return Promise.resolve(null);
+    },
     delPattern: () => Promise.resolve(null),
     increment: () => Promise.resolve(null),
     sendCommand: () => Promise.resolve(null),
@@ -70,8 +73,30 @@ let lastResponseTimeLimit = 0;
 const maxStoredTimes = 200;
 
 const activeRequestPromises: Record<string, Promise<string>> = Object.create(null);
-// Used to handle race conditions
-const resetKeys: Set<RedisCommandArgument> = new Set();
+const invalidationListeners = new Set<(key?: string) => void>();
+
+/** Notify database-load coalescing when a cached value can no longer be reused. */
+export function onCacheInvalidation(listener: (key?: string) => void): void {
+    invalidationListeners.add(listener);
+}
+
+function invalidateLocalKey(key: RedisCommandArgument): void {
+    cache?.delete(key);
+    ttlCache?.delete(key);
+    delete activeRequestPromises[String(key)];
+    for (const listener of invalidationListeners) listener(String(key));
+}
+
+function invalidatePendingCacheReads(): void {
+    for (const key of Object.keys(activeRequestPromises)) delete activeRequestPromises[key];
+    for (const listener of invalidationListeners) listener();
+}
+
+function resetLocalCache(): void {
+    cache?.clear();
+    ttlCache?.clear();
+    invalidatePendingCacheReads();
+}
 const cache = config.redis.clientCacheSize ? new LRUCache<RedisCommandArgument, string>({
     maxSize: config.redis.clientCacheSize,
     sizeCalculation: (value) => value.length,
@@ -80,7 +105,7 @@ const cache = config.redis.clientCacheSize ? new LRUCache<RedisCommandArgument, 
 }) : null;
 // Used to cache ttl data
 const ttlCache = config.redis.clientCacheSize ? new LRUCache<RedisCommandArgument, number>({
-    max: config.redis.clientCacheSize / 10 / 4, // 4 byte integer per element
+    max: Math.max(1, Math.floor(config.redis.clientCacheSize / 40)),
     ttl: 1000 * 60 * 5,
     ttlResolution: 1000
 }) : null;
@@ -123,38 +148,19 @@ if (config.redis?.enabled) {
             return activeRequestPromises[key as string];
         }
 
-        const request = exportClient.get(createKeyName(key)).then((reply) => {
+        const request = exportClient.get(createKeyName(key)).then(async (reply) => {
             if (reply === null) return null;
-
-            if (config.redis.useCompression) {
-                const decompressed = uncompress(Buffer.from(reply, "base64")).then((decompressed) => decompressed.toString("utf-8"));
-                if (cache && shouldClientCacheKey(key)) {
-                    decompressed.then((d) => {
-                        if (!resetKeys.has(key)) {
-                            cache.set(key, d);
-                        }
-
-                        resetKeys.delete(key);
-                    }).catch(Logger.error);
-                } else {
-                    resetKeys.delete(key);
-                }
-
-                return decompressed;
-            } else {
-                if (cache && shouldClientCacheKey(key)) {
-                    if (!resetKeys.has(key)) {
-                        cache.set(key, reply);
-                    }
-                }
-
-                resetKeys.delete(key);
-                return reply;
+            const value = config.redis.useCompression
+                ? (await uncompress(Buffer.from(reply, "base64"))).toString("utf-8")
+                : reply;
+            // Invalidation detaches this read. An older read must not overwrite a newer one.
+            if (activeRequestPromises[key as string] === request && cache && shouldClientCacheKey(key)) {
+                cache.set(key, value);
             }
+            return value;
         }).finally(() => {
             if (activeRequestPromises[key as string] === request) {
                 delete activeRequestPromises[key as string];
-                resetKeys.delete(key);
             }
         });
 
@@ -191,13 +197,7 @@ if (config.redis?.enabled) {
 
     const del = client.del.bind(client);
     exportClient.del = (...keys) => {
-        for (const key of keys) {
-            cache?.delete(key);
-            ttlCache?.delete(key);
-            if (activeRequestPromises[key as string] !== undefined) {
-                resetKeys.add(key);
-            }
-        }
+        for (const key of keys) invalidateLocalKey(key);
 
         if (config.redis.dragonflyMode) {
             for (const key of keys) {
@@ -214,6 +214,8 @@ if (config.redis?.enabled) {
 
     const scan = client.scan.bind(client);
     exportClient.delPattern = async (pattern) => {
+        // A pending cache fill has no Redis key for SCAN to find yet.
+        invalidatePendingCacheReads();
         const matchingKeys = new Set<RedisCommandArgument>();
         let cursor = 0;
         do {
@@ -355,7 +357,7 @@ if (config.redis?.enabled) {
         /* istanbul ignore next */
         cacheClient.on("reconnecting", () => {
             Logger.info("Redis cache client: trying to reconnect");
-            cache?.clear();
+            resetLocalCache();
 
             if (cacheClient.isOpen) void cacheClient.disconnect().catch(error => Logger.error(error));
             setTimeout(() => createCacheClient(), 1000);
@@ -363,7 +365,7 @@ if (config.redis?.enabled) {
 
         // eslint-disable-next-line @typescript-eslint/no-misused-promises
         cacheClient.on("ready", async () => {
-            cache?.clear();
+            resetLocalCache();
 
             try {
                 await setupCacheClientListener(cacheClient as RedisClientType, cache);
@@ -371,7 +373,7 @@ if (config.redis?.enabled) {
                     setupCacheClientTracking(client as RedisClientType, cacheClient as RedisClientType),
                     setupCacheClientTracking(readClient as RedisClientType, cacheClient as RedisClientType)
                 ]);
-                cache?.clear();
+                resetLocalCache();
             } catch (error) { Logger.error(error); }
         });
 
@@ -430,24 +432,17 @@ async function setupCacheClientListener(cacheClient: RedisClientType,
     }
 
     cacheClient.subscribe("__redis__:invalidate", (message) => {
-        if (message) {
-            lastInvalidationMessage = Date.now();
-
-            const keys = Buffer.isBuffer(message) ? [message.toString()] : message;
-            for (let key of keys) {
-                if (config.redis.useCompression) key = key.replace(/\.c$/, "");
-
-                if (cache.delete(key)) {
-                    lastInvalidation = Date.now();
-                }
-
-                ttlCache.delete(key);
-
-                // To tell it to not save the result of this currently running request
-                if (key && activeRequestPromises[key] !== undefined) {
-                    resetKeys.add(key);
-                }
-            }
+        lastInvalidationMessage = Date.now();
+        if (!message) {
+            resetLocalCache();
+            return;
+        }
+        const keys = Array.isArray(message) ? message : [message];
+        for (const rawKey of keys) {
+            let key = String(rawKey);
+            if (config.redis.useCompression) key = key.replace(/\.c$/, "");
+            if (cache.has(key)) lastInvalidation = Date.now();
+            invalidateLocalKey(key);
         }
     }).catch(Logger.error);
 }

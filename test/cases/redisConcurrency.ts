@@ -8,10 +8,85 @@ import { reputationKey, skipSegmentGroupsKey, skipSegmentsHashKey, skipSegmentsK
 import { Service, VideoID, VideoIDHash } from "../../src/types/segments.model";
 import { getHash } from "../../src/utils/HashCacheUtil";
 import { UserID } from "../../src/types/user.model";
+import { QueryCacher } from "../../src/utils/queryCacher";
 
 const delay = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 describe("redis concurrency and invalidation", () => {
+    it("starts a fresh Redis read after invalidation without waiting for the old read", async () => {
+        const key = `reputation.detached-${genRandom()}`;
+        let finish!: (value: string) => void;
+        const get = sinon.stub(redis, "get");
+        get.onFirstCall().returns(new Promise<string>(resolve => { finish = resolve; }));
+        get.onSecondCall().resolves("fresh");
+        try {
+            const oldRead = redis.getWithCache(key);
+            await redis.del(key);
+            assert.strictEqual(await redis.getWithCache(key), "fresh");
+            finish("stale");
+            assert.strictEqual(await oldRead, "stale");
+            assert.strictEqual(await redis.getWithCache(key), "fresh");
+            assert.strictEqual(get.callCount, 2);
+        } finally {
+            get.restore();
+            await redis.del(key);
+        }
+    });
+
+    for (const pattern of [false, true]) {
+        it(`prevents pending DB loads refilling a ${pattern ? "pattern" : "key"} invalidation`, async () => {
+            const key = `pending-db-${genRandom()}`;
+            let finish!: (value: string) => void;
+            let started!: () => void;
+            const loading = new Promise<void>(resolve => { started = resolve; });
+            const get = sinon.stub(redis, "getWithCache").resolves(null);
+            const write = sinon.stub(redis, "setExWithCache").resolves("OK");
+            const fetch = sinon.stub();
+            fetch.onFirstCall().callsFake(() => { started(); return new Promise<string>(resolve => { finish = resolve; }); });
+            fetch.onSecondCall().resolves("fresh");
+            try {
+                const oldRead = QueryCacher.get(fetch, key);
+                await loading;
+                if (pattern) await redis.delPattern(`${key}*`);
+                else await redis.del(key);
+                assert.strictEqual(await QueryCacher.get(fetch, key), "fresh");
+                finish("stale");
+                assert.strictEqual(await oldRead, "stale");
+                assert.strictEqual(fetch.callCount, 2);
+                assert.strictEqual(write.callCount, 1);
+                assert.strictEqual(write.firstCall.args[2], '"fresh"');
+            } finally {
+                get.restore();
+                write.restore();
+                QueryCacher.invalidatePendingReads();
+            }
+        });
+    }
+
+
+    it("invalidates the complete key from a string pubsub notification", async () => {
+        const key = `reputation.string-notification-${genRandom()}`;
+        const get = sinon.stub(redis, "get");
+        get.onFirstCall().resolves("old");
+        get.onSecondCall().resolves("fresh");
+        try {
+            assert.strictEqual(await redis.getWithCache(key), "old");
+            assert.strictEqual(await redis.getWithCache(key), "old");
+            assert.strictEqual(get.callCount, 1);
+            await redis.sendCommand(["PUBLISH", "__redis__:invalidate", key]);
+            let value = "old";
+            for (let attempt = 0; attempt < 100 && value === "old"; attempt++) {
+                await delay(10);
+                value = await redis.getWithCache(key);
+            }
+            assert.strictEqual(value, "fresh");
+            assert.strictEqual(get.callCount, 2);
+        } finally {
+            get.restore();
+            await redis.del(key);
+        }
+    });
+
     it("does not let an expired lock owner release a newer lock", async () => {
         const key = `lock-owner-${genRandom()}`;
         let secondLock: AcquiredLock | undefined;

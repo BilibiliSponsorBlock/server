@@ -8,12 +8,19 @@ import { Logger } from "./logger";
 
 const defaultedHashTimes = 5000;
 const cachedHashTimes = defaultedHashTimes - 1;
+const pendingHashes = new Map<string, Promise<HashedValue>>();
 
 export async function getHashCache<T extends string>(value: T, times = defaultedHashTimes): Promise<T & HashedValue> {
     if (times === defaultedHashTimes) {
         const hashKey = getHash(value, 1);
-        const result: HashedValue = await getFromRedis(hashKey);
-        return result as T & HashedValue;
+        let pending = pendingHashes.get(hashKey);
+        if (!pending) {
+            pending = Promise.resolve().then(() => getFromRedis(hashKey)).finally(() => {
+                if (pendingHashes.get(hashKey) === pending) pendingHashes.delete(hashKey);
+            });
+            pendingHashes.set(hashKey, pending);
+        }
+        return await pending as T & HashedValue;
     }
     return getHash(value, times);
 }
@@ -26,7 +33,7 @@ async function getFromRedis<T extends string>(key: HashedValue): Promise<T & Has
             const reply = await redis.get(redisKey);
 
             if (reply) {
-                Logger.debug(`Got data from redis: ${reply}`);
+                Logger.debug(() => `Hash cache hit: ${redisKey}`);
                 return reply as T & HashedValue;
             }
         } catch (err) /* istanbul ignore next */ {

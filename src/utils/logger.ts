@@ -65,8 +65,10 @@ class Logger {
     info(value: unknown, context: LogContext = {}) {
         this.log(LogLevel.INFO, value, context);
     }
+    /** Pass a producer to avoid building debug output when the level is disabled. */
     debug(value: unknown, context: LogContext = {}) {
-        this.log(LogLevel.DEBUG, value, context);
+        if (!this._settings.DEBUG) return;
+        this.log(LogLevel.DEBUG, typeof value === "function" ? value() : value, context);
     }
 
     private log(level: LogLevel, value: unknown, context: LogContext) {
