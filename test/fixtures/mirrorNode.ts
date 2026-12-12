@@ -34,12 +34,18 @@ void (async () => {
     await initDb();
     await connectionPromise;
     await initializeMirrorService();
-    createServer(() => {
+    const server = createServer(() => {
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("Fixture requires a TCP listening port");
         if (config.mode === "production") startMirrorService();
-        process.send?.({ ready: true });
+        process.send?.({ ready: true, port: address.port });
     });
     process.on("message", (message: any) => {
         void (async () => {
+            if (message.command === "ports") {
+                for (const origin of Object.keys(ports)) delete ports[origin];
+                Object.assign(ports, message.ports);
+            }
             if (message.command === "sync") await synchronizeMirror();
             if (message.command === "viewLimit") config.rateLimit.view.max = message.max;
             if (message.command === "sql") {
