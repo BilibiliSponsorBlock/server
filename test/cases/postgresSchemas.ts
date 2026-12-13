@@ -21,7 +21,7 @@ describe("PostgreSQL schema layout", () => {
             assert.strictEqual(main.schema, "public");
             assert.strictEqual(secret.schema, "private");
             assert.strictEqual(main.value, "47");
-            assert.strictEqual(secret.value, "21");
+            assert.strictEqual(secret.value, "22");
         });
         await Promise.all(queries);
     });
@@ -41,7 +41,7 @@ describe("PostgreSQL schema layout", () => {
             await client.query("INSERT INTO private.config VALUES ('version', 'duplicate')");
         }), /duplicate key/);
         assert.strictEqual(await db.prepare("get", "SELECT value FROM config WHERE key=?", [key]), undefined);
-        assert.strictEqual((await privateDB.prepare("get", "SELECT value FROM config WHERE key='version'")).value, "21");
+        assert.strictEqual((await privateDB.prepare("get", "SELECT value FROM config WHERE key='version'")).value, "22");
     });
 
     it("tracks active transactions on commit and rollback", async () => {
@@ -122,7 +122,7 @@ describe("PostgreSQL migration startup checks", function() {
         const connection = adapter();
         try {
             await connection.init(true);
-            assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "21");
+            assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "22");
         } finally { await connection.close(); }
     });
 
@@ -157,6 +157,24 @@ describe("PostgreSQL migration startup checks", function() {
         }
     });
 
+    it("upgrades a ready v21 rollup without clearing any progress or video references", async () => {
+        await fixtures.query(`SET search_path=private;${fs.readFileSync(config.privateDBSchema, "utf8")}RESET search_path;`);
+        for (let version = 16; version <= 21; version++) {
+            const sql = fs.readFileSync(`databases/_upgrade_private_${version}.sql`, "utf8");
+            await fixtures.query(`SET search_path=private;${sql}RESET search_path;`);
+        }
+        await fixtures.query(`INSERT INTO private.statistics_rollup_state VALUES (true,'[600,null]',true,12345,38);
+            INSERT INTO private.dashboard_video_refs VALUES ('retained-video')`);
+        const adapter21 = adapter(false);
+        try {
+            await adapter21.init();
+            const row = (await fixtures.query(`SELECT identity,ready,generation::int,phase,page_cursor,seed_until,
+                (SELECT video_id FROM private.dashboard_video_refs) AS video FROM private.statistics_rollup_state`)).rows[0];
+            assert.deepStrictEqual(row, { identity: "[600,null]", ready: true, generation: 38, phase: "active",
+                page_cursor: null, seed_until: null, video: "retained-video" });
+        } finally { await adapter21.close(); }
+    });
+
     it("renames legacy queue storage without discarding ciphertext during schema upgrade", async () => {
         await fixtures.query(`SET search_path=private;${fs.readFileSync(config.privateDBSchema, "utf8")}RESET search_path;`);
         for (const version of [16, 17, 18]) {
@@ -167,7 +185,7 @@ describe("PostgreSQL migration startup checks", function() {
         const connection = adapter(false);
         try {
             await connection.init();
-            assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "21");
+            assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "22");
             assert.strictEqual((await fixtures.query("SELECT payload FROM private.mirror_outbox WHERE id=$1", [id])).rows[0].payload, "legacy-ciphertext");
             assert.strictEqual((await fixtures.query("SELECT 1 FROM information_schema.columns WHERE table_schema='private' AND table_name='mirror_outbox' AND column_name='encrypted'")).rowCount, 0);
         } finally { await connection.close(); }
@@ -182,7 +200,7 @@ describe("PostgreSQL migration startup checks", function() {
             const connection = adapter(false);
             try {
                 await connection.init();
-                assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "21");
+                assert.strictEqual((await fixtures.query("SELECT value FROM private.config WHERE key='version'")).rows[0].value, "22");
                 assert.strictEqual((await fixtures.query("SELECT count(*)::int AS count FROM private.segment_daily_stats")).rows[0].count, 0);
                 assert.strictEqual((await fixtures.query("SELECT count(*)::int AS count FROM private.votes WHERE \"UUID\"='migration-vote'")).rows[0].count, 1);
                 assert.strictEqual((await fixtures.query("SELECT to_regclass('public.segment_daily_stats') AS name")).rows[0].name, null);

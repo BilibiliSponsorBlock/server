@@ -19,7 +19,8 @@ addDefaults(config, {
         backupDays: 7, logDays: 30, queueMaxBytes: 104857600, requestMaxBytes: 1048576,
     },
     statistics: { batchWriteEnabled: true, flushIntervalMs: 50, maxBatchEvents: 500, maxPendingEvents: 20000,
-        rollupEnabled: true, rollupIntervalMs: 30000, redisLeaderboardEnabled: true },
+        rollupEnabled: true, rollupIntervalMs: 30000, rollupSeedBatchSize: 2000, rollupBatchSize: 500,
+        rollupBatchDelayMs: 500, redisLeaderboardEnabled: true },
     contributionStats: { enabled: false, collectionStartedAt: null },
     port: 8080,
     createDatabaseIfNotExist: true,
@@ -184,9 +185,13 @@ if (config.mirror.requestMaxBytes < 16384) throw new Error("mirror.requestMaxByt
 for (const key of ["batchWriteEnabled", "rollupEnabled", "redisLeaderboardEnabled"] as const) {
     if (typeof config.statistics[key] !== "boolean") throw new Error(`statistics.${key} must be a boolean`);
 }
-for (const key of ["flushIntervalMs", "maxBatchEvents", "maxPendingEvents", "rollupIntervalMs"] as const) {
+for (const key of ["flushIntervalMs", "maxBatchEvents", "maxPendingEvents", "rollupIntervalMs",
+    "rollupBatchSize", "rollupSeedBatchSize", "rollupBatchDelayMs"] as const) {
     const value = config.statistics[key];
     if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647) throw new Error(`Invalid statistics.${key}`);
+}
+if (config.statistics.rollupSeedBatchSize > 10000 || config.statistics.rollupBatchSize > 2000) {
+    throw new Error("Invalid statistics rollup batch capacity");
 }
 if (config.statistics.maxBatchEvents > 10000 || config.statistics.maxBatchEvents > config.statistics.maxPendingEvents) {
     throw new Error("Invalid statistics batch capacity");

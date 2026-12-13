@@ -30,8 +30,9 @@ function readCommunity(now: number, coverage: string): Promise<object> {
         const secret = connection;
         const visibility = dailyImpactVisibility();
         const rolled = await useRollups(connection, now);
-        const totals = (rolled && await secret.prepare("get", `SELECT community_skips AS skips,community_saved_ms AS "savedMs",contributors
-            FROM private.dashboard_daily_stats WHERE stat_date=?`,[today])) || await secret.prepare("get", `SELECT COALESCE(SUM("skip_count"),0) AS "skips",
+        const totals = rolled ? (await secret.prepare("get", `SELECT community_skips AS skips,community_saved_ms AS "savedMs",contributors
+            FROM private.dashboard_daily_stats WHERE stat_date=?`,[today])) ?? { skips: 0, savedMs: 0, contributors: 0 }
+            : await secret.prepare("get", `SELECT COALESCE(SUM("skip_count"),0) AS "skips",
             COALESCE(SUM("saved_ms"),0) AS "savedMs", COUNT(DISTINCT CASE WHEN ${publicContributor('"contributor_public_id"')} THEN "contributor_public_id" END) AS "contributors"
             FROM private."segment_daily_stats" WHERE "stat_date" = ? AND "service" = 'YouTube'
             AND "action_type" = 'skip' AND "skip_count" > 0 AND ${visibility.predicate}`, [today, ...visibility.params]);

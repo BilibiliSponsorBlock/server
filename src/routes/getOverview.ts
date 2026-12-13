@@ -9,7 +9,7 @@ export async function getOverview(_req: Request, res: Response): Promise<Respons
     setContributionCacheHeaders(res);
     if (isMirror()) return proxyPanel(res, "overview");
     try {
-        const result = await getWebStatistics();
+        const result = await getWebStatistics(true);
         setContributionCacheHeaders(res, (result.expiresAt - Date.now()) / 1000);
         return res.send(result.snapshot.overview);
     } catch (error) {

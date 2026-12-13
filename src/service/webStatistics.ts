@@ -1,4 +1,4 @@
-import { useRollups } from "./statistics/rollups";
+import { RollupPending, rollupsEnabled, useRollups } from "./statistics/rollups";
 import { config } from "../config";
 import { db } from "../databases/databases";
 import { QueryExecutor, withTransaction } from "../databases/transaction";
@@ -46,6 +46,7 @@ interface CachedSnapshot {
 }
 interface AggregateRow {
     kind: number;
+    contributors?: number;
     userID: string;
     userName: string | null;
     category: string;
@@ -56,10 +57,14 @@ interface AggregateRow {
     savedMs: string | number;
 }
 
-// Both endpoints share admission, cooldown and a bounded last-good snapshot, even without Redis.
-let completed: CachedSnapshot | undefined;
-let pending: { identity: string; generation: number; promise: Promise<CachedSnapshot> } | undefined;
-let retryAt = 0;
+// The small public overview must not wait on a cold full leaderboard or share its failure cooldown.
+interface SnapshotCache {
+    completed?: CachedSnapshot;
+    pending?: { identity: string; generation: number; promise: Promise<CachedSnapshot> };
+    retryAt: number;
+}
+const fullCache: SnapshotCache = { retryAt: 0 };
+const overviewCache: SnapshotCache = { retryAt: 0 };
 let generation = 0;
 
 export class WebStatisticsUnavailable extends Error {
@@ -74,7 +79,7 @@ export class WebStatisticsUnavailable extends Error {
 
 export function invalidateWebStatistics(): void {
     generation++;
-    completed = undefined;
+    fullCache.completed = overviewCache.completed = undefined;
     // Keep admission occupied until the actual query settles. Invalidation is not cancellation.
 }
 
@@ -84,7 +89,7 @@ function number(value: string | number): number {
     return result;
 }
 
-function readSnapshot(now: number, startedAt: string | null, cap: number): Promise<Snapshot> {
+function readSnapshot(now: number, startedAt: string | null, cap: number, overviewOnly: boolean): Promise<Snapshot> {
     const today = contributionDate(now);
     const todayStart = Date.parse(`${today}T00:00:00+08:00`);
     const first = todayStart - 13 * DAY;
@@ -100,7 +105,17 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
         // kind: 7 = total, 6 = per date, 5 = per category, 3 = per contributor,
         // 1 = per contributor and category.
         const rolled = await useRollups(connection, now);
-        const rows: AggregateRow[] = rolled ? await connection.prepare("all", `WITH aggregates AS (
+        const compact = rolled && overviewOnly;
+        const rows: AggregateRow[] = compact ? await connection.prepare("all", `
+            SELECT 7 AS kind,NULL::text AS category,NULL::text AS date,coalesce(sum(submissions),0) AS segments,
+                (SELECT count(*) FROM private.dashboard_video_refs) AS videos,
+                coalesce(sum(skips),0) AS skips,coalesce(sum(saved_ms),0) AS "savedMs",
+                (SELECT count(*) FROM (SELECT DISTINCT user_id FROM private.contributor_totals) AS owners
+                    WHERE length(user_id)=64 AND user_id COLLATE "C" !~ '[^a-f0-9]') AS contributors
+            FROM private.dashboard_category_stats
+            UNION ALL SELECT 5,category,NULL,submissions,0,0,0,NULL FROM private.dashboard_category_stats
+            UNION ALL SELECT 6,NULL,stat_date::text,submissions,0,0,0,NULL FROM private.dashboard_daily_stats
+                WHERE stat_date BETWEEN ? AND ?`, [contributionDate(first),today]) : rolled ? await connection.prepare("all", `WITH aggregates AS (
             SELECT 7 AS kind,NULL::text AS "userID",NULL::text AS category,NULL::text AS date,
                 coalesce(sum(submissions),0) AS segments,(SELECT count(*) FROM private.dashboard_video_refs) AS videos,
                 coalesce(sum(skips),0) AS skips,coalesce(sum(saved_ms),0) AS "savedMs" FROM private.dashboard_category_stats
@@ -194,7 +209,7 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
         return {
             overview: {
                 apiVersion: 1, generatedAt: new Date(now).toISOString(),
-                totals: { contributors: contributors.length, segments: number(total.segments), videos: number(total.videos),
+                totals: { contributors: compact ? number(total.contributors) : contributors.length, segments: number(total.segments), videos: number(total.videos),
                     skips: number(total.skips), savedMs: number(total.savedMs) },
                 collection: { enabled: startedAt !== null, startedAt },
                 history,
@@ -221,30 +236,32 @@ function statisticsSettings() {
     return { startedAt, cap, identity: `${startedAt === null ? "disabled" : Date.parse(startedAt)}.${cap}.${config.readOnly}` };
 }
 
-/** One refresh and bounded last-good snapshot shared by all routes, sorts, pages and windows. */
-export async function getWebStatistics(): Promise<CachedSnapshot> {
+/** Reuse the legacy shared snapshot when explicit raw-source reads are enabled. */
+export async function getWebStatistics(overview = false): Promise<CachedSnapshot> {
+    const overviewOnly = overview && rollupsEnabled();
+    const cache = overviewOnly ? overviewCache : fullCache;
     const readGeneration = generation;
     const now = Date.now();
     const { startedAt, cap, identity } = statisticsSettings();
     const isCurrent = () => readGeneration === generation && statisticsSettings().identity === identity;
-    const lastGood = () => isCurrent() && completed?.identity === identity && completed.staleUntil > Date.now()
-        ? completed : undefined;
+    const lastGood = () => isCurrent() && cache.completed?.identity === identity && cache.completed.staleUntil > Date.now()
+        ? cache.completed : undefined;
     const cached = lastGood();
     if (cached && cached.expiresAt > now) return cached;
-    if (retryAt > now) {
+    if (cache.retryAt > now) {
         if (cached) return cached;
-        throw new WebStatisticsUnavailable(retryAt);
+        throw new WebStatisticsUnavailable(cache.retryAt);
     }
-    if (pending && (pending.generation !== readGeneration || pending.identity !== identity)) {
+    if (cache.pending && (cache.pending.generation !== readGeneration || cache.pending.identity !== identity)) {
         if (cached) return cached;
         throw new WebStatisticsUnavailable(now + 1000);
     }
-    if (!pending) {
+    if (!cache.pending) {
         const expiresAt = (Math.floor(now / WINDOW) + 1) * WINDOW;
-        const key = `web.stats.v3.YouTube.${Math.floor(now / WINDOW)}.${identity}`;
+        const key = `web.stats.${overviewOnly ? "overview.v1" : "v3"}.YouTube.${Math.floor(now / WINDOW)}.${identity}`;
         const task = { identity, generation: readGeneration, promise: undefined as Promise<CachedSnapshot> };
         // Register before any asynchronous work, and retain this slot through invalidation.
-        pending = task;
+        cache.pending = task;
         task.promise = Promise.resolve().then(async () => {
             const snapshot = await QueryCacher.get(async () => {
                 if (!isCurrent()) throw new WebStatisticsUnavailable(Date.now() + 1000);
@@ -252,7 +269,7 @@ export async function getWebStatistics(): Promise<CachedSnapshot> {
                 if (pool.idle === 0 && pool.total >= (config.postgres.max || 10)) {
                     throw new Error("web_stats_busy");
                 }
-                const result = await readSnapshot(now, startedAt, cap);
+                const result = await readSnapshot(now, startedAt, cap, overviewOnly);
                 // Do not return obsolete DB data to QueryCacher for a Redis write.
                 if (!isCurrent()) throw new WebStatisticsUnavailable(Date.now() + 1000);
                 return result;
@@ -278,24 +295,28 @@ export async function getWebStatistics(): Promise<CachedSnapshot> {
             for (const [category, list] of Object.entries(snapshot.categoryContributors ?? {})) {
                 categoryRankings[category] = rank(list);
             }
-            completed = { identity, expiresAt: (Math.floor(generatedAt / WINDOW) + 1) * WINDOW, staleUntil,
+            cache.completed = { identity, expiresAt: (Math.floor(generatedAt / WINDOW) + 1) * WINDOW, staleUntil,
                 snapshot, rankings: rank(snapshot.contributors), categoryRankings };
-            retryAt = 0;
-            return completed;
+            cache.retryAt = 0;
+            return cache.completed;
         }).catch(error => {
             if (error instanceof WebStatisticsUnavailable) throw error;
-            retryAt = Date.now() + FAILURE_COOLDOWN;
+            if (error instanceof RollupPending) {
+                cache.retryAt = Date.now() + 5000;
+                throw new WebStatisticsUnavailable(cache.retryAt);
+            }
+            cache.retryAt = Date.now() + FAILURE_COOLDOWN;
             Logger.warn("Web statistics refresh failed; retrying after cooldown", {
                 reason: (error instanceof Error ? error.message : String(error)).slice(0, 200),
                 retryAfterSeconds: FAILURE_COOLDOWN / 1000,
             });
-            throw new WebStatisticsUnavailable(retryAt);
+            throw new WebStatisticsUnavailable(cache.retryAt);
         }).finally(() => {
-            if (pending === task) pending = undefined;
+            if (cache.pending === task) cache.pending = undefined;
         });
     }
     try {
-        const result = await pending.promise;
+        const result = await cache.pending.promise;
         if (!isCurrent() || result.staleUntil <= Date.now()) throw new WebStatisticsUnavailable(Date.now() + 1000);
         return result;
     } catch (error) {

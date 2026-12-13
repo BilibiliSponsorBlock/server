@@ -3,8 +3,9 @@ import { randomUUID } from "crypto";
 import { config } from "../../src/config";
 import { db } from "../../src/databases/databases";
 import { withTransaction } from "../../src/databases/transaction";
-import { configureRollups, refreshRollups, useRollups } from "../../src/service/statistics/rollups";
+import { configureRollups, refreshRollups, retryDelay, RollupPending, useRollups } from "../../src/service/statistics/rollups";
 import { writeViewBatch } from "../../src/service/segment/segmentDailyStats";
+import { getWebStatistics, invalidateWebStatistics } from "../../src/service/webStatistics";
 import { getHash } from "../../src/utils/HashCacheUtil";
 
 // Runs only inside the project's isolated bsb_test_* PostgreSQL harness.
@@ -18,7 +19,7 @@ describe("primary dashboard and contributor rollups", function() {
     const now = Date.now();
     const today = new Date(now + 8*3600000).toISOString().slice(0,10);
     const refresh = async () => {
-        for (let attempt = 0; attempt < 50; attempt++) if (!await refreshRollups(now)) return;
+        for (let attempt = 0; attempt < 500; attempt++) if (!await refreshRollups(now)) return;
         throw new Error("Rollup backlog did not drain");
     };
     const daily = () => db.prepare("get", `SELECT * FROM private.contributor_daily_stats WHERE user_id=? AND stat_date=?`, [owner,today]);
@@ -79,5 +80,63 @@ describe("primary dashboard and contributor rollups", function() {
         await db.prepare("run", `DELETE FROM public."sponsorTimes" WHERE "UUID"=?`, [uuid]);
         await refresh();
         assert.strictEqual(await read(),before);
+    });
+    it("resumes after a failed video page, keeps intervening writes and never serves a partial overview", async () => {
+        const size = config.statistics.rollupSeedBatchSize;
+        const ids = [randomUUID(), randomUUID(), randomUUID()];
+        const state = () => db.prepare("get", `SELECT phase,page_cursor,generation,ready,
+            (SELECT count(*) FROM private.dashboard_video_refs) AS refs FROM private.statistics_rollup_state`);
+        try {
+            await db.prepare("run", `INSERT INTO public."sponsorTimes" ("UUID","userID","videoID","startTime","endTime",votes,locked,
+                "timeSubmitted",views,category,"actionType",service,hidden,"shadowHidden")
+                SELECT id,?,CASE WHEN id=? THEN ? ELSE ? END,1,3,1,0,?,0,'sponsor','skip','YouTube',0,0
+                FROM unnest(?::text[]) AS rows(id)`, [owner,ids[0],ids[0],ids[1],now,ids]);
+            await db.prepare("run", "UPDATE private.statistics_rollup_state SET identity='' WHERE id");
+            assert.strictEqual(await refreshRollups(now),true);
+            assert.strictEqual((await state()).phase,"owners");
+            await assert.rejects(withTransaction(c => useRollups(c,now)),RollupPending);
+            for (let n=0; n<200 && (await state()).phase === "owners"; n++) await refreshRollups(now);
+            assert.strictEqual((await state()).phase,"videos");
+            config.statistics.rollupSeedBatchSize = 1;
+            await refreshRollups(now);
+            const saved = await state();
+            assert(saved.page_cursor && !saved.ready);
+            // Raise after the INSERT but before the cursor can commit. Both must roll back.
+            await db.prepare("run", `CREATE FUNCTION private.fail_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'checkpoint interrupted'; END $$;
+                CREATE TRIGGER fail_checkpoint BEFORE UPDATE ON private.statistics_rollup_state
+                FOR EACH ROW EXECUTE FUNCTION private.fail_checkpoint()`);
+            try { await assert.rejects(refreshRollups(now), /checkpoint interrupted/); }
+            finally {
+                await db.prepare("run", `DROP TRIGGER fail_checkpoint ON private.statistics_rollup_state;
+                    DROP FUNCTION private.fail_checkpoint()`);
+            }
+            await configureRollups();
+            assert.deepStrictEqual(await state(),saved);
+            await refreshRollups(now);
+            assert.notStrictEqual((await state()).page_cursor,saved.page_cursor);
+            config.statistics.rollupSeedBatchSize = size;
+            await withTransaction(c => writeViewBatch(c,[{ uuid: ids[0], receivedAt: now }]));
+            await refresh();
+            assert.strictEqual((await state()).phase,"active");
+            assert.strictEqual((await db.prepare("get", `SELECT count(*) AS n FROM private.dashboard_video_refs
+                WHERE video_id=ANY(?::text[])`,[ids])).n,2);
+            assert.strictEqual((await db.prepare("get", "SELECT sum(skips) AS n FROM private.contributor_totals WHERE user_id=?",[owner])).n,1);
+            await assert.rejects(withTransaction(c => useRollups(c,now+300001)),RollupPending);
+            invalidateWebStatistics();
+            const overview = await getWebStatistics(true);
+            const full = await getWebStatistics();
+            assert.strictEqual(overview.snapshot.contributors.length,0);
+            assert.deepStrictEqual(overview.snapshot.overview.totals,full.snapshot.overview.totals);
+            assert.deepStrictEqual(overview.snapshot.overview.history,full.snapshot.overview.history);
+        } finally {
+            config.statistics.rollupSeedBatchSize = size;
+            invalidateWebStatistics();
+            await db.prepare("run", `DELETE FROM public."sponsorTimes" WHERE "UUID"=ANY(?::text[])`, [ids]);
+            await db.prepare("run", "DELETE FROM private.segment_daily_stats WHERE segment_uuid=ANY(?::text[])",[ids]);
+        }
+    });
+    it("backs off repeated worker failures without retrying faster than the regular interval", () => {
+        assert.deepStrictEqual([1,2,3,4,5,6,100].map(retryDelay), [30000,60000,120000,240000,480000,900000,900000]);
     });
 });
