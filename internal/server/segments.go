@@ -218,14 +218,17 @@ func (q *request) readSegments() result {
 			order = append(order, g)
 		}
 		buckets[g] = append(buckets[g], s)
-		owners[str(s, "userID")] = true
+	}
+	grouped := make([][]*segmentGroup, len(order))
+	for i, g := range order {
+		grouped[i] = groupSegments(buckets[g], owners)
 	}
 	rep := q.reputations(owners)
 	out := []M{}
 	byID := map[string][]M{}
 	ids := []string{}
-	for _, g := range order {
-		for _, s := range choose(buckets[g], rep) {
+	for i, g := range order {
+		for _, s := range choose(grouped[i], rep) {
 			if len(cats) > 0 && !slices.Contains(cats, str(s, "category")) || !slices.Contains(acts, str(s, "actionType")) {
 				continue
 			}
@@ -250,13 +253,17 @@ func (q *request) readSegments() result {
 	}
 	return q.etag(encode(out))
 }
-func choose(items []M, rep map[string]float64) []M {
-	type set struct {
-		members    []M
-		locked     bool
-		votes, rep float64
-	}
-	groups := []*set{}
+
+type segmentGroup struct {
+	members    []M
+	locked     bool
+	votes, rep float64
+}
+
+// Only competing segments need current author scores. The response does not
+// include reputation, and unrelated CIDs and videos never compete.
+func groupSegments(items []M, owners map[string]bool) []*segmentGroup {
+	groups := []*segmentGroup{}
 	first := 0
 	cursor := -1.0
 	for _, s := range items {
@@ -265,7 +272,7 @@ func choose(items []M, rep map[string]float64) []M {
 			first = len(groups)
 		}
 		cursor = max(cursor, b)
-		var selected *set
+		var selected *segmentGroup
 		for _, g := range groups[first:] {
 			for _, other := range g.members {
 				if other["category"] != s["category"] {
@@ -286,28 +293,52 @@ func choose(items []M, rep map[string]float64) []M {
 			}
 		}
 		if selected == nil {
-			selected = &set{}
+			selected = &segmentGroup{}
 			groups = append(groups, selected)
 		}
-		r := num(s["reputation"])
-		if current := rep[str(s, "userID")]; current != 0 {
-			r = min(r, current)
-		}
-		s["reputation"] = r
 		selected.members = append(selected.members, s)
 		selected.votes += num(s["votes"])
-		selected.rep += r
 		selected.locked = selected.locked || num(s["locked"]) != 0
 	}
+	var full, poi int
 	for _, g := range groups {
+		for _, s := range g.members {
+			if s["actionType"] == "full" {
+				full++
+			}
+			if s["actionType"] == "poi" {
+				poi++
+			}
+		}
+	}
+	for _, g := range groups {
+		for _, s := range g.members {
+			if len(g.members) > 1 || full > 1 && s["actionType"] == "full" || poi > 1 && s["actionType"] == "poi" {
+				owners[str(s, "userID")] = true
+			}
+		}
+	}
+	return groups
+}
+
+func choose(groups []*segmentGroup, rep map[string]float64) []M {
+	for _, g := range groups {
+		for _, s := range g.members {
+			r := num(s["reputation"])
+			if current := rep[str(s, "userID")]; current != 0 {
+				r = min(r, current)
+			}
+			s["reputation"] = r
+			g.rep += r
+		}
 		if g.locked {
 			g.members = slices.DeleteFunc(g.members, func(s M) bool { return num(s["locked"]) == 0 })
 		}
 		g.rep /= float64(len(g.members))
 	}
 	for _, kind := range []string{"full", "poi"} {
-		var best *set
-		other := []*set{}
+		var best *segmentGroup
+		other := []*segmentGroup{}
 		for _, g := range groups {
 			if str(g.members[0], "actionType") != kind {
 				other = append(other, g)

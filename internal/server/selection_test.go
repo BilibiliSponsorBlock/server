@@ -1,0 +1,72 @@
+package server
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCompetitiveOwners(t *testing.T) {
+	segment := func(id, category, action string, start, end int) M {
+		return M{"startTime": start, "endTime": end, "userID": id, "category": category, "actionType": action, "votes": 1, "reputation": 3}
+	}
+	a := segment("a", "sponsor", "skip", 1, 4)
+	b := segment("b", "sponsor", "skip", 5, 8)
+	c := segment("c", "intro", "skip", 5, 8)
+	d := segment("d", "sponsor", "skip", 5, 9)
+	full := segment("f", "sponsor", "full", 0, 0)
+	other := segment("g", "selfpromo", "full", 0, 0)
+	poi := segment("p", "poi_highlight", "poi", 1, 1)
+	owners := map[string]bool{}
+	groupSegments([]M{full, poi, a, b, c}, owners)
+	if len(owners) != 0 {
+		t.Fatal("independent segments triggered author lookups", owners)
+	}
+	groups := groupSegments([]M{full, other, poi, a, b, c, d}, owners)
+	if len(owners) != 4 || !owners["b"] || !owners["d"] || !owners["f"] || !owners["g"] {
+		t.Fatal(owners)
+	}
+	picked := choose(groups, map[string]float64{"b": -2, "f": -1})
+	if len(picked) != 5 {
+		t.Fatal(picked)
+	}
+	for _, v := range picked {
+		if v["userID"] == "b" || v["userID"] == "f" {
+			t.Fatal("ignored current score", picked)
+		}
+	}
+}
+
+func TestSelectionBudget(t *testing.T) {
+	s := fixture(t)
+	id := hash("owner", 5000)
+	seed(t, s, "selection-budget")
+	q := request{Server: s, d: s.db, ctx: s.ctx, now: time.Now().UnixMilli(), name: "skipsegments"}
+	owners := map[string]bool{id: true}
+	s.selectingReputation.Store(true)
+	if got := q.reputations(owners); len(got) != 0 {
+		t.Fatal("joined concurrent database work", got)
+	}
+	s.selectingReputation.Store(false)
+	lock, err := s.db.BeginTx(s.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	exec(s.ctx, lock, `LOCK TABLE "sponsorTimes" IN ACCESS EXCLUSIVE MODE`)
+	start := time.Now()
+	got := q.reputations(owners)
+	if len(got) != 0 || time.Since(start) > 2*time.Second || s.reputationRetryAt.Load() <= time.Now().UnixMilli() || s.selectingReputation.Load() {
+		t.Fatal("optional query did not back off")
+	}
+	if v, _ := s.cache.get("go:rep:" + id); v != nil {
+		t.Fatal("cached a failed lookup")
+	}
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	s.reputationRetryAt.Store(0)
+	q.reputations(owners)
+	if v, _ := s.cache.get("go:rep:" + id); v == nil {
+		t.Fatal("did not recover")
+	}
+}

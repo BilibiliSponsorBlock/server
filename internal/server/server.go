@@ -72,6 +72,8 @@ func uuid() string {
 }
 
 type Server struct {
+	selectingReputation     atomic.Bool
+	reputationRetryAt       atomic.Int64
 	samples                 chan string
 	telemetry               telemetry
 	apiMu, diskMu           sync.Mutex

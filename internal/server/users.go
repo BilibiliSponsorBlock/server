@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -65,10 +66,40 @@ func (q *request) reputations(ids map[string]bool) map[string]float64 {
 			missing = append(missing, id)
 		}
 	}
-	if len(missing) == 0 || q.db.Stats().InUse > q.C.Postgres.HighLoadThreshold {
+	if len(missing) == 0 {
 		return out
 	}
-	for _, v := range q.all(query("reputation"), q.now-7*dayMS, q.now-45*dayMS, pq.Array(missing)) {
+	args := []any{q.now - 7*dayMS, q.now - 45*dayMS, pq.Array(missing)}
+	var metrics []M
+	if q.name == "skipsegments" {
+		// A cold cache must not let optional ranking take the entire pool.
+		// Preserve the submitted scores on contention or timeout, without
+		// caching the fallback as if it were a successful reputation lookup.
+		pool := q.db.Stats()
+		if pool.InUse >= q.C.Postgres.HighLoadThreshold || pool.InUse >= q.C.Postgres.Max-1 || q.reputationRetryAt.Load() > time.Now().UnixMilli() || !q.selectingReputation.CompareAndSwap(false, true) {
+			return out
+		}
+		defer q.selectingReputation.Store(false)
+		err := guard(func() error {
+			tx, err := q.db.BeginTx(q.ctx, &sql.TxOptions{ReadOnly: true})
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			exec(q.ctx, tx, `SET LOCAL statement_timeout='200ms'; SET LOCAL max_parallel_workers_per_gather=0; SET LOCAL jit=off`)
+			metrics = rows(q.ctx, tx, query("reputation"), args...)
+			return tx.Commit()
+		})
+		if err != nil {
+			if q.ctx.Err() == nil {
+				q.reputationRetryAt.Store(time.Now().Add(30 * time.Second).UnixMilli())
+			}
+			return out
+		}
+	} else {
+		metrics = q.all(query("reputation"), args...)
+	}
+	for _, v := range metrics {
 		out[str(v, "userID")] = reputation(v)
 	}
 	for _, id := range missing {
