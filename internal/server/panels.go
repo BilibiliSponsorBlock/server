@@ -91,7 +91,8 @@ func (q *request) panel() result {
 		st.mu.Lock()
 		retry := st.retry[q.name]
 		st.mu.Unlock()
-		if retry > q.now || q.db.Stats().InUse >= q.C.Postgres.Max {
+		pool := q.privateDB.Stats()
+		if retry > q.now || pool.InUse >= pool.MaxOpenConnections {
 			return nil
 		}
 		select {
@@ -102,7 +103,7 @@ func (q *request) panel() result {
 		}
 		var data []byte
 		e := guard(func() error {
-			tx, e := q.db.BeginTx(q.ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+			tx, e := q.privateDB.BeginTx(q.ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 			must(e)
 			defer tx.Rollback()
 			sub := *q

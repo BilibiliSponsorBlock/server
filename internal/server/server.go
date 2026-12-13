@@ -343,6 +343,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := &request{Server: s, r: r, w: w, ctx: ctx, d: s.db, query: r.URL.Query(), name: name, tail: tail, ip: ip, now: start.UnixMilli(), body: M{}}
 	defer func() {
 		if x := recover(); x != nil {
+			if r.Context().Err() != nil {
+				return
+			}
 			if f, ok := x.(dbFailure); ok {
 				slog.Error("database request failed", "route", name, "error", f.error)
 			} else {

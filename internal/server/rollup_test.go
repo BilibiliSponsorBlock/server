@@ -127,3 +127,53 @@ func TestRollupRecovery(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestBusyRollup(t *testing.T) {
+	s := fixture(t)
+	s.C.Mode = "production"
+	if err := s.configureStats(); err != nil {
+		t.Fatal(err)
+	}
+	key := seed(t, s, "busy")
+	step := func(busy bool) bool {
+		t.Helper()
+		more, err := s.rollupBatch(s.ctx, time.Now().UnixMilli(), busy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return more
+	}
+	step(true)
+	if !s.stats.paused {
+		t.Fatal("backfill started while overloaded")
+	}
+	for range 15 {
+		if !step(false) {
+			break
+		}
+	}
+	if s.stats.phase != "active" {
+		t.Fatal(s.stats.phase)
+	}
+	s.db.SetMaxOpenConns(1)
+	conn, err := s.db.Conn(s.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fetch(t, s, "POST", "/api/viewedVideoSponsorTime", M{"UUID": key}, 200)
+	step(true)
+	if s.stats.paused || s.stats.lastRows == 0 {
+		t.Fatal("starved ready rollup")
+	}
+	page := parsed[M](t, fetch(t, s, "GET", "/api/overview", nil, 200))
+	if num(page["totals"].(M)["skips"]) != 1 {
+		t.Fatal(page["totals"])
+	}
+	fetch(t, s, "GET", "/api/leaderboard?limit=1", nil, 200)
+	s.C.MaxRewardTimePerSegmentInSeconds++
+	step(true)
+	if !s.stats.paused {
+		t.Fatal("rebuild started while overloaded")
+	}
+}

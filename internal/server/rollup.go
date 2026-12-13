@@ -67,11 +67,17 @@ func (s *Server) configureStats() error {
 		return tx.Commit()
 	})
 }
-func (s *Server) rollup(ctx context.Context, now int64) (more bool, err error) {
+func (s *Server) rollup(ctx context.Context, now int64) (bool, error) {
+	return s.rollupBatch(ctx, now, false)
+}
+
+// High load pauses history scans, never the small refreshes of a ready
+// dashboard. Recheck phase and identity inside the locked snapshot.
+func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bool, err error) {
 	var phase string
 	var n int64
 	err = guard(func() error {
-		tx, e := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+		tx, e := s.privateDB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 		must(e)
 		defer tx.Rollback()
 		q := request{Server: s, ctx: ctx, d: tx, now: now}
@@ -79,11 +85,18 @@ func (s *Server) rollup(ctx context.Context, now int64) (more bool, err error) {
 		if q.one(`SELECT pg_try_advisory_xact_lock(76143008) AS ok`)["ok"] != true {
 			return nil
 		}
-		state := q.one(`SELECT phase,identity,page_cursor,seed_until::text FROM private.statistics_rollup_state WHERE id`)
+		state := q.one(`SELECT phase,identity,ready,page_cursor,seed_until::text FROM private.statistics_rollup_state WHERE id`)
 		phase = str(state, "phase")
 		cursor := state["page_cursor"]
 		size := s.C.Statistics.RollupSeedBatchSize
 		id := s.C.rollupID()
+		if busy {
+			if phase != "active" || state["ready"] != true || state["identity"] != id {
+				phase = ""
+				return nil
+			}
+			q.exec(`SET LOCAL statement_timeout='8s';SET LOCAL max_parallel_workers_per_gather=0;SET LOCAL jit=off`)
+		}
 		if state["identity"] != id {
 			q.exec(`TRUNCATE private.dashboard_daily_stats,private.dashboard_category_stats,private.contributor_daily_stats,private.contributor_daily_category_stats,private.contributor_totals,private.contributor_lifetime,private.dashboard_video_refs`)
 			q.exec(`INSERT INTO private.statistics_rollup_state(id,identity,ready,phase) VALUES(true,$1,false,'owners') ON CONFLICT(id) DO UPDATE SET identity=excluded.identity,ready=false,refreshed_at=0,phase='owners',page_cursor=NULL,seed_until=NULL`, id)
@@ -142,6 +155,8 @@ func (s *Server) rollup(ctx context.Context, now int64) (more bool, err error) {
 			limit := 2000
 			if initial {
 				limit = s.C.Statistics.RollupBatchSize
+			} else if busy {
+				limit = min(64, s.C.Statistics.RollupBatchSize)
 			}
 			q.exec(query("work"))
 			q.exec(`WITH owners AS (SELECT owner_id FROM private.statistics_dirty_targets WHERE due_at<=$1 AND ($2::bigint IS NULL OR id<=$2) ORDER BY due_at,id LIMIT $3),claimed AS(DELETE FROM private.statistics_dirty_targets WHERE due_at<=$1 AND owner_id IN(SELECT owner_id FROM owners) RETURNING owner_id,video_id,usage_day,view_uuid,amount,first_use) INSERT INTO stats_work SELECT * FROM claimed`, now, state["seed_until"], limit)
@@ -193,6 +208,7 @@ func (s *Server) rollup(ctx context.Context, now int64) (more bool, err error) {
 	st := s.stats
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.paused = busy && phase == "" && err == nil
 	if err != nil {
 		st.errors++
 	} else if phase != "" {
@@ -230,14 +246,14 @@ func (s *Server) rollupWorker() {
 		if b, e := os.ReadFile("/proc/loadavg"); e == nil {
 			busy = busy || num(strings.Fields(string(b))[0]) > 1.5*float64(runtime.GOMAXPROCS(0))
 		}
+		more, e := s.rollupBatch(s.ctx, time.Now().UnixMilli(), busy)
 		s.stats.mu.Lock()
-		s.stats.paused = busy
+		paused := s.stats.paused
 		s.stats.mu.Unlock()
-		if busy {
+		if paused {
 			delay = 10 * time.Second
 			continue
 		}
-		more, e := s.rollup(s.ctx, time.Now().UnixMilli())
 		delay = time.Duration(s.C.Statistics.RollupIntervalMs) * time.Millisecond
 		if e != nil {
 			delay = min(15*time.Minute, max(delay, 30*time.Second)<<min(5, failures))
@@ -247,6 +263,9 @@ func (s *Server) rollupWorker() {
 			failures = 0
 			if more {
 				delay = time.Duration(s.C.Statistics.RollupBatchDelayMs) * time.Millisecond
+				if busy {
+					delay = max(delay, 5*time.Second)
+				}
 			}
 		}
 	}

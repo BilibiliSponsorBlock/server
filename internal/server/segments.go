@@ -183,7 +183,7 @@ func (q *request) readSegments() result {
 		arg = p[:4] + "%"
 		key = "go:prefix:" + p[:4]
 	}
-	data := q.cached(q.ctx, key, 300*time.Second, func() []byte {
+	data := q.cached(q.ctx, key, q.segmentTTL(p), func() []byte {
 		return encode(q.segmentRows(`SELECT "videoID",cid,"startTime","endTime",votes,locked,"UUID","userID",category,"actionType","videoDuration",reputation,"shadowHidden","hashedVideoID","timeSubmitted",description FROM public."sponsorTimes" WHERE service='YouTube' AND hidden=0 AND votes > -2 AND `+where+` ORDER BY "startTime"`, arg))
 	})
 	if string(data) == "[]" {
@@ -366,6 +366,15 @@ func choose(groups []*segmentGroup, rep map[string]float64) []M {
 	return out
 }
 func better(a, b float64) bool { return a > b || a == b && rand.IntN(2) == 0 }
+
+// Four-character hash buckets have a bounded key space and are invalidated
+// by videoKeys on each change. Keep them warm across the five-minute window.
+func (q *request) segmentTTL(prefix string) time.Duration {
+	if prefix != "" && q.redis != nil && q.C.Mode == "production" {
+		return time.Duration(min(max(1, q.C.Redis.ExpiryTime), 3600)) * time.Second
+	}
+	return 5 * time.Minute
+}
 func (q *request) labels(id, p string) result {
 	where, arg, scope := `"videoID"=$1`, id, "id:"+id
 	if p != "" {
@@ -412,7 +421,7 @@ func (q *request) labels(id, p string) result {
 	if len(p) > 4 {
 		return q.etag(load())
 	}
-	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":"+scope, 300*time.Second, load))
+	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":"+scope, q.segmentTTL(p), load))
 }
 func (q *request) portRead(id, p string) result {
 	if p != "" && (len(p) > 64 || !prefixRE.MatchString(p)) {

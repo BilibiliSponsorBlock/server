@@ -59,7 +59,7 @@ func (v *viewQueue) run(batchSize int, interval time.Duration) {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
 		e := guard(func() error {
-			tx, e := v.s.db.BeginTx(ctx, nil)
+			tx, e := v.s.privateDB.BeginTx(ctx, nil)
 			if e != nil {
 				return e
 			}

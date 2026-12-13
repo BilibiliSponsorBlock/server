@@ -82,7 +82,7 @@ func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load
 	if b != nil {
 		return b
 	}
-	v, _, _ := s.flight.Do(key+":"+strconv.FormatUint(gen, 10), func() (any, error) {
+	v, err, _ := s.flight.Do(key+":"+strconv.FormatUint(gen, 10), func() (any, error) {
 		if b, _ := s.cache.get(key); b != nil {
 			return b, nil
 		}
@@ -92,7 +92,12 @@ func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load
 				return b, nil
 			}
 		}
-		b := load()
+		// Let singleflight share database errors without wrapping them as
+		// panics and allocating a stack trace for every waiting request.
+		var b []byte
+		if err := guard(func() error { b = load(); return nil }); err != nil {
+			return nil, err
+		}
 		if b != nil {
 			s.cache.set(key, b, ttl, gen)
 			if s.redis != nil {
@@ -104,6 +109,7 @@ func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load
 		}
 		return b, nil
 	})
+	must(err)
 	return v.([]byte)
 }
 func (s *Server) identity(ctx context.Context, value string) string {

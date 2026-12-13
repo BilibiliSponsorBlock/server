@@ -69,7 +69,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json
 
 使用量默认先进入内存，每 50 毫秒或满 500 条写入一次，最多等待 20,000 条。队列满时返回 503。有效上报按 UUID 和上海日期合并，累计与每日值同事务提交，提交成功才确认。进程崩溃可能丢失未确认的队列。客户端重新上报会生成新请求，无法跨请求去重。镜像按操作 ID 处理重放，在线回执与计数同事务写入。
 
-生产汇总按 `owners → videos → drain → days → active` 推进。进度与该批数据同事务提交，重启后继续。默认每批扫描 2,000 行，初始队列每批 500 条，批间暂停 500 毫秒，正常增量间隔 30 秒。数据库或主机繁忙时暂停，失败后指数退避。查看 `/api/status` 中的 `statistics.rollups` 和 `statistics.views`。汇总未就绪时面板可能返回 503，避免触发全量扫描。启用贡献及社区统计需同时设置 `contributionStats.enabled` 与包含时区的 `collectionStartedAt`。
+生产汇总按 `owners → videos → drain → days → active` 推进。进度与该批数据同事务提交，重启后继续。默认每批扫描 2,000 行，初始队列每批 500 条，批间暂停 500 毫秒，正常增量间隔 30 秒。数据库或主机繁忙时暂停历史初始化。已就绪且统计配置匹配时，继续从独立连接池小批更新，每批先选最多 64 项，再合并这些用户的到期任务。失败后指数退避。查看 `/api/status` 中的 `statistics.rollups` 和 `statistics.views`。汇总未就绪时面板可能返回 503，避免触发全量扫描。启用贡献及社区统计需同时设置 `contributionStats.enabled` 与包含时区的 `collectionStartedAt`。
 
 ## 隔离测试
 

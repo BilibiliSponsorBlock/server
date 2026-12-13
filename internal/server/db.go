@@ -30,6 +30,8 @@ func (d Database) dsn(name string) string {
 	q.Set("sslmode", d.SSLMode)
 	q.Set("connect_timeout", strconv.Itoa(max(1, d.ConnectionTimeoutMillis/1000)))
 	q.Set("application_name", "bsb-go")
+	// Send parameterized statements in one parse/bind/execute round trip.
+	q.Set("binary_parameters", "yes")
 	q.Set("timezone", "UTC")
 	u.RawQuery = q.Encode()
 	return u.String()
