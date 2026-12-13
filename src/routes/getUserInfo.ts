@@ -12,60 +12,23 @@ import { canSubmit } from "../utils/permissions";
 import { getReputation } from "../service/reputationService";
 const maxRewardTime = config.maxRewardTimePerSegmentInSeconds;
 
-async function dbGetSubmittedSegmentSummary(userID: HashedUserID): Promise<{ minutesSaved: number, segmentCount: number }> {
-    try {
-        const countShadowHidden = await isUserBanned(userID) ? 2 : 1; // if shadowbanned, count shadowhidden as well
-        const row = await db.prepare("get",
-            `SELECT SUM(CASE WHEN "shadowHidden"=1 THEN 0 ELSE ((CASE WHEN "endTime" - "startTime" > ? THEN ? ELSE "endTime" - "startTime" END) / 60) * "views" END) as "minutesSaved",
-            count(*) as "segmentCount" FROM "sponsorTimes"
-            WHERE "userID" = ? AND "votes" > -2 AND "shadowHidden" != ?`, [maxRewardTime, maxRewardTime, userID, countShadowHidden], { useReplica: true });
-        if (row.minutesSaved != null) {
-            return {
-                minutesSaved: row.minutesSaved,
-                segmentCount: row.segmentCount,
-            };
-        } else {
-            return {
-                minutesSaved: 0,
-                segmentCount: 0,
-            };
-        }
-    } catch (err) /* istanbul ignore next */ {
-        return null;
-    }
-}
-
-async function dbGetIgnoredSegmentCount(userID: HashedUserID): Promise<number> {
-    try {
-        const row = await db.prepare("get", `SELECT COUNT(*) as "ignoredSegmentCount" FROM "sponsorTimes" WHERE "userID" = ? AND ( "votes" <= -2 OR "shadowHidden" = 1 )`, [userID], { useReplica: true });
-        return row?.ignoredSegmentCount ?? 0;
-    } catch (err) /* istanbul ignore next */ {
-        return null;
-    }
+const summaryFields = ["minutesSaved", "segmentCount", "ignoredSegmentCount", "viewCount", "ignoredViewCount"];
+async function getSegmentSummary(userID: HashedUserID, includeTotals: boolean): Promise<Record<string, number>> {
+    const excluded = includeTotals && await isUserBanned(userID) ? 2 : 1;
+    return db.prepare("get", `SELECT
+        COALESCE(SUM(CASE WHEN "shadowHidden"=1 THEN 0 ELSE (LEAST(?,"endTime"-"startTime")/60)*views END)
+            FILTER (WHERE votes > -2 AND "shadowHidden"<>?),0) AS "minutesSaved",
+        COUNT(*) FILTER (WHERE votes > -2 AND "shadowHidden"<>?) AS "segmentCount",
+        COUNT(*) FILTER (WHERE votes<=-2 OR "shadowHidden"=1) AS "ignoredSegmentCount",
+        COALESCE(SUM(views) FILTER (WHERE votes > -2 AND "shadowHidden"<>1),0) AS "viewCount",
+        COALESCE(SUM(views) FILTER (WHERE votes<=-2 OR "shadowHidden"=1),0) AS "ignoredViewCount"
+        FROM "sponsorTimes" WHERE "userID"=?`, [maxRewardTime,excluded,excluded,userID], { useReplica: true });
 }
 
 async function dbGetUsername(userID: HashedUserID) {
     try {
         const row = await db.prepare("get", `SELECT "userName" FROM "userNames" WHERE "userID" = ?`, [userID]);
         return row?.userName ?? userID;
-    } catch (err) /* istanbul ignore next */ {
-        return false;
-    }
-}
-
-async function dbGetViewsForUser(userID: HashedUserID) {
-    try {
-        const row = await db.prepare("get", `SELECT SUM("views") as "viewCount" FROM "sponsorTimes" WHERE "userID" = ? AND "votes" > -2 AND "shadowHidden" != 1`, [userID], { useReplica: true });
-        return row?.viewCount ?? 0;
-    } catch (err) /* istanbul ignore next */ {
-        return false;
-    }
-}
-
-async function dbGetIgnoredViewsForUser(userID: HashedUserID) {
-    try {
-        const row = await db.prepare("get", `SELECT SUM("views") as "ignoredViewCount" FROM "sponsorTimes" WHERE "userID" = ? AND ( "votes" <= -2 OR "shadowHidden" = 1 )`, [userID], { useReplica: true });
-        return row?.ignoredViewCount ?? 0;
     } catch (err) /* istanbul ignore next */ {
         return false;
     }
@@ -142,9 +105,6 @@ const dbGetValue = (userID: HashedUserID, property: string): Promise<string | Se
     return functionSwitch({
         userID,
         userName: () => dbGetUsername(userID),
-        ignoredSegmentCount: () => dbGetIgnoredSegmentCount(userID),
-        viewCount: () => dbGetViewsForUser(userID),
-        ignoredViewCount: () => dbGetIgnoredViewsForUser(userID),
         warnings: () => dbGetWarningsForUser(userID),
         warningReason: () => dbGetActiveWarningReasonForUser(userID),
         deArrowWarningReason: () => dbGetDeArrowWarningReasonForUser(userID),
@@ -188,15 +148,12 @@ async function getUserInfo(req: Request, res: Response): Promise<Response> {
 
     try {
         const responseObj = {} as Record<string, string | SegmentUUID | number>;
-        for (const property of paramValues) {
-            responseObj[property] = await dbGetValue(hashedUserID, property);
-        }
-
-        // add minutesSaved and segmentCount after to avoid getting overwritten
-        if (paramValues.includes("minutesSaved") || paramValues.includes("segmentCount")) {
-            const segmentsSummary = await dbGetSubmittedSegmentSummary(hashedUserID);
-            responseObj["minutesSaved"] = segmentsSummary.minutesSaved;
-            responseObj["segmentCount"] = segmentsSummary.segmentCount;
+        const fields = new Set(paramValues);
+        const totals = fields.has("minutesSaved") || fields.has("segmentCount");
+        if (totals) { fields.add("minutesSaved"); fields.add("segmentCount"); }
+        const summary = summaryFields.some(key => fields.has(key)) ? await getSegmentSummary(hashedUserID, totals) : {};
+        for (const field of fields) {
+            responseObj[field] = summaryFields.includes(field) ? summary[field] : await dbGetValue(hashedUserID, field);
         }
 
         return res.send(responseObj);

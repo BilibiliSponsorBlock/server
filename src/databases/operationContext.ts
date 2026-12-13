@@ -7,6 +7,7 @@ export interface OperationContext {
     receivedAt: number;
     active: boolean;
     simulation?: boolean;
+    views?: { uuid: string; receivedAt: number }[];
     afterCommit: (() => Promise<unknown>)[];
 }
 

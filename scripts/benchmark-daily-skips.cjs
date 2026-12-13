@@ -1,5 +1,6 @@
 /* Local-only HTTP comparison of the original write path and daily collection.
  * Build first with npm run tsc. Use an isolated PostgreSQL container; never production.
+ * BENCH_QUICK=1 runs 20 requests per concurrent client and a ten-second fixed-rate pair.
  * BENCH_PG_PORT defaults to 55436. Outputs JSON under working/load-review.
  */
 const fs = require('node:fs');
@@ -17,11 +18,13 @@ config.postgresReadOnly.enabled = false;
 config.redis.enabled = false;
 const {db,privateDB,initDb} = require('../dist/src/databases/databases');
 const {viewedVideoSponsorTime} = require('../dist/src/routes/viewedVideoSponsorTime');
+const {viewBuffer} = require('../dist/src/service/segment/segmentDailyStats');
 const express = require('express');
 const records = [];
 const out = 'working/load-review';
 fs.mkdirSync(out,{recursive:true});
 const segmentCount = 450000;
+const quick = process.env.BENCH_QUICK === '1';
 const requests = Number(process.env.BENCH_REQUESTS || 2000);
 const repetitions = Number(process.env.BENCH_REPETITIONS || 3);
 let server,agent,sql;
@@ -49,6 +52,9 @@ async function snapshot(ids) {
 }
 async function run(mode,shape,concurrency,rep,count=requests,warmup=false,offeredRps=0) {
  const ids=Array.from({length:shape==='hot'?1:1000},(_,i)=>uuid(i+1));
+ config.statistics.batchWriteEnabled = mode==='daily';
+ const batchesBefore=viewBuffer.stats.batches;
+ const cpuBefore=process.cpuUsage();
  const before=await snapshot(ids);
  const walBefore=(await sql.query('SELECT pg_current_wal_insert_lsn() AS lsn')).rows[0].lsn;
  const expected=new Map(),times=[],errors=[];let next=0;
@@ -66,9 +72,9 @@ async function run(mode,shape,concurrency,rep,count=requests,warmup=false,offere
  const walBytes=Number((await sql.query('SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1) AS bytes',[walBefore])).rows[0].bytes);
  const after=await snapshot(ids);let mismatches=0;
  for(const id of ids){const n=expected.get(id)||0;const b=before.d.get(id)||[0,0],a=after.d.get(id)||[0,0];
-  if(after.v.get(id)-before.v.get(id)!==n || a[0]-b[0] !== (mode==='daily'?n:0) || a[1]-b[1] !== (mode==='daily'?n*60000:0))mismatches++;
+  if(after.v.get(id)-before.v.get(id)!==n || a[0]-b[0] !== (mode!=='baseline'?n:0) || a[1]-b[1] !== (mode!=='baseline'?n*60000:0))mismatches++;
  }
- const row={mode,shape,concurrency,offeredRps,rep,requests:count,seconds,rps:count/seconds,success:count-errors.length,errors:errors.length,
+ const row={mode,viewBatches:viewBuffer.stats.batches-batchesBefore,processCpuUs:process.cpuUsage(cpuBefore),shape,concurrency,offeredRps,rep,requests:count,seconds,rps:count/seconds,success:count-errors.length,errors:errors.length,
   p50:percentile(times.sort((a,b)=>a-b),.5),p95:percentile(times,.95),p99:percentile(times,.99),max:times[times.length-1],mismatches,walBytes,walBytesPerRequest:walBytes/count};
  if(!warmup){records.push(row);fs.writeFileSync(`${out}/results.json`,JSON.stringify(summary,null,2));console.log(JSON.stringify(row));}
  assert.equal(errors.length,0,'HTTP errors');assert.equal(mismatches,0,'per-segment count or saved-time mismatch');
@@ -89,15 +95,15 @@ async function main(){
  await sql.query('ANALYZE public."sponsorTimes"; ANALYZE private.segment_daily_stats');
  const app=express();app.use(express.json());
  app.post('/baseline',(req,res,next)=>db.prepare('run','UPDATE "sponsorTimes" SET views = views + 1 WHERE "UUID" = ?',[req.body.UUID]).then(()=>res.sendStatus(200),next));
- app.post('/daily',(req,res,next)=>viewedVideoSponsorTime(req,res).catch(next));
+ app.post(['/daily','/unbatched'],(req,res,next)=>viewedVideoSponsorTime(req,res).catch(next));
  app.use((err,req,res,next)=>res.status(500).send(String(err)));
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
  agent=new http.Agent({keepAlive:true,maxSockets:100});
  await run('baseline','spread',10,0,500,true);await run('daily','spread',10,0,500,true);
  for(const shape of ['spread','hot'])for(const concurrency of [1,10,50,100])for(let rep=1;rep<=repetitions;rep++){
-  for(const mode of rep%2?['baseline','daily']:['daily','baseline'])await run(mode,shape,concurrency,rep);
+  for(const mode of rep%2?['baseline','unbatched','daily']:['daily','unbatched','baseline'])await run(mode,shape,concurrency,rep,quick?Math.min(requests,concurrency*20):requests);
  }
- await run('daily','hot',100,1,6000,false,100);
+ for(const mode of ['unbatched','daily'])await run(mode,'hot',100,1,quick?1000:6000,false,100);
  summary.storage=(await sql.query(`SELECT schemaname,relname,n_live_tup,n_dead_tup,pg_table_size(relid) AS table_bytes,pg_indexes_size(relid) AS index_bytes FROM pg_stat_user_tables WHERE relname IN ('sponsorTimes','segment_daily_stats')`)).rows;
  summary.completedAt=new Date().toISOString();fs.writeFileSync(`${out}/results.json`,JSON.stringify(summary,null,2));
 }

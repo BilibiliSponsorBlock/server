@@ -316,7 +316,7 @@ describe("getSkipSegments shadow-hidden visibility", () => {
     });
 
     it("returns 500 when the segment data source fails", async () => {
-        const queryStub = ImportMock.mockFunction(SegmentCache, "getSegmentsByHash");
+        const queryStub = ImportMock.mockFunction(SegmentCache, "getSegmentsByVideoID");
         queryStub.rejects(new Error("database unavailable"));
 
         try {

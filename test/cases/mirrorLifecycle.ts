@@ -124,6 +124,9 @@ function indexFixture(runtime: typeof MirrorRuntime, events: string[]) {
     const logger = { info: sinon.spy(), warn: sinon.spy(), error: sinon.spy() };
     const startAllCrons = sinon.spy();
     loadIsolated("index.ts", {
+        "./service/segment/segmentDailyStats": { viewBuffer: { drain: sinon.stub().resolves() } },
+        "./service/mirror/operations": { forwardedViews: { drain: sinon.stub().resolves() } },
+        "./service/statistics/rollups": { configureRollups: sinon.stub().resolves(), startRollups: sinon.spy(), stopRollups: sinon.stub().resolves() },
         "./config": { config: { mode: "production", readOnly: false, cidReplacement: { enabled: false } } },
         "./databases/databases": { initDb: () => Promise.resolve() }, "./app": { createServer },
         "./utils/logger": { Logger: logger }, "./cronjob": { startAllCrons }, "./utils/getCommit": { getCommit: () => "test-commit" },

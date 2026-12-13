@@ -58,7 +58,7 @@ export async function hasVoteFromSameIP(
 ): Promise<boolean> {
     const row = await connection.prepare(
         "get",
-        `SELECT "UUID" FROM private."votes" WHERE "UUID" = ? AND "hashedIP" = ? AND "userID" != ?`,
+        `SELECT "UUID" FROM private."votes" WHERE "UUID" = ? AND "hashedIP" = ? AND "userID" != ? LIMIT 1`,
         [UUID, hashedIP, exceptUserID],
         { useReplica: false }
     );

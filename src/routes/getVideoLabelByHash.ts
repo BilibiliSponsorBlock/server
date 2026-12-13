@@ -27,7 +27,7 @@ export async function getVideoLabelsByHash(req: Request, res: Response): Promise
         videoID,
         segments: data.segments,
     }));
-    await getEtag("videoLabelHash", hashPrefix, service)
+    await getEtag("videoLabelHash", hashPrefix, service, req.originalUrl)
         .then((etag) => res.set("ETag", etag))
         .catch(/* istanbul ignore next */ (): any => null);
     setSegmentCacheHeaders(res);

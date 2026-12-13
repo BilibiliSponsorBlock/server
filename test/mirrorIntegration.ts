@@ -135,10 +135,20 @@ async function main(): Promise<void> {
     const vote = await mirrorHttp.post("/api/voteOnSponsorTime", { UUID: submittedUUID, userID: privateUser, type: 0 });
     assert.strictEqual(vote.status, 200, JSON.stringify(vote.data));
     assert.strictEqual(vote.headers["x-mirror-write-status"], "forwarded");
+    async function syncViews(expected: string) {
+        // Usage acknowledgements no longer wait for the primary's asynchronous publication tick.
+        for (let i = 0; i < 30; i++) {
+            await command(mirror, { command: "sync" });
+            const result = await command(mirror, { command: "sql", sql: `SELECT views::text FROM public."sponsorTimes" WHERE "UUID"='integration-segment'` });
+            if (result.rows[0].views === expected) return;
+            await wait(150);
+        }
+        assert.fail(`Mirror did not reach ${expected} views`);
+    }
     const response = await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" });
     assert.strictEqual(response.status, 200);
     assert.strictEqual(response.headers["x-mirror-write-status"], "forwarded");
-    await command(mirror, { command: "sync" });
+    await syncViews("1");
     const synced = await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" });
     assert.strictEqual(synced.rows[0].views, "1");
     assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT votes::text FROM public.\"sponsorTimes\" WHERE \"UUID\"=$1", params: [submittedUUID] })).rows[0].votes, "-2");
@@ -149,7 +159,7 @@ async function main(): Promise<void> {
     for (let index = 0; index < 2; index++) {
         assert.strictEqual((await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" })).status, 200);
     }
-    await command(mirror, { command: "sync" });
+    await syncViews("2");
     assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" })).rows[0].views, "2");
     await command(primary, { command: "viewLimit", max: 20 });
     assert.strictEqual((await mirrorHttp.post("/api/addUserAsVIP", {})).status, 403);
@@ -173,7 +183,7 @@ async function main(): Promise<void> {
     await command(mirror, { command: "sync" });
     assert.strictEqual((await mirrorHttp.get("/api/mirror/status")).data.error, null);
     assert.strictEqual((await mirrorHttp.post("/api/viewedVideoSponsorTime", { UUID: "integration-segment" })).status, 200);
-    await command(mirror, { command: "sync" });
+    await syncViews("3");
     assert.strictEqual((await command(mirror, { command: "sql", sql: "SELECT views::text FROM public.\"sponsorTimes\" WHERE \"UUID\"='integration-segment'" })).rows[0].views, "3");
     // Promote the mirror database to primary and verify direct writes continue working.
     await stop(primary);

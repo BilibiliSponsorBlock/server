@@ -8,11 +8,11 @@ import { mirrorPool, readState, versions } from "./database";
 import { loadIdentity, nodeID, signatureMessage, uuidPattern } from "./identity";
 import { httpsOrigin, mirrorRequest } from "./transport";
 import { isMirror, mirrorStatus } from "./status";
-import { replayOperation, validOperation } from "./operations";
+import { replayOperation, replayViews, schedulePublication, validOperation } from "./operations";
 import { protocolVersion } from "./tables";
 import { Snapshot } from "./snapshots";
 import { businessSnapshotFile, businessSnapshotFormat } from "./snapshotArtifact";
-import { publishChanges } from "./replication";
+import { readPage } from "./pages";
 import { rateLimitMiddleware } from "../../middleware/requestRateLimit";
 
 export async function dependenciesHealthy(): Promise<boolean> {
@@ -116,7 +116,7 @@ export function mirrorRouter(): Router {
         if (!uuidPattern.test(id)) return res.sendStatus(400);
         const root = path.resolve(config.mirror.backupDirectory, id);
         const manifest = JSON.parse(await fs.readFile(path.join(root, "manifest.json"), "utf8")) as Snapshot;
-        if (manifest.protocol !== protocolVersion || manifest.format !== businessSnapshotFormat) {
+        if (manifest.protocol !== protocolVersion || manifest.format !== businessSnapshotFormat || manifest.epoch !== await readState("epoch", "")) {
             return res.status(409).json({ error: "snapshot_required" });
         }
         return res.download(path.join(root, businessSnapshotFile), businessSnapshotFile);
@@ -125,32 +125,36 @@ export function mirrorRouter(): Router {
         const cursor = String(req.query.cursor ?? "0");
         const offset = Number(req.query.offset ?? 0);
         if (!cursorPattern.test(cursor) || !Number.isSafeInteger(offset) || offset < 0) return res.sendStatus(400);
-        const epoch = await readState("epoch", "");
-        const published = await readState("published", "0");
+        const state = (await mirrorPool.query(`SELECT jsonb_object_agg(key,value) AS data FROM private.mirror_state
+            WHERE key IN ('epoch','published','requiresSnapshot','logFloor')`)).rows[0].data ?? {};
+        const epoch = state.epoch ?? "";
+        const published = state.published ?? "0";
+        if (req.query.epoch !== epoch || state.requiresSnapshot || BigInt(cursor) < BigInt(state.logFloor ?? "0")) {
+            return res.status(409).json({ error: "snapshot_required" });
+        }
         const highWater = String(req.query.highWater ?? published);
         if (!cursorPattern.test(highWater) || BigInt(highWater) > BigInt(published) || BigInt(cursor) > BigInt(highWater)) return res.sendStatus(400);
-        if (req.query.epoch !== epoch || await readState("requiresSnapshot", false)
-            || BigInt(cursor) < BigInt(await readState("logFloor", "0"))) return res.status(409).json({ error: "snapshot_required" });
-        const event = (await mirrorPool.query(`SELECT sequence::text,transaction_id,payload,digest FROM private.mirror_log
-            WHERE sequence>$1 AND sequence<=$2 ORDER BY sequence LIMIT 1`, [cursor, highWater])).rows[0];
-        if (!event) return res.json({ epoch, highWater, event: null });
-        const chunk = event.payload.slice(offset, offset + Math.floor(config.mirror.requestMaxBytes / 8));
-        if (offset > event.payload.length) return res.sendStatus(400);
-        return res.json({ epoch, highWater, event: { sequence: event.sequence, transaction: event.transaction_id,
-            digest: event.digest, chunk, offset, nextOffset: offset + chunk.length,
-            complete: offset + chunk.length === event.payload.length } });
+        try {
+            return res.json({ epoch, highWater, ...await readPage(cursor, highWater, offset, config.mirror.requestMaxBytes) });
+        } catch (error) {
+            if (error instanceof RangeError) return res.sendStatus(400);
+            throw error;
+        }
     }));
     router.post("/upload", rateLimitMiddleware({ windowMs: 60000, max: 300, statusCode: 429,
         message: "Too many mirror uploads" }, undefined, "rl:mirror-upload:"), route(async (req, res) => {
         const operations = req.body?.operations;
         if (!Array.isArray(operations) || operations.length > 50) return res.sendStatus(400);
+        if (req.body.viewBatch === true && operations.length && operations.every(op => validOperation(op) && op.kind === "viewedVideoSponsorTime")) {
+            return res.json({ results: await replayViews(req.get("X-Mirror-ID"), operations) });
+        }
         const results = [];
         for (const operation of operations) {
             const result = validOperation(operation) ? await replayOperation(req.get("X-Mirror-ID"), operation) : { status: 400, body: "Invalid mirror operation" };
             results.push({ id: operation?.id, ...result });
             if (result.status >= 500 || result.status === 429) break;
         }
-        await publishChanges();
+        schedulePublication();
         return res.json({ results });
     }));
     router.post("/ack", route(async (req, res) => {

@@ -86,6 +86,7 @@ export function createServer(callback: () => void): Server {
     });
     router.use("/api/", apiCspMiddleware);
     router.use((req, res, next) => {
+        if (config.mode === "mirror" && req.get("X-BSB-Statistics-Proxy") === "1") return res.sendStatus(503);
         if (!businessReady() && !/^\/api\/(mirror|ready|status|capabilities)(\/|$)/i.test(req.path)) {
             res.status(503).json({ error: "Mirror is initializing" });
             return;

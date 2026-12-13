@@ -9,6 +9,7 @@ const mirrorTypes = { getTypeParser: (oid: number, format: string) =>
     oid === 20 || oid === 1700 ? (value: string) => value : types.getTypeParser(oid, format as "text") };
 export const mirrorPool = new Pool({
     ...config.postgres, database: config.postgres.db, max: 4, types: mirrorTypes,
+    connectionTimeoutMillis: config.postgres.connectionTimeoutMillis ?? 5000,
     options: "-c search_path=public -c timezone=UTC", application_name: "bsb-mirror",
 });
 mirrorPool.on("error", error => Logger.error(error));
@@ -48,11 +49,13 @@ export async function primaryKeys(table: string): Promise<string[]> {
 
 export async function installCapture(client: Pick<PoolClient, "query"> = mirrorPool): Promise<void> {
     for (const table of businessTables) {
-        await primaryKeys(table);
+        const args = (await primaryKeys(table)).map(key => `'${key.replace(/'/g, "''")}'`).join(",");
         await client.query(`DO $install$ BEGIN
-            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='${tableSQL(table)}'::regclass AND tgname='mirror_capture') THEN
+            IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='${tableSQL(table)}'::regclass AND tgname='mirror_capture' AND tgnargs>0) THEN
+                DROP TRIGGER IF EXISTS mirror_capture ON ${tableSQL(table)};
+                DROP TRIGGER IF EXISTS mirror_capture_truncate ON ${tableSQL(table)};
                 CREATE TRIGGER mirror_capture AFTER INSERT OR UPDATE OR DELETE ON ${tableSQL(table)}
-                    FOR EACH ROW EXECUTE FUNCTION private.mirror_capture_change();
+                    FOR EACH ROW EXECUTE FUNCTION private.mirror_capture_change(${args});
                 CREATE TRIGGER mirror_capture_truncate AFTER TRUNCATE ON ${tableSQL(table)}
                     FOR EACH STATEMENT EXECUTE FUNCTION private.mirror_capture_change();
             END IF;

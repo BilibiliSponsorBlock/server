@@ -1,3 +1,6 @@
+import { viewBuffer } from "./service/segment/segmentDailyStats";
+import { forwardedViews } from "./service/mirror/operations";
+import { configureRollups, startRollups, stopRollups } from "./service/statistics/rollups";
 import { config } from "./config";
 import { initDb } from "./databases/databases";
 import { createServer } from "./app";
@@ -24,6 +27,7 @@ async function shutdown(reason: string, exitCode: number): Promise<void> {
     if (server) {
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await Promise.all([viewBuffer.drain(true), forwardedViews.drain(true), stopRollups()]);
     await stopMirrorService().catch((error) => Logger.error(error));
     await redis.quit().catch((error) => Logger.error(error));
 
@@ -65,6 +69,7 @@ async function init() {
     // Initialize PostgreSQL schemas without starting the HTTP server.
     if (config.mode === "init-db-and-exit") process.exit(0);
     await initializeMirrorService();
+    await configureRollups();
     if (shuttingDown) return;
     if (config.mode !== "mirror" && !config.readOnly && config.cidReplacement.enabled) getCidDiskCache();
     // do not enable init-db-only mode for usage.
@@ -75,6 +80,7 @@ async function init() {
         // ignite cron job after server created
         startAllCrons();
         startMirrorService();
+        startRollups();
     }).setTimeout(15000);
 }
 

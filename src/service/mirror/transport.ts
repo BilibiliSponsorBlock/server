@@ -30,6 +30,17 @@ export class MirrorHTTPError extends Error {
     constructor(public status: number, public response: any) { super(`Mirror request failed: HTTP ${status}`); }
 }
 
+// Reuse sockets only within the currently validated origin/address pair.
+const agents = new Map<string, https.Agent>();
+function agentFor(url: URL, address: string) {
+    const key = `${url.origin}/${address}`;
+    if (!agents.has(key)) {
+        if (agents.size >= 64) agents.delete(agents.keys().next().value);
+        agents.set(key, new https.Agent({ keepAlive: true, maxSockets: 8, maxFreeSockets: 2, timeout: 30000 }));
+    }
+    return agents.get(key);
+}
+
 function requestAtAddress(
     url: URL,
     method: string,
@@ -43,7 +54,7 @@ function requestAtAddress(
         const fail = (error: unknown) => {
             reject(Object.assign(error instanceof Error ? error : new Error(String(error)), { retryable: !headersReceived }));
         };
-        const request = https.request(url, { method, headers, agent: false, rejectUnauthorized: true,
+        const request = https.request(url, { method, headers, agent: agentFor(url, address.address), rejectUnauthorized: true, family: address.family,
             lookup: (_name, _options, callback) => callback(null, address.address, address.family) }, response => {
             headersReceived = true;
             const ok = response.statusCode === 200;
@@ -66,11 +77,11 @@ function requestAtAddress(
             });
             response.on("error", fail);
             response.on("end", () => {
+                if (!ok) { reject(new MirrorHTTPError(response.statusCode ?? 500, null)); return; }
                 let result: unknown;
                 try { result = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
                 catch { fail(new Error("Invalid mirror JSON response")); return; }
-                if (!ok) reject(Object.assign(new MirrorHTTPError(response.statusCode ?? 500, result), { retryable: false }));
-                else resolve({ result, retryable: false });
+                resolve({ result, retryable: false });
             });
         });
         const deadline = setTimeout(() => request.destroy(new Error("Mirror request deadline exceeded")), download ? 3600000 : 30000);

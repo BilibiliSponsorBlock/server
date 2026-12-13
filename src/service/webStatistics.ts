@@ -1,3 +1,4 @@
+import { useRollups } from "./statistics/rollups";
 import { config } from "../config";
 import { db } from "../databases/databases";
 import { QueryExecutor, withTransaction } from "../databases/transaction";
@@ -98,7 +99,18 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
         // need another pass over eligible rows. Internal IDs still count toward totals.
         // kind: 7 = total, 6 = per date, 5 = per category, 3 = per contributor,
         // 1 = per contributor and category.
-        const rows: AggregateRow[] = await connection.prepare("all", `WITH eligible AS (
+        const rolled = await useRollups(connection, now);
+        const rows: AggregateRow[] = rolled ? await connection.prepare("all", `WITH aggregates AS (
+            SELECT 7 AS kind,NULL::text AS "userID",NULL::text AS category,NULL::text AS date,
+                coalesce(sum(submissions),0) AS segments,(SELECT count(*) FROM private.dashboard_video_refs) AS videos,
+                coalesce(sum(skips),0) AS skips,coalesce(sum(saved_ms),0) AS "savedMs" FROM private.dashboard_category_stats
+            UNION ALL SELECT 5,NULL,category,NULL,submissions,0,0,0 FROM private.dashboard_category_stats
+            UNION ALL SELECT 6,NULL,NULL,stat_date::text,submissions,0,0,0 FROM private.dashboard_daily_stats WHERE stat_date BETWEEN ? AND ?
+            UNION ALL SELECT CASE WHEN grouping(category)=1 THEN 3 ELSE 1 END,user_id,category,NULL,
+                sum(submissions),0,sum(skips),sum(saved_ms) FROM private.contributor_totals
+                WHERE user_id ~ '^[a-f0-9]{64}$' GROUP BY GROUPING SETS ((user_id),(user_id,category))
+        ) SELECT a.*,n."userName" FROM aggregates a LEFT JOIN public."userNames" n USING("userID")
+            ORDER BY a.kind,a.category,a."userID"`, [contributionDate(first),today]) : await connection.prepare("all", `WITH eligible AS (
             SELECT "userID", "category", "videoID",
                 CASE WHEN "timeSubmitted" >= ? THEN
                     to_char(to_timestamp("timeSubmitted" / 1000.0) AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')
@@ -157,7 +169,9 @@ function readSnapshot(now: number, startedAt: string | null, cap: number): Promi
             // Without a coverage ledger we cannot reconstruct the uncollected part of
             // the initial day, nor assert that an entirely absent day is a real zero.
             const firstCoveredDate = contributionDate(startMidnight + (started === startMidnight ? 0 : DAY));
-            const daily = await connection.prepare("all", `SELECT CAST(d."stat_date" AS TEXT) AS "date",
+            const daily = rolled ? await connection.prepare("all", `SELECT stat_date::text AS date,skips,saved_ms AS "savedMs"
+                FROM private.dashboard_daily_stats WHERE stat_date BETWEEN ? AND ? AND stat_date>=? AND skips IS NOT NULL`,
+            [contributionDate(first),today,firstCoveredDate]) : await connection.prepare("all", `SELECT CAST(d."stat_date" AS TEXT) AS "date",
                 COALESCE(SUM(CASE WHEN s."UUID" IS NOT NULL THEN d."skip_count" ELSE 0 END), 0) AS "skips",
                 COALESCE(SUM(CASE WHEN s."UUID" IS NOT NULL THEN d."saved_ms" ELSE 0 END), 0) AS "savedMs"
                 FROM private."segment_daily_stats" d LEFT JOIN public."sponsorTimes" s
@@ -252,7 +266,13 @@ export async function getWebStatistics(): Promise<CachedSnapshot> {
             const rank = (list: WebContributor[]): Rankings => {
                 const order = (metric: "submissions" | "skips" | "savedMs") => [...list]
                     .sort((a, b) => b[metric] - a[metric] || compareID(a.publicUserID, b.publicUserID));
-                return { submissions: order("submissions"), saved: order("savedMs"), skips: order("skips") };
+                const sorted = new Map<string, WebContributor[]>();
+                const lazy = (field: "submissions" | "skips" | "savedMs") => {
+                    if (!sorted.has(field)) sorted.set(field, order(field));
+                    return sorted.get(field);
+                };
+                return { get submissions() { return lazy("submissions"); }, get saved() { return lazy("savedMs"); },
+                    get skips() { return lazy("skips"); } };
             };
             const categoryRankings: Record<string, Rankings> = {};
             for (const [category, list] of Object.entries(snapshot.categoryContributors ?? {})) {

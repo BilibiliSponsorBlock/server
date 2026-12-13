@@ -1,10 +1,9 @@
 import { Request, Response } from "express";
 import { getEtag } from "../middleware/etag";
 import { setPrivateSegmentCacheHeaders, setSegmentCacheHeaders } from "../utils/cacheHeaders";
-import { querySegmentsByHash, SegmentQuerySpec } from "../service/segment/segmentQuery";
+import { querySegmentsByHash, querySegmentsByVideo, SegmentQuerySpec } from "../service/segment/segmentQuery";
 import { validateCid } from "../service/validate/validator";
 import { VideoID, VideoIDHash } from "../types/segments.model";
-import { getHash } from "../utils/HashCacheUtil";
 import { getIP } from "../utils/getIP";
 import { hashPrefixTester } from "../utils/hashPrefixTester";
 import { Logger } from "../utils/logger";
@@ -46,7 +45,7 @@ export async function getSkipSegments(req: Request, res: Response): Promise<Resp
 
     const videoID = req.query.videoID as VideoID;
     const cid = req.query.cid as string;
-    if (!videoID) {
+    if (typeof videoID !== "string" || !videoID) {
         return res.status(400).send("videoID not specified");
     }
     if (req.query.cid !== undefined && (!cid || !validateCid(cid).pass)) {
@@ -56,20 +55,23 @@ export async function getSkipSegments(req: Request, res: Response): Promise<Resp
     const spec = parseQuerySpec(req, res, cid);
     if (!spec) return;
 
-    const hashedVideoID = getHash(videoID, 1).substring(0, 4) as VideoIDHash;
     let queryResult;
     try {
-        queryResult = await querySegmentsByHash(hashedVideoID, spec, getIP(req));
+        queryResult = await querySegmentsByVideo(videoID, spec, getIP(req));
     } catch (error) {
         return sendQueryError(res, error);
     }
 
     const segments = queryResult.videos[videoID]?.segments;
+    if (queryResult.containsShadowHiddenSegments) {
+        setPrivateSegmentCacheHeaders(res);
+        return res.send(segments ?? []);
+    }
     if (!segments?.length) {
         return res.send([]);
     }
 
-    await getEtag("skipSegments", videoID, spec.service)
+    await getEtag("skipSegments", videoID, spec.service, req.originalUrl)
         .then((etag) => res.set("ETag", etag))
         .catch((): any => null);
     return res.send(segments);
@@ -99,7 +101,7 @@ export async function getSkipSegmentsByHash(req: Request, res: Response): Promis
     if (queryResult.containsShadowHiddenSegments) {
         setPrivateSegmentCacheHeaders(res);
     } else {
-        await getEtag("skipSegmentsHash", hashPrefix, spec.service)
+        await getEtag("skipSegmentsHash", hashPrefix, spec.service, req.originalUrl)
             .then((etag) => res.set("ETag", etag))
             .catch((): any => null);
         setSegmentCacheHeaders(res);

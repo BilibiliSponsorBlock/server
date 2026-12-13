@@ -47,7 +47,10 @@ export function getPortVideoDBByUUID(uuid: portVideoUUID): Promise<PortVideoDB[]
 }
 
 export function getPortVideoByHashPrefixCached(hashPrefix: string): Promise<PortVideoInterface[]> {
-    return QueryCacher.get(() => getPortVideoDBByHashPrefix(hashPrefix), portVideoByHashCacheKey(hashPrefix));
+    const prefix = hashPrefix.toLowerCase();
+    if (prefix.length < 3) return getPortVideoDBByHashPrefix(prefix);
+    return QueryCacher.get(() => getPortVideoDBByHashPrefix(prefix.slice(0, 3)), portVideoByHashCacheKey(prefix))
+        .then(rows => prefix.length === 3 ? rows : rows.filter(row => getHash(row.bvID, 1).startsWith(prefix)));
 }
 
 /**

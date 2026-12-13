@@ -1,3 +1,4 @@
+import { Batch } from "./statistics/batch";
 import { db } from "../databases/databases";
 import { operationContext } from "../databases/operationContext";
 import { UserID } from "../types/user.model";
@@ -15,18 +16,18 @@ interface ReputationDBResult {
     mostUpvotedInLockedVideoSum: number
 }
 
-const activeReputationRequests: Record<UserID, Promise<ReputationDBResult>> = {};
+const activeReputationRequests: Record<UserID, Promise<ReputationDBResult>> = Object.create(null);
 
-export async function getReputation(userID: UserID): Promise<number> {
-    const weekAgo = Date.now() - 1000 * 60 * 60 * 24 * 7; // 45 days ago
+async function fetchMetrics(users: UserID[]): Promise<ReputationDBResult[]> {
+    const weekAgo = Date.now() - 1000 * 60 * 60 * 24 * 7;
     const pastDate = Date.now() - 1000 * 60 * 60 * 24 * 45; // 45 days ago
     // 1596240000000 is August 1st 2020, a little after auto upvote was disabled
-    const fetchFromDB = () => db.prepare("get",
-        `SELECT COUNT(*) AS "totalSubmissions",
+    const rows: (ReputationDBResult & { userID: UserID })[] = await db.prepare("all",
+        `SELECT a."userID", COUNT(*) AS "totalSubmissions",
             SUM(CASE WHEN "votes" < 0 AND "views" > 5 THEN 1 ELSE 0 END) AS "downvotedSubmissions",
-            SUM(CASE WHEN "votes" < 0 AND "views" > 5 AND "videoID" NOT IN
-                (SELECT b."videoID" FROM "sponsorTimes" as b
-                    WHERE b."userID" = ?
+            SUM(CASE WHEN "votes" < 0 AND "views" > 5 AND NOT EXISTS
+                (SELECT 1 FROM "sponsorTimes" as b
+                    WHERE b."userID" = a."userID"
                         AND b."votes" > 0 AND b."category" = "a"."category" AND b."videoID" = "a"."videoID" LIMIT 1)
                 THEN 1 ELSE 0 END) AS "nonSelfDownvotedSubmissions",
             SUM(CASE WHEN "timeSubmitted" > 1596240000000 THEN "votes" ELSE 0 END) AS "votedSum",
@@ -43,10 +44,19 @@ export async function getReputation(userID: UserID): Promise<number> {
                         c."videoID" = "a"."videoID" AND
                         c."category" = "a"."category" LIMIT 1) )
                 THEN 1 ELSE 0 END) AS "mostUpvotedInLockedVideoSum"
-        FROM "sponsorTimes" as "a" WHERE "userID" = ? AND "actionType" != 'full'`, [userID, weekAgo, pastDate, userID], { useReplica: true }) as Promise<ReputationDBResult>;
+        FROM "sponsorTimes" as "a" WHERE "userID" = ANY(?::text[]) AND "actionType" != 'full' GROUP BY a."userID"`,
+        [weekAgo, pastDate, users], { useReplica: true });
+    const byUser = new Map(rows.map(row => [row.userID,row]));
+    return users.map(user => byUser.get(user) ?? { totalSubmissions: 0, downvotedSubmissions: 0,
+        nonSelfDownvotedSubmissions: 0, votedSum: 0, lockedSum: 0, semiOldUpvotedSubmissions: 0,
+        oldUpvotedSubmissions: 0, mostUpvotedInLockedVideoSum: 0 });
+}
 
-    if (operationContext.getStore()) return calculateReputationFromMetrics(await fetchFromDB());
-    const promise = activeReputationRequests[userID] ?? QueryCacher.get(fetchFromDB, reputationKey(userID));
+const misses = new Batch<UserID, ReputationDBResult>(1, 64, 1024, fetchMetrics);
+export async function getReputation(userID: UserID): Promise<number> {
+
+    if (operationContext.getStore()) return calculateReputationFromMetrics((await fetchMetrics([userID]))[0]);
+    const promise = activeReputationRequests[userID] ?? QueryCacher.get(() => misses.push(userID), reputationKey(userID), 900);
     activeReputationRequests[userID] = promise;
 
     try {

@@ -1,6 +1,7 @@
 import { db } from "../databases/databases";
 import { QueryExecutor } from "../databases/transaction";
-import { DBSegment, SegmentUUID, Service, VideoDuration, VideoID, VideoIDHash } from "../types/segments.model";
+import type { SegmentSearchSpec, SegmentSearchResult } from "../service/segment/segmentSearch";
+import { SortableFields, DBSegment, SegmentUUID, Service, VideoDuration, VideoID, VideoIDHash } from "../types/segments.model";
 
 export function findSegmentsByHashPrefix(hashedVideoIDPrefix: VideoIDHash, service: Service): Promise<DBSegment[]> {
     return db.prepare(
@@ -26,13 +27,29 @@ export function findSegmentsByVideoID(videoID: VideoID, service: Service): Promi
     ) as Promise<DBSegment[]>;
 }
 
-export function findSegmentsForSearch(videoID: VideoID, service: Service): Promise<DBSegment[]> {
-    return db.prepare(
-        "all",
-        `SELECT "cid", "UUID", "timeSubmitted", "startTime", "endTime", "category", "actionType", "votes", "views", "locked", "hidden", "shadowHidden", "userID", "description" FROM "sponsorTimes"
-        WHERE "videoID" = ? AND "service" = ? ORDER BY "timeSubmitted"`,
-        [videoID, service]
-    ) as Promise<DBSegment[]>;
+export async function findSegmentsForSearch(spec: SegmentSearchSpec): Promise<SegmentSearchResult | null> {
+    const filter = [`"actionType" = ANY(?::text[])`];
+    const params: unknown[] = [spec.videoID, spec.service, spec.actionTypes];
+    for (const [condition, value] of [["votes >=",spec.minVotes],["votes <=",spec.maxVotes],
+        ["views >=",spec.minViews],["views <=",spec.maxViews]] as const) {
+        if (Number.isFinite(Number(value))) { filter.push(`${condition} ?`); params.push(Number(value)); }
+    }
+    if (!spec.locked) filter.push("locked=0");
+    if (!spec.hidden) filter.push("hidden=0");
+    if (!spec.ignored) filter.push('votes > -2 AND hidden=0 AND "shadowHidden"=0');
+    if (spec.categories.length) { filter.push("category = ANY(?::text[])"); params.push(spec.categories); }
+    // Preserve the legacy default timestamp order and use it to break ties on other fields.
+    const sort = Object.values(SortableFields).includes(spec.sortBy) && spec.sortBy !== SortableFields.timeSubmitted
+        ? `"${spec.sortBy}" ${spec.sortDir === "desc" ? "DESC" : "ASC"},` : "";
+    const offset = Math.min(spec.page * spec.limit, Number.MAX_SAFE_INTEGER);
+    const result = await db.prepare("get", `WITH source AS MATERIALIZED (
+        SELECT "cid","UUID","timeSubmitted","startTime","endTime",category,"actionType",votes,views,locked,hidden,"shadowHidden","userID",description
+        FROM "sponsorTimes" WHERE "videoID"=? AND service=?
+    ), matches AS (SELECT * FROM source WHERE ${filter.join(" AND ")}),
+    page AS (SELECT * FROM matches ORDER BY ${sort}"timeSubmitted","UUID" LIMIT ? OFFSET ?)
+    SELECT EXISTS(SELECT 1 FROM source) AS present,(SELECT count(*) FROM matches) AS total,
+        COALESCE((SELECT json_agg(page) FROM page),'[]'::json) AS segments`, [...params,spec.limit,offset]);
+    return result.present ? { segments: result.segments, page: spec.page, segmentCount: result.total } : null;
 }
 
 export function isSegmentDatabaseUnderHighLoad(): boolean {

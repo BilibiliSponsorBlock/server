@@ -1,3 +1,6 @@
+import { useRollups } from "../service/statistics/rollups";
+import { proxyPanel } from "../service/statistics/proxy";
+import { isMirror } from "../service/mirror/status";
 import { isUserBanned } from "../service/checkBan";
 import { HashedUserID } from "../types/user.model";
 import { Logger } from "../utils/logger";
@@ -37,7 +40,10 @@ async function readStats(user: string, year: number, now: number, startedAt: str
         const primary = connection;
         const privateQuery = connection;
         const dateExpression = `to_char(to_timestamp("timeSubmitted" / 1000.0) AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')`;
-        const submissions = await primary.prepare(
+        const rolled = await useRollups(connection, now);
+        const submissions = rolled ? await primary.prepare("all", `SELECT stat_date::text AS date,personal_submissions AS count
+            FROM private.contributor_daily_stats WHERE user_id=? AND stat_date>=? AND stat_date<? AND personal_submissions>0 ORDER BY stat_date`,
+        [user,start,end]) : await primary.prepare(
             "all",
             `SELECT ${dateExpression} AS "date", COUNT(*) AS "count"
             FROM public."sponsorTimes" WHERE "userID" = ? AND "votes">-2 AND "shadowHidden"!=?
@@ -48,7 +54,9 @@ async function readStats(user: string, year: number, now: number, startedAt: str
         if (calendarOnly) return { apiVersion: 1, publicUserID: user, year, today,
             submissions: submissions.map((r: any) => ({ date: r.date, count: Number(r.count) })) };
         const visibility = dailyImpactVisibility(user);
-        const impact = await privateQuery.prepare(
+        const impact = rolled ? await privateQuery.prepare("all", `SELECT stat_date::text AS date,skips,saved_ms AS "savedMs"
+            FROM private.contributor_daily_stats WHERE user_id=? AND stat_date BETWEEN ? AND ? ORDER BY stat_date`,
+        [user,impactStart,today]) : await privateQuery.prepare(
             "all",
             `SELECT CAST("stat_date" AS TEXT) AS "date",
             SUM("skip_count") AS "skips", SUM("saved_ms") AS "savedMs"
@@ -57,7 +65,9 @@ async function readStats(user: string, year: number, now: number, startedAt: str
             GROUP BY "stat_date" ORDER BY "stat_date"`,
             [user, impactStart, today, ...visibility.params],
         );
-        const categories = await privateQuery.prepare(
+        const categories = rolled ? await privateQuery.prepare("all", `SELECT stat_date::text AS date,category,skips,saved_ms AS "savedMs"
+            FROM private.contributor_daily_category_stats WHERE user_id=? AND stat_date BETWEEN ? AND ? ORDER BY stat_date,category`,
+        [user,detailStart,today]) : await privateQuery.prepare(
             "all",
             `SELECT CAST("stat_date" AS TEXT) AS "date", "category",
             SUM("skip_count") AS "skips", SUM("saved_ms") AS "savedMs"
@@ -108,7 +118,8 @@ async function readStats(user: string, year: number, now: number, startedAt: str
         const topSegments = { bySkips: top("skips", "savedMs"), bySavedMs: top("savedMs", "skips") };
         const cap = Number.isFinite(config.maxRewardTimePerSegmentInSeconds) ? Math.max(0, config.maxRewardTimePerSegmentInSeconds) : 600;
         const reward = `CASE WHEN "endTime" < "startTime" THEN 0 WHEN "endTime"-"startTime">? THEN ? ELSE "endTime"-"startTime" END`;
-        const lifetimeRow = await primary.prepare("get", `SELECT COUNT(*) AS "submissions",
+        const lifetimeRow = (rolled && (await primary.prepare("get", "SELECT metrics FROM private.contributor_lifetime WHERE user_id=?", [user]))?.metrics)
+            || await primary.prepare("get", `SELECT COUNT(*) AS "submissions",
             COALESCE(SUM(CASE WHEN "actionType"='skip' AND "shadowHidden"!=1 THEN 1 ELSE 0 END),0) AS "skipSegments",
             COALESCE(SUM(CASE WHEN "actionType"='skip' AND "shadowHidden"!=1 AND "views">0 THEN 1 ELSE 0 END),0) AS "usedSegments",
             COALESCE(SUM(CASE WHEN "shadowHidden"!=1 THEN "views" ELSE 0 END),0) AS "skips",
@@ -201,7 +212,7 @@ export function contributionStatsAvailable(): boolean {
 export async function getContributionStats(req: Request, res: Response): Promise<Response> {
     setContributionCacheHeaders(res);
     const settings = config.contributionStats;
-    if (!contributionStatsAvailable()) return res.status(503).send({ error: "contribution_stats_unavailable" });
+    if (!isMirror() && !contributionStatsAvailable()) return res.status(503).send({ error: "contribution_stats_unavailable" });
     const user = req.query.publicUserID;
     const now = Date.now();
     const currentYear = Number(contributionDate(now).slice(0, 4));
@@ -218,6 +229,8 @@ export async function getContributionStats(req: Request, res: Response): Promise
         return res.status(400).send({ error: "invalid_contribution_query" });
     }
     const calendarOnly = req.query.fields === "calendar";
+    if (isMirror()) return proxyPanel(res, "contributionStats", { publicUserID: user, year: String(year),
+        ...(calendarOnly ? { fields: "calendar" } : {}) });
     const key = contributionStatsKey(user, year, Math.floor(now / (CACHE_SECONDS * 1000)), settings.collectionStartedAt) + (calendarOnly ? ".calendar" : "");
     let task = pending.get(key);
     if (task === undefined) {

@@ -4,8 +4,8 @@ The existing `GET` and `POST /api/viewedVideoSponsorTime` endpoint now records d
 skip counts alongside cumulative segment views. The extension request format is
 unchanged: send a segment UUID through the query string or POST body.
 
-This is the collection stage only. It does not collect daily active visitors,
-submissions or votes, expose a statistics API, or create contributor rollups.
+The primary aggregates usage into dashboard and contributor tables. Only changes to
+cumulative segment views are sent to mirrors. See [Statistics runtime](Statistics-Runtime.md).
 
 ## Storage
 
@@ -65,8 +65,12 @@ waits until after midnight.
 
 ## Atomicity and retries
 
-PostgreSQL updates cumulative views with `UPDATE ... RETURNING`, then upserts the
-daily row on the same primary transaction connection. A failure in either write
+The primary batches reports in memory for up to 50 ms before dispatch when idle.
+PostgreSQL locks matching UUIDs in order, updates views with `UPDATE ... RETURNING`, then
+upserts all daily groups on the same transaction connection. The batch uses segment
+metadata at database processing time and dates at receipt time. A successful counted
+report waits for commit. Once the queue reaches capacity, new reports receive 503 with
+`Retry-After`. Uncommitted reports are not durable across process crashes. A failure in either write
 rolls back both. An unknown UUID changes neither table. The source row lock and
 atomic upsert prevent lost increments under concurrent reports.
 

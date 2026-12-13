@@ -4,7 +4,7 @@ import redis from "../../src/service/redis/redis";
 import { config } from "../../src/config";
 import { genRandom } from "../utils/getRandom";
 import { getEtag } from "../../src/middleware/etag";
-import { skipSegmentsHashKey, videoLabelsHashKey, videoLabelsKey } from "../../src/service/redis/redisKeys";
+import { skipSegmentsKey, skipSegmentsHashKey, videoLabelsHashKey, videoLabelsKey } from "../../src/service/redis/redisKeys";
 import { Service, VideoID, VideoIDHash } from "../../src/types/segments.model";
 import { getHash } from "../../src/utils/HashCacheUtil";
 import sinon from "sinon";
@@ -38,7 +38,7 @@ describe("ETag cache failure fallback", () => {
 
     it("still returns an error when both Redis and the actual database query fail", async () => {
         const redisFailure = sinon.stub(redis, "getWithCache").rejects(new Error("Redis unavailable"));
-        const dbFailure = sinon.stub(SegmentRepository, "findSegmentsByHashPrefix").rejects(new Error("Database unavailable"));
+        const dbFailure = sinon.stub(SegmentRepository, "findSegmentsByVideoID").rejects(new Error("Database unavailable"));
         try {
             const response = await client.get("/api/skipSegments", { params, headers, validateStatus: () => true });
             assert.strictEqual(response.status, 500);
@@ -71,8 +71,7 @@ describe("ETag cache failure fallback", () => {
 
     it("returns 304 for the same request, then returns changed data after invalidation", async () => {
         await insert("etag-updated-segment", "1", 100, 1);
-        await client.get("/api/skipSegments", { params });
-        const etag = await getEtag("skipSegments", videoID, service);
+        const etag = (await client.get("/api/skipSegments", { params })).headers.etag;
         assert.strictEqual((await client.get("/api/skipSegments", { params, headers: { "If-None-Match": etag } })).status, 304);
         await db.prepare("run", `UPDATE "sponsorTimes" SET "votes" = 4 WHERE "UUID" = 'etag-updated-segment'`);
         await invalidateSegmentCaches({ videoID, service });
@@ -119,7 +118,7 @@ describe("304 etag validation", () => {
                 ? getHash(`${genRandom()}${hashType}`, 1).substring(0, 4)
                 : `${genRandom}${hashType}`;
             const prefix = (hashType === "skipSegments" ? getHash(hashKey, 1).substring(0, 4) : hashKey) as VideoIDHash;
-            const redisKey = hashType === "skipSegments" || hashType === "skipSegmentsHash"
+            const redisKey = hashType === "skipSegments" ? skipSegmentsKey(hashKey as VideoID, Service.YouTube) : hashType === "skipSegmentsHash"
                 ? skipSegmentsHashKey(prefix, Service.YouTube)
                 : hashType === "videoLabel"
                     ? videoLabelsKey(hashKey as VideoID, Service.YouTube)

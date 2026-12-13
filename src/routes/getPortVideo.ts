@@ -198,7 +198,7 @@ export async function getPortVideoByHash(req: Request, res: Response): Promise<R
     const hashPrefix = req.params.prefix as HashedValue;
 
     // validate parameters
-    if (!hashPrefix) {
+    if (!hashPrefix || !/^[a-f0-9]{1,64}$/i.test(hashPrefix)) {
         return res.status(400).send("无效参数");
     }
 
