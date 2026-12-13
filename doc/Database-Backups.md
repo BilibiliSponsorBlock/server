@@ -1,37 +1,16 @@
-# PostgreSQL 定时备份与 S3 上传
+# PostgreSQL 备份与加密 ZIP
 
-`src/cronjob/dumpDatabase.ts` 是自动备份、手动备份和镜像快照共用的入口。同一轮备份只执行一次 `pg_dump --format=custom --compress=gzip:1`，生成包含结构、数据、索引、序列及 `public`、`private` 等 schema 的完整 PostgreSQL 归档。产物可直接交给 `pg_restore`。
+Go 服务使用 `pg_dump --format=custom --compress=gzip:1` 生成完整的 PostgreSQL 归档，包含 `public` 和 `private`。本地文件名含 UTC 时间及随机 UUID，以 `.dump` 结尾。开启上传后，先用 `dumpDatabase.s3Upload.zipPassword` 将整个归档封装为 WinZip AES-256 加密 ZIP，再用 AWS SDK 发起签名 PUT。S3 对象名为 `<path>/database-<时间>-<UUID>.dump.zip`。
 
-生产模式启用 Mirror 时，入口等待 `createSnapshot()` 完成，再复用 `mirror.backupDirectory/<snapshot-id>/internal.dump`。镜像传输所需的白名单业务数据从这个完整归档离线提取为 `business.sql.gz`，不再为业务数据或日期归档重复读取数据库。未生成就绪快照时备份报错，不会另起一次 `pg_dump`。
-
-旧逐表 CSV 导出处理器和 CSV 配置已移除，也不再生成 `database.zip`。对外同步请使用镜像快照和增量同步；完整归档包含私有数据，只用于运维恢复。
-
-## 文件名与保留策略
-
-保留日期归档时，每次成功备份生成一个新文件，例如：
-
-```text
-database-2026-12-12T06-00-00-123Z-3d26f19f-6cf8-4cb0-8878-40287790bce1.dump
-```
-
-日期时间为 **UTC**（文件名中的 `Z`）；毫秒及随机 UUID 避免同一天多次运行覆盖。文件位于 `dumpDatabase.appExportPath`，S3 上传使用同一个文件名，可添加 `s3Upload.path` 前缀。
-
-- 生产 Mirror 开启且 `dumpDatabase.enabled=true` 时，完整 `internal.dump` 通过硬链接保留为日期归档；跨文件系统或不支持硬链接时回退到复制。复制在临时目录完成，再原子移动到最终路径。两条路径都不重新导出数据库。
-- 生产 Mirror 开启且 `dumpDatabase.enabled=false` 时，只返回就绪的 `internal.dump` 路径，不另外保留日期归档，也不上传 S3；镜像快照照常生成。
-- 无生产 Mirror 快照时，显式调用直接生成完整日期归档。只有 `pg_dump` 成功退出且产物非空，才将临时文件原子移动到最终路径并上传。
-- 同一个进程中的并发触发共享正在执行的任务，避免重复执行。
-- 日期归档的本地及 S3 历史均不自动删除；本工具只清理本次执行的临时文件。Mirror 按 `mirror.backupDays` 清理快照目录不会删除已保留的日期归档。
-- S3 上传失败会保留完整本地备份，记录失败并让调用方收到错误；定时任务会捕获并记录错误。没有后台上传补偿任务，重新执行会生成一份新的备份。
-- 存储桶自身配置的生命周期规则仍可能删除对象；本工具不会创建、修改或绕过这些规则。
+本地保留可直接交给 `pg_restore` 的原始文件。ZIP 文件名和条目名称可见，内容需要密码才能解密。密码不会加入对象元数据，未配置密码时禁止启用上传。使用独立的高强度随机密码，并将历次密码与备份分开保管。`config.json` 应限制访问并排除在版本控制之外。轮换密码不会更改已生成的 ZIP。
 
 ## 配置
 
-合并到现有根目录 `config.json`，保留原有 PostgreSQL 等配置：
+以下内容合并到现有 `config.json`。示例中的凭据和 ZIP 密码留空，需在实际部署配置中填写。只信任在配置文件中启用并指定的 HTTPS 端点、桶和路径前缀。支持 AWS S3、Cloudflare R2 等支持路径式访问的 S3 兼容存储。使用 TLS 1.2 或更高版本并校验证书，连接固定到配置中的协议、主机及端口，不跟随重定向，也不使用环境代理。仅 `127.0.0.1` 允许 HTTP，适用于本机服务和隔离测试。
 
 ```json
 {
   "mode": "production",
-  "readOnly": false,
   "crons": { "enabled": true },
   "dumpDatabase": {
     "enabled": true,
@@ -39,38 +18,26 @@ database-2026-12-12T06-00-00-123Z-3d26f19f-6cf8-4cb0-8878-40287790bce1.dump
     "appExportPath": "/usr/src/export",
     "s3Upload": {
       "enabled": true,
-      "endpoint": "https://ACCOUNT_ID.r2.cloudflarestorage.com",
+      "endpoint": "https://s3.us-east-1.amazonaws.com",
       "bucket": "private-database-backups",
-      "region": "auto",
+      "region": "us-east-1",
       "path": "database-backups",
       "accessKeyId": "",
-      "secretAccessKey": ""
+      "secretAccessKey": "",
+      "zipPassword": ""
     }
   }
 }
 ```
 
-自动备份仅在 `mode=production` 且 `readOnly=false` 时运行，统一由 Mirror runtime 调度，不再由通用 cron 重复启动；镜像节点模式不自动生成完整备份：
+AWS S3 的 `endpoint` 使用与桶所在区域匹配的区域端点，`region` 填写相同区域。Cloudflare R2 的 `endpoint` 使用 `https://<账户ID>.r2.cloudflarestorage.com`，`region` 填写 `auto`。端点中不重复填写桶名。桶和前缀分别填写在 `bucket` 与 `path`。凭据只需该目标的对象写入权限。
 
-- `mode=production` 且 `mirror.enabled=true`：使用 `mirror.backupSchedule`；不依赖 `crons.enabled` 或 `dumpDatabase.enabled`。`dumpDatabase.enabled` 此时只控制额外日期归档和 S3 上传。
-- `mode=production` 且 Mirror 关闭：需同时启用 `dumpDatabase.enabled`、`crons.enabled`，并且 `readOnly=false`，使用 `dumpDatabase.schedule`。默认 `0 6 * * *` 为进程本地时间每天 06:00。
-- 显式手动运行不受自动任务开关限制；没有生产 Mirror 时，即使 `dumpDatabase.enabled=false`，仍生成完整日期归档并按 `s3Upload` 配置上传。
+`dumpDatabase_s3Upload_accessKeyId` 和 `dumpDatabase_s3Upload_secretAccessKey` 可为已经配置的目标提供凭据。单独通过环境变量启用上传或替换端点、桶及路径会导致配置校验失败。请将 `zipPassword` 写入不提交到 Git 的 `config.json`，为每个环境使用独立密码。
 
-生产镜像默认时区为 `Asia/Hong_Kong`；日期文件名始终使用 UTC。设置 `s3Upload.enabled=false` 仅关闭上传。`appExportPath`、`s3Upload` 配置名保持兼容；旧 `tables`、`minTimeBetweenMs`、`postgresExportPath` 字段可从现有 JSON 删除，遗留字段会被忽略，不会限制完整备份的表范围。消费旧 CSV 或 `database.zip` 的程序需改用适合其权限的镜像同步或日期归档。
-
-凭据可通过现有 Compose 的 override 显式传给容器：
-
-```yaml
-services:
-  server:
-    environment:
-      dumpDatabase_s3Upload_accessKeyId: ${BACKUP_S3_ACCESS_KEY_ID}
-      dumpDatabase_s3Upload_secretAccessKey: ${BACKUP_S3_SECRET_ACCESS_KEY}
-```
-
-部署环境文件中填写这两个值，勿提交到 Git。**先在 JSON 中定义完整 `s3Upload` 字段**：配置加载器仅覆盖已有字段，且 Compose `--env-file` 不会自动把任意变量传入容器。应用本身不自动加载 `.env`。
-
-生产 Compose 已把 `EXPORT_PATH` 挂载到 `/usr/src/export`。按现有 CI 产物部署流程更新应用及配置，不在生产服务器自行构建；环境变量更改需重新创建容器，单纯 restart 不会更新容器环境。生产 Mirror 的自动备份时间由 `mirror.backupSchedule` 控制，日期归档不再有独立定时任务。
+- 开启镜像的主站按 `mirror.backupSchedule` 执行，`internal.dump`、白名单快照及日期归档共用一轮导出。`dumpDatabase.enabled=false` 时仅生成镜像所需文件。
+- 关闭镜像的生产主站需同时开启 `crons.enabled` 和 `dumpDatabase.enabled`。`dumpDatabase.schedule` 默认每天上海时间 06:00 执行。只读服务和从镜像不会自动执行完整备份。
+- 同一进程中正在执行的任务会合并重复触发。加密和 S3 上传在释放数据库快照锁后执行。临时 ZIP 位于归档目录，需要额外磁盘空间。失败时保留已完成的本地 `.dump`，不回退到上传明文。单次 PUT 存在存储服务的对象大小限制。
+- `mirror.cleanupManagedBackups` 默认关闭。开启后，新快照发布时检查本节点在 `private.mirror_state` 登记的历史快照。只清理已超过 `mirror.backupDays`、非当前且三个文件均通过 SHA-256 校验的快照。旧版未登记目录、内容被改动或有额外文件的目录、单独保留的日期归档及 S3 对象均不自动删除。
 
 ## 备份范围与访问权限
 
@@ -84,13 +51,9 @@ services:
 
 ## 手动运行与恢复验证
 
-在已有应用容器的 `/usr/src/app` 中，用该容器现有配置手动执行（输出成功保存的本地文件路径）：
+在已配置的主站工作目录下使用 `bsb -config config.json backup`。开发二进制路径为 `./dist/bsb`。镜像主站需要先完成首次初始化。关闭镜像时，手动命令会创建一次完整日期归档，上传仍需 `s3Upload.enabled=true`。
 
-```sh
-node -e 'require("./dist/src/cronjob/dumpDatabase").dumpDatabase().then(file => console.log(file)).catch(error => { console.error(error); process.exitCode = 1; })'
-```
-
-归档可以先列出内容，再恢复到**新建的空测试数据库**验证；使用部署环境提供的 `PGHOST`、`PGPORT`、`PGUSER`、`PGPASSFILE` 或 `PGPASSWORD`：
+恢复 S3 对象时，使用支持 WinZip AES 的解压工具，例如 `7z x database-DATE-UUID.dump.zip`，在密码提示中输入对应密码。避免将密码作为命令行参数写入历史记录。确认解压后的文件为 PostgreSQL `.dump` 后，在专用空库中验证。
 
 ```sh
 pg_restore --list /path/to/database-DATE-UUID.dump
@@ -98,8 +61,4 @@ createdb bsb_restore_check
 pg_restore --exit-on-error --no-owner --no-acl --dbname=bsb_restore_check /path/to/database-DATE-UUID.dump
 ```
 
-不要把上面的检查数据库名替换成正在使用的生产数据库。
-
-## 与 Mirror 快照的关系
-
-生产 Mirror 的 `internal.dump`、`business.sql.gz` 和 `manifest.json` 共用一次完整数据库导出。`internal.dump` 用于完整恢复和可选的日期归档/S3，`business.sql.gz` 是从该归档离线筛出的白名单业务数据，用于镜像初始化；详见 [Mirror.md](Mirror.md)。Mirror 快照目录继续受 `mirror.backupDays` 管理，日期归档及已上传 S3 的文件不受此配置影响。启用日期归档只保留本次完成的完整文件，不扫描、补传或删除历史快照。
+`TestHTTPSIntegrations` 使用本机 TLS 服务器模拟远程域名，验证 HTTPS 上传、计数、重定向和跨域限制。`TestEncryptedBackup` 使用回环模拟 S3 和真实 PostgreSQL，验证配置加载、重复触发、请求签名、密码错误、归档内容一致性、还原到新库和上传失败后的本地保留。`TestManagedRetention` 验证快照保留范围。

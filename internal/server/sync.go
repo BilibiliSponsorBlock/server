@@ -1,0 +1,329 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf16"
+)
+
+func (m *mirrorService) report(ctx context.Context) (string, error) {
+	c := m.s.C.Mirror
+	st := m.status()
+	st["commit"] = Commit
+	var r struct {
+		Epoch    string
+		Protocol int
+		Versions map[string]string
+	}
+	e := m.primary(ctx, "report", M{"id": m.node.ID, "name": c.Name, "url": c.PublicURL, "publicKey": m.node.Public, "status": st}, &r)
+	if e != nil {
+		return "", e
+	}
+	if r.Protocol != 3 || !uuidPattern.MatchString(r.Epoch) || r.Versions["public"] != "47" || r.Versions["private"] != "22" {
+		return "", errors.New("primary schema/protocol mismatch")
+	}
+	return r.Epoch, nil
+}
+
+type event struct {
+	Sequence, Transaction, Digest, Payload, Chunk string
+	Offset, NextOffset                            int
+	Complete                                      bool
+}
+
+func (m *mirrorService) pull(ctx context.Context, epoch, cursor string) (string, error) {
+	var high string
+	var pending *os.File
+	defer func() {
+		if pending != nil {
+			pending.Close()
+			os.Remove(pending.Name())
+		}
+	}()
+	var id, digest string
+	offset := 0
+	reported := time.Now()
+	for {
+		if time.Since(reported) > 5*time.Minute {
+			if _, err := m.report(ctx); err != nil {
+				return cursor, err
+			}
+			reported = time.Now()
+		}
+		params := url.Values{"epoch": {epoch}, "cursor": {cursor}, "offset": {text(offset)}}
+		if high != "" {
+			params.Set("highWater", high)
+		}
+		var p struct {
+			Epoch, HighWater string
+			Events           []event
+			Event            *event
+		}
+		if err := m.primary(ctx, "changes?"+params.Encode(), nil, &p); err != nil {
+			return cursor, err
+		}
+		if p.Epoch != epoch || p.HighWater == "" || high != "" && p.HighWater != high || len(p.Events) > 100 {
+			return cursor, errors.New("invalid incremental page")
+		}
+		high = p.HighWater
+		if v := p.Event; v != nil {
+			if len(p.Events) > 0 || v.Offset != offset || v.NextOffset <= offset || len(utf16.Encode([]rune(v.Chunk)))+offset != v.NextOffset || sequence(v.Sequence) != sequence(cursor)+1 {
+				return cursor, errors.New("invalid incremental chunk")
+			}
+			if offset == 0 {
+				var err error
+				pending, err = os.CreateTemp(m.s.C.Mirror.StateDirectory, ".incoming-")
+				if err != nil {
+					return cursor, err
+				}
+				id = v.Transaction
+				digest = v.Digest
+			}
+			if id != v.Transaction || digest != v.Digest {
+				return cursor, errors.New("changed incremental event")
+			}
+			if _, err := io.WriteString(pending, v.Chunk); err != nil {
+				return cursor, err
+			}
+			offset = v.NextOffset
+			if !v.Complete {
+				continue
+			}
+			if e := pending.Close(); e != nil {
+				return cursor, e
+			}
+			b, e := os.ReadFile(pending.Name())
+			os.Remove(pending.Name())
+			pending = nil
+			if e != nil {
+				return cursor, e
+			}
+			v.Payload = string(b)
+			p.Events = []event{*v}
+			offset = 0
+		}
+		if offset != 0 || len(p.Events) == 0 && cursor != high {
+			return cursor, errors.New("missing incremental event")
+		}
+		for _, ev := range p.Events {
+			if sequence(ev.Sequence) > sequence(high) || sequence(ev.Sequence) != sequence(cursor)+1 {
+				return cursor, errors.New("replication sequence gap")
+			}
+			if e := m.apply(ctx, epoch, ev.Sequence, ev.Transaction, ev.Payload, ev.Digest); e != nil {
+				return cursor, e
+			}
+			cursor = ev.Sequence
+		}
+		m.mu.Lock()
+		m.water = high
+		m.cursor = cursor
+		m.mu.Unlock()
+		if high == cursor {
+			return cursor, nil
+		}
+	}
+}
+func (m *mirrorService) sync(ctx context.Context) error {
+	if !m.syncing.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer m.syncing.Store(false)
+	return guard(func() error {
+		db := m.s.db
+		lease, e := db.Conn(ctx)
+		must(e)
+		defer lease.Close()
+		if one(ctx, lease, "SELECT pg_try_advisory_lock(76143005) AS ok")["ok"] != true {
+			return nil
+		}
+		defer lease.ExecContext(context.Background(), "SELECT pg_advisory_unlock(76143005)")
+		epoch, e := m.report(ctx)
+		if e != nil {
+			return e
+		}
+		st, _ := state(ctx, db, "replica").(M)
+		cursor := str(st, "cursor")
+		reset := func() error {
+			m.ready.Store(false)
+			m.mu.Lock()
+			m.phase = "restoring"
+			m.mu.Unlock()
+			var snap manifest
+			if e := m.primary(ctx, "snapshot", nil, &snap); e != nil {
+				return e
+			}
+			if snap.Epoch != epoch || !snap.valid() {
+				return errors.New("invalid snapshot manifest")
+			}
+			dir := m.s.C.Mirror.StateDirectory
+			file, e := os.CreateTemp(dir, ".snapshot-")
+			if e != nil {
+				return e
+			}
+			defer os.Remove(file.Name())
+			_, e = m.call(ctx, m.s.C.Mirror.PrimaryURL, "/api/mirror/snapshot/"+snap.ID+"/download", nil, file, snap.Bytes)
+			file.Close()
+			if e != nil {
+				return e
+			}
+			rollback := filepath.Join(dir, "before-restore.dump")
+			if e = m.dump(ctx, rollback, ""); e != nil {
+				return e
+			}
+			if e = m.restore(ctx, snap, file.Name()); e != nil {
+				return e
+			}
+			os.Remove(rollback)
+			cursor = snap.Cursor
+			return nil
+		}
+		if st["epoch"] != epoch {
+			if e := reset(); e != nil {
+				return e
+			}
+		}
+		cursor, e = m.pull(ctx, epoch, cursor)
+		if e == upstreamError(409) {
+			if err := reset(); err != nil {
+				return err
+			}
+			cursor, e = m.pull(ctx, epoch, cursor)
+		}
+		if e != nil {
+			return e
+		}
+		if e = m.drain(ctx, false); e != nil {
+			return e
+		}
+		if e = m.primary(ctx, "ack", M{"epoch": epoch, "cursor": cursor}, &M{}); e != nil {
+			return e
+		}
+		exec(ctx, db, `UPDATE private.mirror_state SET value=jsonb_set(value,'{ready}','true'::jsonb) WHERE key='replica'`)
+		m.ready.Store(true)
+		timeStr := iso(time.Now().UnixMilli())
+		store(ctx, db, "lastSuccess", timeStr)
+		m.mu.Lock()
+		m.lastSuccess = timeStr
+		m.phase = "serving"
+		m.lastError = ""
+		m.mu.Unlock()
+		_, e = m.report(ctx)
+		return e
+	})
+}
+func (m *mirrorService) syncLoop() {
+	ctx := m.s.ctx
+	for {
+		err := m.sync(ctx)
+		delay := time.Duration(m.s.C.Mirror.IntervalMs) * time.Millisecond
+		if err != nil {
+			m.failed(err)
+			delay = min(delay, time.Minute)
+			if err == upstreamError(429) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Minute):
+					continue
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		case <-m.syncNow:
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+	}
+}
+func (m *mirrorService) proxy(q *request, params map[string]string) result {
+	if q.r.Header.Get("X-BSB-Statistics-Proxy") == "1" {
+		return status(503)
+	}
+	path := map[string]string{"overview": "overview", "leaderboard": "leaderboard", "communitystats": "communityStats", "contributionstats": "contributionStats"}[q.name]
+	v := url.Values{}
+	for k, val := range params {
+		v.Set(k, val)
+	}
+	addr := strings.TrimSuffix(q.C.Mirror.PrimaryURL, "/") + "/api/" + path + "?" + v.Encode()
+	key := "go:proxy:" + sha(addr)
+	type response struct {
+		Data    json.RawMessage
+		Expires int64
+		Status  int
+	}
+	res, _, _ := m.s.flight.Do(key, func() (any, error) {
+		var cached response
+		if q.redis != nil {
+			if data, e := q.redis.Get(q.ctx, key).Bytes(); e == nil && json.Unmarshal(data, &cached) == nil && cached.Expires > q.now {
+				return cached, nil
+			}
+		}
+		req, e := http.NewRequestWithContext(q.ctx, "GET", addr, nil)
+		if e != nil {
+			return response{}, nil
+		}
+		req.Header.Set("X-BSB-Statistics-Proxy", "1")
+		r, e := m.client.Do(req)
+		if e != nil {
+			return response{}, nil
+		}
+		defer r.Body.Close()
+		data, e := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if e != nil || !json.Valid(data) {
+			return response{}, nil
+		}
+		reply := response{data, 0, r.StatusCode}
+		if r.StatusCode == 200 && !strings.Contains(r.Header.Get("Cache-Control"), "no-store") {
+			for _, part := range strings.Split(r.Header.Get("Cache-Control"), ",") {
+				if s, ok := strings.CutPrefix(strings.TrimSpace(part), "s-maxage="); ok {
+					n, _ := strconv.Atoi(s)
+					age, _ := strconv.Atoi(r.Header.Get("Age"))
+					reply.Expires = min((q.now/300000+1)*300000, q.now+int64(n-age)*1000)
+				}
+			}
+			if ttl := reply.Expires - time.Now().UnixMilli(); ttl > 0 && q.redis != nil {
+				q.redis.Set(q.ctx, key, encode(reply), time.Duration(ttl)*time.Millisecond)
+			}
+		}
+		return reply, nil
+	})
+	r := res.(response)
+	if q.name == "overview" || q.name == "leaderboard" {
+		st := q.stats
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		if r.Status == 200 && r.Expires > q.now {
+			var ts struct{ GeneratedAt time.Time }
+			if json.Unmarshal(r.Data, &ts) == nil {
+				if len(st.last) >= 128 {
+					clear(st.last)
+				}
+				st.last[key] = snapshot{r.Data, ts.GeneratedAt.UnixMilli()}
+			}
+		} else if r.Status == 0 || r.Status >= 500 {
+			if old := st.last[key]; old.at > q.now-1800000 {
+				return ok(old.data)
+			}
+		}
+	}
+	if r.Status == 0 {
+		return status(503)
+	}
+	q.cacheFor((r.Expires - time.Now().UnixMilli()) / 1000)
+	return result{r.Status, []byte(r.Data)}
+}

@@ -1,0 +1,518 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/subtle"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+type nodeIdentity struct {
+	ID      string `json:"id"`
+	Public  string `json:"publicKey"`
+	Private string `json:"privateKey"`
+	Legacy  string `json:"encryptionKey,omitempty"`
+	key     ed25519.PrivateKey
+}
+
+func nodeID(pub string) string {
+	h := sha(pub)
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+var uuidPattern = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+
+func loadNode(dir string) (nodeIdentity, error) {
+	var n nodeIdentity
+	file := filepath.Join(dir, "identity.json")
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return n, e
+	}
+	b, e := os.ReadFile(file)
+	if os.IsNotExist(e) {
+		pub, priv, e := ed25519.GenerateKey(rand.Reader)
+		if e != nil {
+			return n, e
+		}
+		p, e := x509.MarshalPKIXPublicKey(pub)
+		if e != nil {
+			return n, e
+		}
+		k, e := x509.MarshalPKCS8PrivateKey(priv)
+		if e != nil {
+			return n, e
+		}
+		n.Public = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: p}))
+		n.Private = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k}))
+		n.ID = nodeID(n.Public)
+		b = encode(n)
+		f, e := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if os.IsExist(e) {
+			return loadNode(dir)
+		}
+		if e != nil {
+			return n, e
+		}
+		_, e = f.Write(b)
+		closeErr := f.Close()
+		if e != nil {
+			return n, e
+		}
+		if closeErr != nil {
+			return n, closeErr
+		}
+	} else if e != nil {
+		return n, e
+	}
+	if json.Unmarshal(b, &n) != nil || nodeID(n.Public) != n.ID {
+		return n, errors.New("invalid mirror identity")
+	}
+	block, _ := pem.Decode([]byte(n.Private))
+	if block == nil {
+		return n, errors.New("invalid mirror secret")
+	}
+	key, e := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if e != nil {
+		return n, e
+	}
+	var valid bool
+	n.key, valid = key.(ed25519.PrivateKey)
+	if !valid || !verify(n.Public, []byte(n.ID), ed25519.Sign(n.key, []byte(n.ID))) {
+		return n, errors.New("invalid mirror key pair")
+	}
+	return n, nil
+}
+func verify(pub string, msg, sig []byte) bool {
+	block, _ := pem.Decode([]byte(pub))
+	if block == nil {
+		return false
+	}
+	k, e := x509.ParsePKIXPublicKey(block.Bytes)
+	p, ok := k.(ed25519.PublicKey)
+	return e == nil && ok && ed25519.Verify(p, msg, sig)
+}
+func Manage(c Config, args []string) error {
+	if len(args) == 1 && args[0] == "backup" {
+		return manualBackup(c)
+	}
+	if len(args) == 1 && args[0] == "identity" {
+		n, e := loadNode(c.Mirror.StateDirectory)
+		if e != nil {
+			return e
+		}
+		fmt.Println(string(encode(M{"id": n.ID, "publicKey": n.Public})))
+		return nil
+	}
+	if len(args) < 2 || !uuidPattern.MatchString(args[1]) || c.ReadOnly || c.Mode == "mirror" {
+		return errors.New("usage: bsb backup | identity | issue NODE_ID NAME | revoke NODE_ID")
+	}
+	db, e := connect(context.Background(), c)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	switch args[0] {
+	case "issue":
+		token := make([]byte, 32)
+		if _, e = rand.Read(token); e != nil {
+			return e
+		}
+		name := strings.Join(args[2:], " ")
+		if name == "" {
+			name = "Mirror"
+		}
+		secret := base64.RawURLEncoding.EncodeToString(token)
+		_, e = db.Exec(`INSERT INTO private.mirror(id,name,token) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET token=excluded.token,enabled=true`, args[1], name, sha(secret))
+		if e == nil {
+			fmt.Println(secret)
+		}
+		return e
+	case "revoke":
+		_, e = db.Exec(`UPDATE private.mirror SET enabled=false,token=NULL,verified_at=NULL WHERE id=$1`, args[1])
+		return e
+	}
+	return errors.New("unknown command")
+}
+
+type mirrorService struct {
+	s                                            *Server
+	node                                         nodeIdentity
+	keys                                         map[string][]string
+	ready, syncing, backingUp                    atomic.Bool
+	mu                                           sync.Mutex
+	phase, lastError, lastSuccess, cursor, water string
+	client                                       *http.Client
+	syncNow, publishNow                          chan struct{}
+	uploads                                      chan forwarded
+}
+
+func (m *mirrorService) status() M {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	role := "primary"
+	if m.s.C.Mode == "mirror" {
+		role = "mirror"
+	}
+	return M{"protocol": 3, "role": role, "enabled": m.s.C.Mirror.Enabled, "ready": m.ready.Load(), "syncing": m.syncing.Load(), "phase": m.phase, "lastSuccess": nullable(m.lastSuccess), "error": nullable(m.lastError), "cursor": nullable(m.cursor), "highWater": nullable(m.water)}
+}
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+func (m *mirrorService) failed(err error) {
+	if m.s.ctx.Err() != nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lastError = "Synchronization failed"
+	var he upstreamError
+	if errors.As(err, &he) {
+		m.lastError = he.Error()
+	}
+	slog.Error("mirror job failed", "error", err)
+}
+func (m *mirrorService) init() error {
+	c := m.s.C
+	m.ready.Store(c.Mode != "mirror")
+	m.phase = "disabled"
+	m.syncNow = make(chan struct{}, 1)
+	m.publishNow = make(chan struct{}, 1)
+	m.uploads = make(chan forwarded, 1024)
+	m.client = &http.Client{Transport: &http.Transport{DialContext: publicDial, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 12, IdleConnTimeout: time.Minute, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, CheckRedirect: m.s.client.CheckRedirect}
+	if c.ReadOnly || c.Mode != "mirror" && c.Mode != "production" {
+		return nil
+	}
+	if c.Mirror.Enabled {
+		n, e := loadNode(c.Mirror.StateDirectory)
+		if e != nil {
+			return e
+		}
+		m.node = n
+	}
+	if e := m.setup(); e != nil {
+		return e
+	}
+	if c.Mirror.Enabled {
+		m.phase = "serving"
+		if !m.ready.Load() {
+			m.phase = "initializing"
+		}
+	}
+	return nil
+}
+func signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+func publicDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, e := net.SplitHostPort(addr)
+	if e != nil {
+		return nil, e
+	}
+	ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if e != nil {
+		return nil, e
+	}
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
+			return nil, errors.New("nonpublic origin")
+		}
+		for _, network := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"} {
+			if netip.MustParsePrefix(network).Contains(ip) {
+				return nil, errors.New("reserved origin")
+			}
+		}
+	}
+	dialer := net.Dialer{Timeout: 8 * time.Second}
+	for _, ip := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+	}
+	return nil, errors.New("mirror unreachable")
+}
+func signature(method, uri, ts string, body []byte) []byte {
+	if len(body) == 0 || method == "GET" {
+		body = []byte("null")
+	}
+	return encode([]any{method, uri, ts, json.RawMessage(body)})
+}
+
+type upstreamError int
+
+func (e upstreamError) Error() string { return fmt.Sprintf("Mirror request failed: HTTP %d", int(e)) }
+func (m *mirrorService) call(ctx context.Context, origin, path string, body any, writer io.Writer, limit int64) ([]byte, error) {
+	u, e := url.Parse(origin)
+	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || !strings.HasPrefix(path, "/api/mirror/") {
+		return nil, errors.New("invalid mirror origin")
+	}
+	method := "GET"
+	var b []byte
+	if body != nil {
+		method = "POST"
+		b = encode(body)
+	}
+	timeout := 30 * time.Second
+	if writer != nil {
+		timeout = time.Hour
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, e := http.NewRequestWithContext(ctx, method, strings.TrimRight(origin, "/")+path, bytes.NewReader(b))
+	if e != nil {
+		return nil, e
+	}
+	ts := text(time.Now().UnixMilli())
+	req.Header.Set("X-Mirror-ID", m.node.ID)
+	req.Header.Set("X-Mirror-Time", ts)
+	req.Header.Set("X-Mirror-Signature", base64.StdEncoding.EncodeToString(ed25519.Sign(m.node.key, signature(method, req.URL.RequestURI(), ts, b))))
+	if origin == m.s.C.Mirror.PrimaryURL && !strings.HasPrefix(path, "/api/mirror/challenge") && m.s.C.Mirror.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+m.s.C.Mirror.Token)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, e := m.client.Do(req)
+	if e != nil {
+		return nil, e
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, upstreamError(res.StatusCode)
+	}
+	if writer != nil {
+		n, e := io.Copy(writer, io.LimitReader(res.Body, limit+1))
+		if n != limit {
+			return nil, errors.New("invalid snapshot length")
+		}
+		return nil, e
+	}
+	data, e := io.ReadAll(io.LimitReader(res.Body, int64(m.s.C.Mirror.RequestMaxBytes)*2+1))
+	if len(data) > m.s.C.Mirror.RequestMaxBytes*2 {
+		return nil, errors.New("oversize response")
+	}
+	return data, e
+}
+func (m *mirrorService) primary(ctx context.Context, path string, body any, out any) error {
+	b, e := m.call(ctx, m.s.C.Mirror.PrimaryURL, "/api/mirror/"+path, body, nil, 0)
+	if e != nil {
+		return e
+	}
+	return json.Unmarshal(b, out)
+}
+func (m *mirrorService) authorized(q *request, pub string, r M) bool {
+	ts := q.r.Header.Get("X-Mirror-Time")
+	t, e := strconv.ParseInt(ts, 10, 64)
+	if e != nil || len(ts) != 13 || t < q.now-300000 || t > q.now+300000 {
+		return false
+	}
+	sig, e := base64.StdEncoding.DecodeString(q.r.Header.Get("X-Mirror-Signature"))
+	if e != nil || !verify(pub, signature(q.r.Method, q.r.URL.RequestURI(), ts, q.raw), sig) {
+		return false
+	}
+	if !m.s.C.Mirror.RequireAuth {
+		return true
+	}
+	token, ok := strings.CutPrefix(q.r.Header.Get("Authorization"), "Bearer ")
+	return ok && subtle.ConstantTimeCompare([]byte(str(r, "token")), []byte(sha(token))) == 1
+}
+func (m *mirrorService) serve(q *request) {
+	if !q.allow(Limit{Max: 600, WindowMs: 60000}) {
+		q.write(status(429))
+		return
+	}
+	out := m.handle(q)
+	if out.code != 0 {
+		q.write(out)
+	}
+}
+func (m *mirrorService) handle(q *request) result {
+	c := q.C.Mirror
+	method := q.r.Method
+	route := method + " " + q.tail
+	if route == "GET status" {
+		v := m.status()
+		v["healthy"] = q.healthy()
+		return ok(v)
+	}
+	if !c.Enabled || q.C.ReadOnly || m.node.ID == "" {
+		return problem(503, "Mirror service is disabled")
+	}
+	if route == "GET challenge" {
+		nonce := q.v("nonce")
+		if len(nonce) != 64 || !prefixRE.MatchString(nonce) {
+			return status(400)
+		}
+		health := M{"healthy": q.healthy(), "ready": m.ready.Load(), "role": m.status()["role"], "protocol": 3}
+		return ok(M{"id": m.node.ID, "health": health, "signature": base64.StdEncoding.EncodeToString(ed25519.Sign(m.node.key, encode([]any{nonce, m.node.ID, health})))})
+	}
+	if q.C.Mode == "mirror" {
+		return status(404)
+	}
+	if route == "GET list" {
+		if !c.DirectoryEnabled {
+			return status(404)
+		}
+		return ok(M{"mirrors": q.all(`SELECT id::text,name,url,last_seen AS "lastSeen",status->>'commit' AS commit FROM private.mirror WHERE enabled AND verified_at>now()-interval '10 minutes' AND last_seen>now()-interval '15 minutes' AND status->>'ready'='true' ORDER BY name,id`), "updatedAt": iso(q.now)})
+	}
+	id := q.r.Header.Get("X-Mirror-ID")
+	if !uuidPattern.MatchString(id) {
+		return status(401)
+	}
+	r := q.one(`SELECT enabled,token,public_key,verified_at>now()-interval '10 minutes' AS fresh FROM private.mirror WHERE id=$1`, id)
+	if route == "POST report" {
+		pub, name, origin := str(q.body, "publicKey"), strings.TrimSpace(str(q.body, "name")), str(q.body, "url")
+		if id != nodeID(pub) || q.body["id"] != id || len(pub) > 1024 || len(name) > 100 || name == "" || len(origin) > 2048 {
+			return status(400)
+		}
+		if r != nil && (r["enabled"] != true || r["public_key"] != nil && r["public_key"] != pub) || !m.authorized(q, pub, r) {
+			return status(401)
+		}
+		nonce := sha(uuid())
+		b, e := m.call(q.ctx, origin, "/api/mirror/challenge?nonce="+nonce, nil, nil, 0)
+		if e != nil {
+			return status(503)
+		}
+		var proof struct {
+			ID, Signature string
+			Health        json.RawMessage
+		}
+		if json.Unmarshal(b, &proof) != nil {
+			return status(403)
+		}
+		sig, _ := base64.StdEncoding.DecodeString(proof.Signature)
+		var health M
+		if proof.ID != id || !verify(pub, encode([]any{nonce, id, proof.Health}), sig) || json.Unmarshal(proof.Health, &health) != nil || health["healthy"] != true || health["role"] != "mirror" || num(health["protocol"]) != 3 {
+			return status(403)
+		}
+		reported, _ := q.body["status"].(M)
+		st := M{"ready": health["ready"] == true, "commit": str(reported, "commit"), "phase": str(reported, "phase")}
+		q.exec(`INSERT INTO private.mirror(id,name,public_key,url,verified_at,last_seen,status) VALUES($1,$2,$3,$4,now(),now(),$5) ON CONFLICT(id) DO UPDATE SET name=excluded.name,public_key=excluded.public_key,url=excluded.url,verified_at=now(),last_seen=now(),status=excluded.status`, id, name, pub, strings.TrimRight(origin, "/"), string(encode(st)))
+		return ok(M{"protocol": 3, "epoch": state(q.ctx, q.d, "epoch"), "versions": versions()})
+	}
+	if r["enabled"] != true || !m.authorized(q, str(r, "public_key"), r) {
+		return status(401)
+	}
+	if r["fresh"] != true {
+		return status(403)
+	}
+	switch route {
+	case "GET snapshot":
+		snap, _ := state(q.ctx, q.d, "snapshot").(M)
+		if snap == nil || snap["epoch"] != state(q.ctx, q.d, "epoch") || state(q.ctx, q.d, "requiresSnapshot") == true || num(snap["protocol"]) != 3 {
+			return status(503)
+		}
+		snap["versions"] = versions()
+		return ok(snap)
+	case "GET changes":
+		return m.changes(q)
+	case "POST ack":
+		cur, e := strconv.ParseInt(q.v("cursor"), 10, 64)
+		if e != nil || cur < 0 || cur > sequence(state(q.ctx, q.d, "published")) || q.v("epoch") != state(q.ctx, q.d, "epoch") {
+			return status(400)
+		}
+		q.exec(`UPDATE private.mirror SET acknowledged_cursor=$1,last_seen=now() WHERE id=$2`, text(cur), id)
+		return ok(M{"ok": true})
+	case "POST upload":
+		return m.upload(q, id)
+	}
+	if parts := strings.Split(q.tail, "/"); method == "GET" && len(parts) == 3 && parts[0] == "snapshot" && parts[2] == "download" && uuidPattern.MatchString(parts[1]) {
+		snap, _ := state(q.ctx, q.d, "snapshot").(M)
+		if snap["id"] != parts[1] || num(snap["protocol"]) != 3 || snap["epoch"] != state(q.ctx, q.d, "epoch") {
+			return status(409)
+		}
+		http.ServeFile(q.w, q.r, filepath.Join(c.BackupDirectory, parts[1], "business.sql.gz"))
+		return result{}
+	}
+	return status(404)
+}
+func (m *mirrorService) changes(q *request) result {
+	st := M{}
+	for _, r := range q.all(`SELECT key,value FROM private.mirror_state WHERE key IN ('published','logFloor','epoch','requiresSnapshot')`) {
+		st[str(r, "key")] = r["value"]
+	}
+	read := func(k string, def int64) int64 {
+		if !q.has(k) {
+			return def
+		}
+		n, e := strconv.ParseInt(q.v(k), 10, 64)
+		if e != nil || text(n) != q.v(k) {
+			return -1
+		}
+		return n
+	}
+	pub := sequence(st["published"])
+	cur, off, high := read("cursor", 0), read("offset", 0), read("highWater", pub)
+	if cur < 0 || off < 0 || high < cur || high > pub {
+		return status(400)
+	}
+	if st["epoch"] != q.v("epoch") || st["requiresSnapshot"] == true || cur < sequence(st["logFloor"]) {
+		return problem(409, "snapshot_required")
+	}
+	lim := q.C.Mirror.RequestMaxBytes
+	page := M{"epoch": st["epoch"], "highWater": text(high), "event": nil}
+	events := []M{}
+	remaining := lim - 256
+	for _, r := range q.all(`WITH sizes AS MATERIALIZED (SELECT sequence,octet_length(payload) AS n FROM private.mirror_log WHERE sequence>$1 AND sequence<=$2 ORDER BY sequence LIMIT 100),bounded AS (SELECT sequence,sum(n) OVER (ORDER BY sequence) AS total FROM sizes) SELECT l.sequence::text,l.transaction_id AS transaction,l.payload,l.digest FROM bounded b JOIN private.mirror_log l USING(sequence) WHERE b.total<=$3 OR b.sequence=$1::bigint+1 ORDER BY l.sequence`, cur, high, lim) {
+		size := len(encode(r)) + 1
+		if off == 0 && size <= remaining {
+			events = append(events, r)
+			remaining -= size
+			continue
+		}
+		if len(events) > 0 {
+			break
+		}
+		words := utf16.Encode([]rune(str(r, "payload")))
+		if off >= int64(len(words)) {
+			return status(400)
+		}
+		end := min(int(off)+lim/8, len(words))
+		if end < len(words) && utf16.IsSurrogate(rune(words[end-1])) && words[end-1] < 0xdc00 {
+			end--
+		}
+		chunk := string(utf16.Decode(words[off:end]))
+		if !utf8.ValidString(chunk) {
+			return status(400)
+		}
+		delete(r, "payload")
+		r["offset"] = off
+		r["nextOffset"] = end
+		r["chunk"] = chunk
+		r["complete"] = end == len(words)
+		page["event"] = r
+		break
+	}
+	page["events"] = events
+	return ok(page)
+}

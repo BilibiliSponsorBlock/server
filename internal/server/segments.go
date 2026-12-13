@@ -1,0 +1,550 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"github.com/lib/pq"
+	"math"
+	"math/rand/v2"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var prefixRE = regexp.MustCompile(`^[a-f0-9]+$`)
+var cidRE = regexp.MustCompile(`^[1-9][0-9]*$`)
+var bvRE = regexp.MustCompile(`^BV[0-9A-Za-z]{10}$`)
+var uuidRE = regexp.MustCompile(`^[a-f0-9]{65}$`)
+var userRE = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var paramRE = regexp.MustCompile(`^[a-z_-]*$`)
+var actions = []string{"skip", "mute", "full", "poi"}
+
+func plural(k string) string {
+	if k == "category" {
+		return "categories"
+	}
+	return k + "s"
+}
+func (q *request) list(key string, def []string) ([]string, bool) {
+	if q.has(plural(key)) {
+		var values []string
+		if json.Unmarshal([]byte(q.v(plural(key))), &values) != nil || values == nil {
+			return nil, false
+		}
+		return values, true
+	}
+	if a := q.query[key]; a != nil {
+		return a, true
+	}
+	if v, ok := q.body[key].(string); ok {
+		return []string{v}, true
+	}
+	return def, true
+}
+func (c Config) supports(cat, action string) bool {
+	d := c.Categories[cat]
+	return d.Enabled && slices.Contains(d.Actions, action)
+}
+func (q *request) filters(search bool) ([]string, []string, []string) {
+	var errs []string
+	cats, valid := q.list("category", nil)
+	acts, validA := q.list("actionType", nil)
+	for _, v := range cats {
+		if !paramRE.MatchString(v) {
+			valid = false
+		}
+	}
+	for _, v := range acts {
+		if !paramRE.MatchString(v) {
+			validA = false
+		}
+	}
+	for _, key := range []string{"category", "actionType"} {
+		if q.has(key) && q.has(plural(key)) {
+			errs = append(errs, "Conflicting "+key+" parameters.")
+		}
+	}
+	if !valid {
+		errs = append(errs, "categories parameter does not match format requirements.")
+	} else if cats != nil && len(cats) == 0 && !search {
+		errs = append(errs, "No valid categories provided.")
+	} else {
+		for _, k := range cats {
+			if !q.C.Categories[k].Enabled {
+				errs = append(errs, "Unknown category provided.")
+				break
+			}
+		}
+	}
+	if !validA {
+		errs = append(errs, "actionTypes parameter does not match format requirements.")
+	} else if acts != nil && len(acts) == 0 && !search {
+		errs = append(errs, "No valid actionTypes provided.")
+	} else {
+		for _, k := range acts {
+			if !slices.Contains(actions, k) {
+				errs = append(errs, "Unknown actionType provided.")
+				break
+			}
+		}
+	}
+	if acts == nil {
+		acts = actions
+		if search {
+			acts = []string{"skip"}
+		}
+	}
+	return cats, acts, errs
+}
+func (q *request) etag(data []byte) result {
+	tag := `"` + sha(q.r.URL.RequestURI()+"\x00"+string(data)) + `"`
+	q.w.Header().Set("ETag", tag)
+	q.w.Header().Set("Cache-Control", "no-cache")
+	if q.r.Header.Get("If-None-Match") == tag {
+		return result{304, nil}
+	}
+	return ok(data)
+}
+func (q *request) readSegments() result {
+	id, p := q.v("videoID"), strings.ToLower(q.tail)
+	if q.name == "segmentinfo" {
+		if !q.fields("UUID UUIDs") {
+			return bad("Unknown query parameter.")
+		}
+		ids, valid := q.list("UUID", nil)
+		if !valid || len(ids) == 0 {
+			return bad("UUIDs parameter does not match format requirements.")
+		}
+		validIDs := []string{}
+		seen := map[string]bool{}
+		for _, k := range ids {
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if len(seen) > 10 {
+				break
+			}
+			if uuidRE.MatchString(k) {
+				validIDs = append(validIDs, k)
+			}
+		}
+		a := q.all(`SELECT * FROM "sponsorTimes" WHERE "UUID"=ANY($1::text[])`, pq.Array(validIDs))
+		idx := map[string]M{}
+		for _, v := range a {
+			idx[str(v, "UUID")] = v
+		}
+		out := []M{}
+		for _, k := range validIDs {
+			out = append(out, idx[k])
+		}
+		if len(out) == 0 || out[0] == nil {
+			return status(400)
+		}
+		return ok(out)
+	}
+	if q.name == "portvideo" {
+		return q.portRead(id, p)
+	}
+	if p != "" && (len(p) < 4 || len(p) > q.C.MaximumPrefix || !prefixRE.MatchString(p)) {
+		return bad("Hash prefix does not match format requirements.")
+	}
+	if q.name == "lockcategories" || q.name == "lockreason" {
+		return q.locks(id, p)
+	}
+	if q.name == "searchsegments" {
+		return q.search(id)
+	}
+	if p == "" && id == "" {
+		return bad("videoID not specified")
+	}
+	if q.name == "videolabels" {
+		return q.labels(id, p)
+	}
+	keys := "category categories actionType actionTypes service"
+	if p == "" {
+		keys += " videoID cid"
+	}
+	if !q.fields(keys) {
+		return bad("Unknown query parameter.")
+	}
+	if q.has("cid") && !cidRE.MatchString(q.v("cid")) {
+		return bad("cid parameter does not match format requirements.")
+	}
+	cats, acts, errs := q.filters(false)
+	if len(errs) > 0 {
+		return result{400, errs}
+	}
+	where, arg, key := `"videoID"=$1`, id, "go:video:"+id
+	if p != "" {
+		where = `"hashedVideoID" LIKE $1`
+		arg = p[:4] + "%"
+		key = "go:prefix:" + p[:4]
+	}
+	data := q.cached(q.ctx, key, 300*time.Second, func() []byte {
+		return encode(q.segmentRows(`SELECT "videoID",cid,"startTime","endTime",votes,locked,"UUID","userID",category,"actionType","videoDuration",reputation,"shadowHidden","hashedVideoID","timeSubmitted",description FROM public."sponsorTimes" WHERE service='YouTube' AND hidden=0 AND votes > -2 AND `+where+` ORDER BY "startTime"`, arg))
+	})
+	if string(data) == "[]" {
+		return q.etag(data)
+	}
+	var candidates []M
+	must(json.Unmarshal(data, &candidates))
+	type group struct{ id, cid string }
+	buckets := map[group][]M{}
+	order := []group{}
+	private := false
+	owners := map[string]bool{}
+	ip := ""
+	for _, s := range candidates {
+		if !strings.HasPrefix(str(s, "hashedVideoID"), p) || !q.C.supports(str(s, "category"), str(s, "actionType")) {
+			continue
+		}
+		g := group{str(s, "videoID"), str(s, "cid")}
+		if cid := q.v("cid"); cid != "" && cid != g.cid {
+			continue
+		}
+		if num(s["shadowHidden"]) != 0 {
+			private = true
+			if ip == "" {
+				ip = q.identity(q.ctx, q.ip+q.C.GlobalSalt)
+			}
+			if one(q.ctx, q.privateExecutor(), `SELECT 1 FROM private."sponsorTimes" WHERE "videoID"=$1 AND (cid=$2 OR cid IS NULL OR cid='') AND "timeSubmitted"=$3 AND service='YouTube' AND "hashedIP"=$4 LIMIT 1`, g.id, g.cid, s["timeSubmitted"], ip) == nil {
+				continue
+			}
+		}
+		if buckets[g] == nil {
+			order = append(order, g)
+		}
+		buckets[g] = append(buckets[g], s)
+		owners[str(s, "userID")] = true
+	}
+	rep := q.reputations(owners)
+	out := []M{}
+	byID := map[string][]M{}
+	ids := []string{}
+	for _, g := range order {
+		for _, s := range choose(buckets[g], rep) {
+			if len(cats) > 0 && !slices.Contains(cats, str(s, "category")) || !slices.Contains(acts, str(s, "actionType")) {
+				continue
+			}
+			r := pick(s, "cid category actionType UUID videoDuration locked votes description")
+			r["segment"] = []any{s["startTime"], s["endTime"]}
+			if byID[g.id] == nil {
+				ids = append(ids, g.id)
+			}
+			byID[g.id] = append(byID[g.id], r)
+		}
+	}
+	for _, video := range ids {
+		if p == "" {
+			out = byID[video]
+		} else {
+			out = append(out, M{"videoID": video, "segments": byID[video]})
+		}
+	}
+	if private {
+		q.cacheFor(0)
+		return ok(out)
+	}
+	return q.etag(encode(out))
+}
+func choose(items []M, rep map[string]float64) []M {
+	type set struct {
+		members    []M
+		locked     bool
+		votes, rep float64
+	}
+	groups := []*set{}
+	first := 0
+	cursor := -1.0
+	for _, s := range items {
+		a, b := num(s["startTime"]), num(s["endTime"])
+		if a >= cursor {
+			first = len(groups)
+		}
+		cursor = max(cursor, b)
+		var selected *set
+		for _, g := range groups[first:] {
+			for _, other := range g.members {
+				if other["category"] != s["category"] {
+					continue
+				}
+				x, y := num(other["startTime"]), num(other["endTime"])
+				threshold := 0.1
+				if other["actionType"] != s["actionType"] {
+					threshold = 0.6
+				}
+				if (min(b, y)-max(a, x))/(max(b, y)-min(a, x)) >= threshold {
+					selected = g
+					break
+				}
+			}
+			if selected != nil {
+				break
+			}
+		}
+		if selected == nil {
+			selected = &set{}
+			groups = append(groups, selected)
+		}
+		r := num(s["reputation"])
+		if current := rep[str(s, "userID")]; current != 0 {
+			r = min(r, current)
+		}
+		s["reputation"] = r
+		selected.members = append(selected.members, s)
+		selected.votes += num(s["votes"])
+		selected.rep += r
+		selected.locked = selected.locked || num(s["locked"]) != 0
+	}
+	for _, g := range groups {
+		if g.locked {
+			g.members = slices.DeleteFunc(g.members, func(s M) bool { return num(s["locked"]) == 0 })
+		}
+		g.rep /= float64(len(g.members))
+	}
+	for _, kind := range []string{"full", "poi"} {
+		var best *set
+		other := []*set{}
+		for _, g := range groups {
+			if str(g.members[0], "actionType") != kind {
+				other = append(other, g)
+				continue
+			}
+			if best == nil || g.locked && !best.locked || g.locked == best.locked && better(g.votes+g.rep, best.votes+best.rep) {
+				best = g
+			}
+		}
+		groups = other
+		if best != nil {
+			groups = append(groups, best)
+		}
+	}
+	out := []M{}
+	for _, g := range groups {
+		b := g.members[0]
+		for _, s := range g.members[1:] {
+			if better(num(s["votes"])+num(s["reputation"]), num(b["votes"])+num(b["reputation"])) {
+				b = s
+			}
+		}
+		out = append(out, b)
+	}
+	return out
+}
+func better(a, b float64) bool { return a > b || a == b && rand.IntN(2) == 0 }
+func (q *request) labels(id, p string) result {
+	where, arg, scope := `"videoID"=$1`, id, "id:"+id
+	if p != "" {
+		where = `"hashedVideoID" LIKE $1`
+		arg = p + "%"
+		scope = "prefix:" + p
+	}
+	load := func() []byte {
+		a := q.segmentRows(`SELECT "videoID",cid,category,"UUID",locked,votes,"videoDuration" FROM public."sponsorTimes" WHERE service='YouTube' AND "actionType"='full' AND hidden=0 AND "shadowHidden"=0 AND votes > -2 AND `+where+` ORDER BY "startTime"`, arg)
+		type pair struct{ id, cid string }
+		order := []pair{}
+		best := map[pair]M{}
+		for _, s := range a {
+			cat := str(s, "category")
+			if !q.C.supports(cat, "full") {
+				continue
+			}
+			key := pair{str(s, "videoID"), str(s, "cid")}
+			old := best[key]
+			if old == nil {
+				order = append(order, key)
+			}
+			if old == nil || num(s["locked"]) > num(old["locked"]) || num(s["locked"]) == num(old["locked"]) && q.C.Categories[cat].FullVideoPriority < q.C.Categories[str(old, "category")].FullVideoPriority {
+				best[key] = s
+			}
+		}
+		out := []M{}
+		idx := map[string]int{}
+		for _, g := range order {
+			if p == "" {
+				out = append(out, pick(best[g], "cid category UUID locked votes videoDuration"))
+				continue
+			}
+			i, ok := idx[g.id]
+			if !ok {
+				i = len(out)
+				idx[g.id] = i
+				out = append(out, M{"videoID": g.id, "segments": []M{}})
+			}
+			out[i]["segments"] = append(out[i]["segments"].([]M), pick(best[g], "cid category"))
+		}
+		return encode(out)
+	}
+	if len(p) > 4 {
+		return q.etag(load())
+	}
+	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":"+scope, 300*time.Second, load))
+}
+func (q *request) portRead(id, p string) result {
+	if p != "" && (len(p) > 64 || !prefixRE.MatchString(p)) {
+		return bad("无效参数")
+	}
+	if p == "" && !bvRE.MatchString(id) {
+		return bad("无效BV号")
+	}
+	if q.has("cid") && !cidRE.MatchString(q.v("cid")) {
+		return bad("cid有误")
+	}
+	where, arg, key := `"bvID"=$1`, id, id
+	if p != "" {
+		where = `"hashedBvID" LIKE $1`
+		key = p[:min(3, len(p))]
+		arg = key + "%"
+	}
+	load := func() []byte {
+		return encode(q.all(`SELECT "bvID",cid,"ytbID","UUID",votes,locked FROM "portVideo" WHERE hidden=0 AND votes > -2 AND `+where, arg))
+	}
+	var data []byte
+	if len(p) > 0 && len(p) < 3 {
+		data = load()
+	} else {
+		data = q.cached(q.ctx, "go:port:"+key, 300*time.Second, load)
+	}
+	var out []M
+	must(json.Unmarshal(data, &out))
+	if p != "" {
+		return ok(slices.DeleteFunc(out, func(v M) bool { return !strings.HasPrefix(sha(str(v, "bvID")), p) }))
+	}
+	for _, r := range out {
+		if !q.has("cid") || q.v("cid") == str(r, "cid") {
+			return ok(r)
+		}
+	}
+	return status(404)
+}
+func (q *request) locks(id, p string) result {
+	acts, v := q.list("actionType", []string{"skip", "mute"})
+	if !v || id == "" && p == "" {
+		return status(400)
+	}
+	where, arg := `l."videoID"=$1`, id
+	if p != "" {
+		where = `l."hashedVideoID" LIKE $1`
+		arg = p + "%"
+	}
+	a := q.all(`SELECT l."videoID",l."hashedVideoID" as hash,l.category,l.reason,l."userID",n."userName" FROM "lockCategories" l LEFT JOIN "userNames" n USING ("userID") WHERE `+where+` AND l.service='YouTube' AND l."actionType"=ANY($2::text[]) ORDER BY l.id`, arg, pq.Array(acts))
+	out := []M{}
+	if q.name == "lockreason" {
+		cats, v := q.list("category", nil)
+		if !v {
+			return bad("Categories parameter does not match format requirements.")
+		}
+		for _, cat := range cats {
+			if !slices.ContainsFunc(acts, func(k string) bool { return q.C.supports(cat, k) }) {
+				continue
+			}
+			lock := M{"category": cat, "locked": 0, "reason": "", "userID": "", "userName": ""}
+			for _, r := range a {
+				if r["category"] == cat {
+					lock = M{"category": cat, "locked": 1, "reason": str(r, "reason"), "userID": str(r, "userID"), "userName": str(r, "userName")}
+					break
+				}
+			}
+			out = append(out, lock)
+		}
+		return ok(out)
+	}
+	by := map[string]M{}
+	for _, r := range a {
+		k := str(r, "videoID")
+		if by[k] == nil {
+			by[k] = M{"videoID": k, "hash": r["hash"], "categories": []string{}, "reason": ""}
+			out = append(out, by[k])
+		}
+		m := by[k]
+		m["categories"] = append(m["categories"].([]string), str(r, "category"))
+		if len(str(r, "reason")) > len(str(m, "reason")) {
+			m["reason"] = r["reason"]
+		}
+	}
+	if p != "" {
+		return ok(out)
+	}
+	if len(out) == 0 {
+		return status(404)
+	}
+	return ok(M{"reason": out[0]["reason"], "categories": out[0]["categories"], "actionTypes": acts})
+}
+func (q *request) search(id string) result {
+	if !q.fields("videoID category categories actionType actionTypes service page limit sortBy sortDir minVotes maxVotes minViews maxViews locked hidden ignored") {
+		return bad("Unknown parameter provided.")
+	}
+	if id == "" {
+		return bad("videoID not specified")
+	}
+	cats, acts, errs := q.filters(true)
+	if len(errs) > 0 {
+		if strings.HasPrefix(errs[0], "Conflicting") {
+			return bad("Conflicting parameters provided.")
+		}
+		if strings.HasPrefix(errs[0], "categories parameter") {
+			return bad("Categories parameter does not match format requirements.")
+		}
+		return bad(errs[0])
+	}
+	page, _ := strconv.Atoi(q.v("page"))
+	if page < 0 || page > math.MaxInt/100 {
+		page = 0
+	}
+	limit, _ := strconv.Atoi(q.v("limit"))
+	if limit < 1 || limit > 100 {
+		limit = 10
+	}
+	sort := ""
+	for _, k := range []string{"startTime", "endTime", "votes", "views"} {
+		if strings.EqualFold(q.v("sortBy"), k) {
+			sort = pq.QuoteIdentifier(k)
+			if q.v("sortDir") == "desc" {
+				sort += " DESC"
+			}
+			sort += ","
+		}
+	}
+	args := []any{id, pq.Array(acts)}
+	filter := `"actionType"=ANY($2::text[])`
+	for _, v := range []struct {
+		key, op string
+		def     float64
+	}{{"minVotes", "votes>=", -3}, {"minViews", "views>=", -1}, {"maxVotes", "votes<=", math.Inf(1)}, {"maxViews", "views<=", math.Inf(1)}} {
+		f := v.def
+		if q.has(v.key) {
+			var e error
+			f, e = strconv.ParseFloat(q.v(v.key), 64)
+			if e != nil {
+				continue
+			}
+		}
+		if !math.IsInf(f, 0) {
+			args = append(args, f)
+			filter += fmt.Sprintf(" AND %s$%d", v.op, len(args))
+		}
+	}
+	if len(cats) > 0 {
+		args = append(args, pq.Array(cats))
+		filter += fmt.Sprintf(" AND category=ANY($%d::text[])", len(args))
+	}
+	if q.v("locked") == "false" {
+		filter += " AND locked=0"
+	}
+	if q.v("hidden") == "false" {
+		filter += " AND hidden=0"
+	}
+	if q.v("ignored") == "false" {
+		filter += ` AND votes > -2 AND hidden=0 AND "shadowHidden"=0`
+	}
+	m := q.one(fmt.Sprintf(`WITH src AS MATERIALIZED (SELECT cid,"UUID","timeSubmitted","startTime","endTime",category,"actionType",votes,views,locked,hidden,"shadowHidden","userID",description FROM "sponsorTimes" WHERE "videoID"=$1 AND service='YouTube'),matches AS(SELECT * FROM src WHERE %s),page AS (SELECT * FROM matches ORDER BY %s"timeSubmitted","UUID" LIMIT %d OFFSET %d) SELECT EXISTS(SELECT 1 FROM src) AS present,(SELECT count(*) FROM matches) AS "segmentCount",coalesce((SELECT json_agg(page) FROM page),'[]') AS segments`, filter, sort, limit, page*limit), args...)
+	if m["present"] != true {
+		return status(404)
+	}
+	delete(m, "present")
+	m["page"] = page
+	return ok(m)
+}

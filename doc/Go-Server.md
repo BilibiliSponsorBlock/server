@@ -1,0 +1,111 @@
+# Go 服务端
+
+`golang` 分支保留公开 API v1 和镜像协议 v3。`cmd/bsb` 构建一个 Go 可执行文件，使用 `net/http` 接收请求，通过 `database/sql` 和 `lib/pq` 连接 PostgreSQL，通过 `go-redis` 访问 Redis。`internal/server/sql` 的业务查询嵌入二进制。迁移文件仍从 `databases/` 读取。运行服务无需启动 Node.js 后端。`src/` 和 `test/` 保留用于对照，React 网页由 Node.js 构建、Go 托管。
+
+## 本地启动
+
+需要 Go 1.25 或更新版本、PostgreSQL 18、启用 Redis 时可用的 Redis 实例。镜像和备份还需 PATH 中的 `pg_dump`、`pg_restore` 与 PostgreSQL 服务器版本兼容。构建网页和运行跨进程测试需 Node.js 22 及 npm。
+
+从仓库根目录运行。将 `config/config.json.example` 去掉注释、替换占位符，保存为本地 `config.json`。只在专用的本地回环数据库上使用下面的无 TLS 示例。不要使用测试盐值处理真实流量。
+
+```json
+{
+  "mode": "development",
+  "port": 9876,
+  "globalSalt": "replace-with-local-random-salt",
+  "postgres": {
+    "host": "127.0.0.1", "port": 5432, "user": "bsb_app",
+    "password": "replace-with-local-password", "db": "bsb_dev", "sslmode": "disable"
+  },
+  "redis": { "enabled": true, "socket": { "host": "127.0.0.1", "port": 6379 } },
+  "mirror": { "enabled": false },
+  "dumpDatabase": { "enabled": false }
+}
+```
+
+```sh
+make build-go
+make web
+mode=init-db-and-exit ./dist/bsb -config config.json
+./dist/bsb -config config.json
+```
+
+仅使用 API 时可省略 `make web`。网页入口为 `/`、`/rank` 和 `/community`。端口绑定所有接口，开发环境应限制入站访问。另一个终端可运行 `./dist/bsb -config config.json -healthcheck`，该命令访问回环地址 `/api/ready`，仅 HTTP 200 表示成功。SIGTERM 和 SIGINT 触发 HTTP 优雅退出，最长等待活动 HTTP 请求 15 秒，然后停止后台任务并关闭依赖连接。
+
+### 配置
+
+`internal/server/defaults.json` 提供默认值。`-config` 指定的 JSON 覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。分类覆盖使用 JSON 中的 `categories`。`UPDATE_PUBLISH_KEY` 单独由环境提供。可通过 `OTEL_ENABLED`、`OTEL_EXPORTER_OTLP_ENDPOINT`、`OTEL_SERVICE_NAME` 和 `OTEL_EXPORTER_OTLP_HEADERS` 配置遥测。设置 OTLP 端点也会开启导出。
+
+| 模式 | 用途 |
+| --- | --- |
+| `development` | 本地开发，面板按原始数据查询 |
+| `test` | 测试夹具，使用固定的回环访问者 IP |
+| `init-db-and-exit` | 初始化或升级 schema 后退出，不启动 HTTP |
+| `production` | 主站，按开关执行统计、镜像发布和备份 |
+| `mirror` | 可信镜像，独立数据库、节点身份和缓存 |
+
+显式指定角色。`readOnly=true` 要求已有数据库版本与代码一致，会拒绝写入，不能与 `mode=mirror` 同用。反向代理应覆盖外部传入的 `X-Forwarded-For`，避免污染限流和可见性判断。
+
+## 数据库与镜像
+
+`public` 版本为 47，`private` 版本为 22，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库升级前先备份，计划切换时保留原 `globalSalt`、配置、节点身份及回滚产物。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
+
+`docker/compose.mirror.yml` 自带的 PostgreSQL 镜像默认没有开启 TLS。配合 `docker/compose.mirror-tls.yml` 使用时，`BSB_PG_CERT` 指向包含 DNS 名 `database` 的服务器证书，`BSB_PG_KEY` 指向仅数据库进程可读的配套密钥，`BSB_PG_CA` 指向签发该证书的 CA。遵守 PostgreSQL 的证书文件属主与权限要求。数据库端只读挂载服务器证书和密钥，Go 容器只挂载 CA。参考[镜像配置](Mirror.md)。
+
+```sh
+# 镜像节点读取或创建身份，输出节点 ID 与公钥
+./dist/bsb -config config.json identity
+# 主站签发或轮换 token，输出仅通过可信渠道交给对应节点
+./dist/bsb -config config.json issue NODE_UUID 'Mirror'
+# 主站撤销指定节点
+./dist/bsb -config config.json revoke NODE_UUID
+```
+
+镜像需配置 `mirror.enabled=true`、`primaryURL`、`publicURL` 和 `token`。两个地址应为可验证的公网 HTTPS origin。启动时经签名上报和回源验证，首次恢复白名单快照，再按序回放增量。快照仅解析允许的 COPY 数据，恢复失败时数据库事务回滚。节点恢复前会生成临时保护备份，恢复成功后移除该临时文件。
+
+`internal/server/tables.go` 中的 25 张表包含分段和原有用户、投票、权限等业务信息。`public.sponsorTimes` 仅 `views` 改变时传递增量。`private.segment_daily_stats`、面板及贡献汇总、统计队列和在线使用量回执留在主站。镜像的 `overview`、`leaderboard`、`communityStats`、`contributionStats` 通过主站公开接口获取。接管前须隔离原主站，镜像接管后无法从累计值还原每日历史，相应统计会被禁用。
+
+## 计数与汇总
+
+使用量默认先进入内存，每 50 毫秒或满 500 条写入一次，最多等待 20,000 条。队列满时返回 503。有效上报按 UUID 和上海日期合并，累计与每日值同事务提交，提交成功才确认。进程崩溃可能丢失未确认的队列。客户端重新上报会生成新请求，无法跨请求去重。镜像按操作 ID 处理重放，在线回执与计数同事务写入。
+
+生产汇总按 `owners → videos → drain → days → active` 推进。进度与该批数据同事务提交，重启后继续。默认每批扫描 2,000 行，初始队列每批 500 条，批间暂停 500 毫秒，正常增量间隔 30 秒。数据库或主机繁忙时暂停，失败后指数退避。查看 `/api/status` 中的 `statistics.rollups` 和 `statistics.views`。汇总未就绪时面板可能返回 503，避免触发全量扫描。启用贡献及社区统计需同时设置 `contributionStats.enabled` 与包含时区的 `collectionStartedAt`。
+
+## 隔离测试
+
+只使用可丢弃的、只监听回环地址的 PostgreSQL 和 Redis。测试账号需要建库权限。原项目部分测试会删除测试库并清空整个 Redis 实例，切换 Redis DB 编号不能隔离这类操作。以下端口为示例，需与专用实例一致。账号和密码可通过 `postgres_user`、`postgres_password` 覆盖 `config/ci.json` 中的测试值。
+
+```sh
+npm ci
+make web
+export BSB_GO_TEST=1 TEST_POSTGRES=1
+export postgres_host=127.0.0.1 postgres_port=55439 postgres_db=bsb_test_go
+export redis_socket_host=127.0.0.1 redis_socket_port=56443
+make check-go
+BSB_GO_SCALE=1 go test -race ./internal/server -run 'TestLargeBackfill|TestRollupRecovery' -count=1 -timeout 5m -v
+```
+
+`make check-go` 执行构建、模块校验、`go vet`、Go 竞态检测、双向签名验证及跨进程 HTTP 测试。`scripts/test-go-http.cjs` 使用原项目 Mocha 断言访问真实 Go 子进程，还检查健康命令、初始化、静态资源、SIGTERM 和重启。依赖原进程内部替身、假时钟或特定 Node 缓存键的测试仍由 `npm test` 单独运行。未设置 `BSB_GO_TEST=1` 时，Go 测试会跳过外部依赖用例。
+
+### 本地测量
+
+在相同的隔离环境先执行 `npm run tsc` 生成原版服务，再运行 `node scripts/compare-go-reads.cjs dist/bsb`。样本为 1,200 个合成视频，按 58% 标签、19% 前缀分段、15% 精确分段、6% 搬运、2% 分类锁混合请求。先以 20 并发遍历一轮，随后每个速率测 10 秒。下面为一次本机 Apple Silicon 测量。CPU 以单核为 100%，RSS 取每档结束时的值。
+
+| 预热后请求量 | Go CPU | Node CPU | Go P95 | Node P95 | Go RSS | Node RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 150 次/秒 | 3.01% | 7.12% | 1.09 ms | 2.55 ms | 32 MiB | 114 MiB |
+| 500 次/秒 | 8.70% | 15.81% | 0.82 ms | 1.91 ms | 33 MiB | 121 MiB |
+
+首次遍历的进程 CPU 时间约为 Go 200 ms、Node 210 ms，P95 为 1.69 ms、4.03 ms。Go 并行执行时短时间占用更多核。未清空数据库或操作系统缓存。以上只测应用进程，未计入数据库、Redis、反向代理、网络和云主机配额，不能推算生产整机 CPU。
+
+另一次回填使用 483,857 条合成分段、319,278 个不同视频、54,000 名投稿者和 46,723 条日统计。未启用竞态检测时，汇总执行约 7.94 秒，最长一批约 91 毫秒。该耗时不含构造数据、服务重启和批间等待。生产环境还会受调度间隔、索引、磁盘和负载影响。
+
+## 切换前核对
+
+- `dumpDatabase.s3Upload.zipPassword` 指定 AES-256 ZIP 密码。S3 自动上传和 `userCounterURL` 支持配置文件中明确指定的 HTTPS 目标，校验证书并固定协议、主机及端口。禁止重定向，只有本机 `127.0.0.1` 可用 HTTP。环境变量不得改写目标。参见[备份与恢复](Database-Backups.md)。本地归档保持 PostgreSQL 自定义格式。`mirror.cleanupManagedBackups` 默认关闭，打开后只清理本节点登记且哈希匹配的过期镜像快照。
+- `userCounterURL` 默认关闭。设置为可信计数服务的基础地址，例如 `https://counter.example.org`，并设置非空的 `globalSalt`。服务调用 `POST /api/v1/addIP?hashedIP=…`，按 `1 / userCounterRatio` 抽样，默认 1/10。只发送 SHA-256(IP + globalSalt) 十六进制摘要，队列已满时丢弃样本，发送超时 2 秒。插件使用量上报和每日统计独立运行。
+- `postgresPrivateMax` 控制独立私有连接池。跨 schema 事务始终使用同一连接。可通过 `postgresReadOnly` 为公开分段及标签读取配置副本，`weight=1` 时约一半请求读副本。启用 `fallbackOnFail` 后，副本失败时回退主库，30 秒后再试。
+- `redisRead` 通过独立的 `socket.host`、`socket.port`、`database` 和 `weight` 配置缓存读取副本。限流、租约和写入使用主实例。`redis.useCompression` 为业务缓存启用 LZ4 块、Base64 与 `.c` 键后缀。`redis.dragonflyMode` 额外发布和消费 `__redis__:invalidate` 消息。失效协议已在 Redis 上测试，未使用真实 Dragonfly 进程。
+- Go 有独立的 `go:` 缓存键和状态指标。避免两种后端交替写入同一业务库并依赖彼此的缓存失效。
+- CID 验证使用本地模拟元数据和合成预览覆盖核心流程。实际公网 CDN、全部裁剪变体和证据字段仍需对照。两种语言的签名互通测试只覆盖身份和签名，完整双节点演练使用 Go 主站和 Go 镜像。
+- 验证了 Linux amd64 静态交叉编译。当前开发机未安装 Docker，未实测镜像构建、Compose 合并、数据库证书挂载和容器运行。正式发布遵循[生产部署流程](Production-Deployment.md)。

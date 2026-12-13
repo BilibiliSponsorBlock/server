@@ -100,11 +100,11 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 应用代码、Dockerfile、Compose 和运行配置的变更均按以下顺序上线：提交并推送到 `master`，等待同一提交的 `Server checks` 和 `Build and publish server` 两个工作流成功，再部署该提交对应的 CI 产物。主站使用已核验产物，不在本机或服务器重新构建生产镜像。
 
-检查定义在 [checks.yml](../.github/workflows/checks.yml)，镜像构建发布定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。推送 `master` 时分别启动两个独立工作流：检查使用 Node.js 22、PostgreSQL 18、Redis 7，运行 `npm run lint` 和 `npm test`；构建不等待检查，独立发布 `dev`。PR 只运行检查。推送新建的 Git tag 只构建并发布 `latest`，不会再执行检查工作流。Dockerfile 内生成运行代码所需的 TypeScript 编译仍会执行。
+检查定义在 [checks.yml](../.github/workflows/checks.yml)，镜像构建发布定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。包含此工作流的 `golang` 或 `master` 提交推送时会分别启动检查和构建。检查覆盖 Go、TypeScript、网页及 PostgreSQL。构建独立发布 `server-go:dev`，PR 只运行检查。新建 Git tag 推送或正式 GitHub Release 发布时构建 `server-go:latest`。Dockerfile 分阶段编译 Go 服务和 React 网页。分支镜像用于验证，生产仍需选取 `master` 对应的 SHA 或 digest。
 
-两个工作流可以分别手动触发：分支可运行检查，只有 `master` 的手动构建会发布 `dev`；tag 上手动检查会跳过，手动构建 tag、更新已有 tag 或删除 tag 均不发布镜像。检查失败不会阻止镜像发布，因此部署时仍须独立核对检查结果。
+两个分支均可手动触发构建并发布 `dev`。手动构建 tag、更新已有 tag 或删除 tag 均不发布镜像。检查失败不会阻止镜像发布，部署时仍须独立核对检查结果。
 
-当前仓库发布 `linux/amd64` 镜像到 `ghcr.io/bilibilisponsorblock/server`。每次发布同时附带 `sha-<完整提交号>` 标签，`dev` 与 `latest` 分别对应开发构建和新 tag 发布。正式版本应先将提交合并到 `master` 并确认该提交的检查通过，再创建并推送对应 Git tag，等待 tag 的镜像构建成功；tag 工作流不重复检查。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出本次镜像的完整 digest。
+当前仓库发布 `linux/amd64` 镜像到 `ghcr.io/bilibilisponsorblock/server-go`。每次发布同时附带 `sha-<完整提交号>` 标签，`dev` 与 `latest` 分别对应开发构建和新 tag 发布。正式版本应先将提交合并到 `master` 并确认该提交的检查通过，再创建并推送对应 Git tag，等待 tag 的镜像构建成功；tag 工作流不重复检查。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出本次镜像的完整 digest。
 
 部署前记录目标完整提交号、成功的 CI 运行链接和镜像 digest。CI 会发布 `sha-<完整提交号>` 标签；拉取后固定 digest，核对镜像的 `org.opencontainers.image.revision` 与目标提交一致。仅镜像可拉取不代表测试已经全部通过。
 

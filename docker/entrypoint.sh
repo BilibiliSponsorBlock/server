@@ -9,4 +9,4 @@ fi
 
 mkdir -p "${dumpDatabase_appExportPath:-/usr/src/export}"
 
-exec node -r ./dist/src/otel-register.js dist/src/index.js
+exec bsb -config config.json

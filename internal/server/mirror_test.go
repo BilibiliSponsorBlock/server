@@ -1,0 +1,159 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestMirrorTLS(t *testing.T) {
+	ctx := context.Background()
+	primary := fixture(t)
+	mirror := fixture(t)
+	mainAPI, edgeAPI := httptest.NewTLSServer(primary), httptest.NewTLSServer(mirror)
+	defer mainAPI.Close()
+	defer edgeAPI.Close()
+	primary.C.Mode = "production"
+	mirror.C.Mode = "mirror"
+	for _, s := range []*Server{primary, mirror} {
+		s.C.Mirror.Enabled = true
+		s.C.Mirror.RequireAuth = true
+		s.C.Mirror.RequestMaxBytes = 16384
+		s.C.Mirror.Name = "test"
+		s.C.Mirror.Token = "test-only"
+		s.C.Mirror.PrimaryURL = mainAPI.URL
+		s.C.Mirror.PublicURL = edgeAPI.URL
+		if e := s.mirror.init(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// Pin the fixture CA to its two in-process servers. Production transports reject loopback.
+	primary.mirror.client = edgeAPI.Client()
+	mirror.mirror.client = mainAPI.Client()
+	mirror.run(mirror.mirror.forwardLoop)
+	id := mirror.mirror.node.ID
+	exec(ctx, primary.db, `INSERT INTO private.mirror(id,name,token) VALUES($1,'edge',$2)`, id, sha("test-only"))
+	k := seed(t, primary, "BV9999999999")
+	if e := primary.mirror.backup(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if e := mirror.mirror.sync(ctx); e != nil {
+		t.Fatal(e)
+	}
+	if !mirror.mirror.ready.Load() {
+		t.Fatal("not ready")
+	}
+	fetch(t, mirror, "GET", "/api/skipSegments?videoID=BV9999999999", nil, 200)
+	var g sync.WaitGroup
+	for range 20 {
+		g.Add(1)
+		go func() {
+			defer g.Done()
+			r := call(mirror, "POST", "/api/viewedVideoSponsorTime", M{"UUID": k})
+			if r.Code != 200 || r.Header().Get("X-Mirror-Write-Status") != "forwarded" {
+				t.Errorf("forwarding: %d %s", r.Code, r.Body.String())
+			}
+		}()
+	}
+	g.Wait()
+	op := operation{uuid(), "viewedVideoSponsorTime", time.Now().UnixMilli(), M{}, M{"UUID": k}, "192.0.2.1", "test"}
+	conflict := op
+	conflict.Agent = "different content"
+	for range 2 {
+		rs, e := mirror.mirror.send(ctx, []operation{op, op, conflict}, true)
+		if e != nil || len(rs) != 3 || rs[0].Status != 200 || rs[1].Status != 200 || rs[2].Status != 409 {
+			t.Fatal(rs, e)
+		}
+	}
+	for i := range 124 {
+		exec(ctx, primary.db, `UPDATE public."sponsorTimes" SET views=views+1 WHERE "UUID"=$1`, k)
+		if i == 49 {
+			exec(ctx, primary.db, `INSERT INTO "userNames" VALUES('unicode',$1,0)`, strings.Repeat("镜像👍", 3000))
+		}
+	}
+	if n, e := primary.mirror.publish(ctx); e != nil || n < 125 {
+		t.Fatal(n, e)
+	}
+	for range 2 {
+		if e := mirror.mirror.sync(ctx); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, s := range []*Server{primary, mirror} {
+		if v := num(one(ctx, s.db, `SELECT views FROM "sponsorTimes" WHERE "UUID"=$1`, k)["views"]); v != 145 {
+			t.Fatalf("%s views %v", s.C.Mode, v)
+		}
+	}
+	if got := num(one(ctx, mirror.db, "SELECT count(*) n FROM private.segment_daily_stats")["n"]); got != 0 {
+		t.Fatalf("unexpected replicated daily stats: %v", got)
+	}
+	if got := num(one(ctx, primary.db, "SELECT sum(skip_count) n FROM private.segment_daily_stats")["n"]); got != 21 {
+		t.Fatalf("primary count %v", got)
+	}
+	if got := str(one(ctx, mirror.db, `SELECT "userName" FROM "userNames" WHERE "userID"='unicode'`), "userName"); got != strings.Repeat("镜像👍", 3000) {
+		t.Fatal("chunk mismatch")
+	}
+	fetch(t, mirror, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)
+	exec(ctx, primary.db, `UPDATE private.mirror SET enabled=false WHERE id=$1`, id)
+	if e := mirror.mirror.sync(ctx); e != upstreamError(401) {
+		t.Fatalf("expected 401, got %v", e)
+	}
+	mirror.C.Mode = "production"
+	if e := mirror.mirror.setup(); e != nil {
+		t.Fatal(e)
+	}
+	if mirror.C.ContributionStats.Enabled {
+		t.Fatal("promotion must not serve unverified daily history")
+	}
+}
+func TestMirrorRollback(t *testing.T) {
+	s := fixture(t)
+	s.C.Mode = "production"
+	s.C.Mirror.Enabled = true
+	if e := s.mirror.init(); e != nil {
+		t.Fatal(e)
+	}
+	ctx := context.Background()
+	id := seed(t, s, "test")
+	epoch := uuid()
+	store(ctx, s.db, "replica", M{"epoch": epoch, "cursor": "9007199254740993", "includedTransactions": []string{}})
+	payload := string(encode([]M{{"table": "public.sponsorTimes", "action": "VIEWS", "views": []M{{"uuid": id, "id": "25", "delta": "7"}}}, {"table": "private.segment_daily_stats", "action": "DELETE", "old": "{}"}}))
+	if e := s.mirror.apply(ctx, epoch, "9007199254740994", "1", payload, sha(payload)); e == nil {
+		t.Fatal("forbidden table")
+	}
+	if num(one(ctx, s.db, `SELECT views FROM "sponsorTimes" WHERE "UUID"=$1`, id)["views"]) != 0 {
+		t.Fatal("partial transaction")
+	}
+	var saved M
+	if e := json.Unmarshal(encode(state(ctx, s.db, "replica")), &saved); e != nil || saved["cursor"] != "9007199254740993" {
+		t.Fatal(saved, e)
+	}
+}
+
+func TestMirrorReceiptRollback(t *testing.T) {
+	s := fixture(t)
+	key := seed(t, s, "mirror-retry")
+	node := uuid()
+	view := operation{uuid(), "viewedVideoSponsorTime", time.Now().UnixMilli(), M{}, M{"UUID": key}, "192.0.2.5", "test"}
+	raw := []json.RawMessage{encode(view)}
+	exec(s.ctx, s.db, `ALTER TABLE private.statistics_view_receipts ADD CONSTRAINT fail_receipt CHECK(false) NOT VALID`)
+	if err := guard(func() error { s.mirror.replay(s.ctx, node, raw, true); return nil }); err == nil {
+		t.Fatal("expected receipt insertion to fail")
+	}
+	if num(one(s.ctx, s.db, `SELECT views FROM "sponsorTimes" WHERE "UUID"=$1`, key)["views"]) != 0 || one(s.ctx, s.db, `SELECT 1 FROM private.segment_daily_stats`) != nil {
+		t.Fatal("counters committed without receipt")
+	}
+	exec(s.ctx, s.db, `ALTER TABLE private.statistics_view_receipts DROP CONSTRAINT fail_receipt`)
+	for range 2 {
+		if r := s.mirror.replay(s.ctx, node, raw, true); len(r) != 1 || r[0].Status != 200 {
+			t.Fatal(r)
+		}
+	}
+	if num(one(s.ctx, s.db, `SELECT views FROM "sponsorTimes" WHERE "UUID"=$1`, key)["views"]) != 1 {
+		t.Fatal("failed retry deduplication")
+	}
+}

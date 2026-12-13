@@ -10,27 +10,25 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 浏览器插件客户端的项目地址: <https://github.com/BilibiliSponsorBlock/plugin>
 
-# 构建项目
+# Go 服务端
 
-0. 安装node，git，npm，熟悉命令行工具。
+`golang` 分支使用 Go 1.25 或更高版本构建后端。运行时需要 PostgreSQL，启用缓存、临时 VIP 或 CID 迁移等功能时还需要 Redis。前端仍使用 Node.js 22 和 npm 构建。详细配置、数据库 TLS、开发验证与兼容性差异见 [Go 服务端说明](doc/Go-Server.md)。
 
-1. 执行 `npm install` 安装依赖。
-
-2. 将 `config/config.json.example` 复制到项目根目录，命名为 `config.json`，并且调整里面的参数。记得删除所有的注释。
-
-    服务端统一使用 PostgreSQL，并依赖 Redis。请在 `config.json` 的 `postgres` 对象中配置数据库地址、端口、账号、密码和 `db`，同时配置 `redis` 连接。`postgres.enabled` 默认为 `true`；`db` 和 `privateDB` 都使用 Postgres 适配器，分别访问同一个数据库的 `public` 和 `private` schema，无需配置单独的私有数据库。
-
-3. 启动 PostgreSQL 和 Redis，准备下述测试数据库后，执行 `npm test` 运行所有测试，执行 `npm run tsc` 检查编译，执行 `npm run start` 启动项目。
+1. 在项目根目录准备 `config.json`，可参考 `config/config.json.example` 去掉注释并替换占位值。`public` 和 `private` 使用同一数据库。Go 默认关闭 PostgreSQL TLS。跨主机连接建议设置 `postgres.sslmode=verify-full` 并核对证书。
+2. 执行 `make build-go` 构建 `dist/bsb`。需要托管网页时执行 `make web`。
+3. 启动本地依赖后执行 `./dist/bsb -config config.json`。另一个终端可执行 `./dist/bsb -config config.json -healthcheck` 检查服务。
 
 # 开发
 
-使用命令 `npm run dev` 启动服务，可以在项目文件发生变化的时候自动重启服务。
+`make run-go` 重新编译并启动服务。`make check-go` 需要专用的本地 PostgreSQL 与 Redis、原项目测试依赖和构建好的网页。请按 [隔离测试步骤](doc/Go-Server.md#隔离测试) 设置环境。`npm run dev` 和 `npm test` 仍对应原 TypeScript 服务。
 
 # 目录结构
 
 | 目录 | 用途 |
 | --- | --- |
-| `src/` | 服务端业务代码 |
+| `cmd/bsb/` | Go 服务端和镜像管理命令入口 |
+| `internal/server/` | Go 业务逻辑、嵌入式 SQL、默认配置和原生测试 |
+| `src/` | 原 TypeScript 后端，保留用于兼容性对照 |
 | `web/` | React + shadcn 网站前端，构建后由后端托管 |
 | `test/` | 测试用例、Mock 和测试工具 |
 | `config/` | 本地配置样例、PostgreSQL 测试配置、Nodemon 和覆盖率配置 |
@@ -56,7 +54,7 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 
 镜像节点的 Docker 配置、每日 PostgreSQL 备份、双向同步、鉴权和接管流程见[镜像部署与同步说明](doc/Mirror.md)。
 
-自动备份与镜像快照共用一次完整 PostgreSQL 导出：生产 Mirror 从 `internal.dump` 离线提取业务快照，`dumpDatabase.enabled=true` 时再保留同一归档的日期文件并按配置上传 S3；关闭 Mirror 时，该开关控制独立自动备份。完整归档包含 public/private 私有数据，不能公开分发。文件名包含 UTC 日期时间与唯一标识，日期归档的本地和 S3 历史均不自动删除；旧 CSV/zip 导出已移除。配置、手动执行及恢复检查见 [数据库备份与 S3 上传](doc/Database-Backups.md)。
+Go 后端支持 PostgreSQL 本地归档、镜像业务快照及[加密 ZIP 备份](doc/Database-Backups.md)。支持在 `config.json` 中指定受信任的 HTTPS S3 兼容存储，上传前使用 `dumpDatabase.s3Upload.zipPassword` 加密。开启 `mirror.cleanupManagedBackups` 可按保留期清理本节点已登记并通过校验的快照。完整归档包含私有数据，必须限制访问。
 
 # API 文档
 
@@ -82,7 +80,7 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 UPDATE_PUBLISH_KEY=
 ```
 
-`docker/compose.prod.yml` 已将此变量传入后端容器。环境变量文件通过 Compose 的 `--env-file` 指定，或按 Compose 规则加载项目根目录的 `.env`。修改后需按正常部署流程重新创建后端容器，单纯 `docker restart` 不会加载新的环境变量。直接运行 Node.js 时，需由 shell 或进程管理器设置环境变量，应用不会自动读取 `.env` 文件。
+`docker/compose.prod.yml` 已将此变量传入后端容器。环境变量文件通过 Compose 的 `--env-file` 指定，或按 Compose 规则加载项目根目录的 `.env`。修改后需按正常部署流程重新创建后端容器，单纯 `docker restart` 不会加载新的环境变量。直接运行服务时，需由 shell 或进程管理器设置环境变量，应用不会自动读取 `.env` 文件。
 
 插件仓库还需在 Actions 的 **Variables** 中配置 `UPDATE_SERVER_URL`，填写本后端的 HTTPS 根地址，**不包含 `/api/update`**；发布工作流会自动追加接口路径。密钥缺失、少于 32 字符或包含空白时，POST 返回 `503 publishing_disabled`，公开查询不受影响。密钥仅用于发布，不会进入插件包；不要将真实密钥或包含密钥的环境变量文件提交到 Git。
 
@@ -98,26 +96,28 @@ UPDATE_PUBLISH_KEY=
 
 后端使用两个独立工作流：
 
-- [Server checks](.github/workflows/checks.yml)：使用 Node.js 22、PostgreSQL 18 和 Redis 7，安装依赖后运行 ESLint、TypeScript 编译及完整测试。
+- [Server checks](.github/workflows/checks.yml)：使用 Go、Node.js 22、PostgreSQL 18 和 Redis 7，运行原版回归、Go 竞态检测和跨进程 HTTP 测试。
 - [Build and publish server](.github/workflows/build-and-publish.yml)：构建并发布 Docker 镜像，不依赖检查工作流的结果。
 
 | 触发方式 | 检查 | 镜像构建与发布 |
 | --- | --- | --- |
+| 推送到 `golang` | 运行 | 独立运行，发布 `dev`、`sha-<完整提交号>` |
 | 推送到 `master` | 运行 | 独立运行，发布 `dev`、`sha-<完整提交号>` |
 | 推送新建的 Git tag（例如 `v0.2.0`） | 不运行 | 发布 `latest`、`sha-<完整提交号>` |
+| 在 Go 版本的标签上发布正式 GitHub Release | 不运行 | 发布 `latest`、`sha-<完整提交号>` |
 | 针对 `master` 的 PR | 运行 | 不运行 |
 
-`master` 每次推送会分别启动检查和构建，检查失败不会阻止镜像构建或发布。需要手动执行时，在 Actions 中选择对应工作流：检查可在分支上单独运行，镜像发布仅支持在 `master` 手动运行。tag 上手动触发检查会跳过；手动运行 tag 的构建、更新已有 tag 或删除 tag 均不发布镜像。只有新 tag 的推送工作流会更新 `latest`。
+此表适用于包含 Go 工作流的提交。`golang` 和 `master` 的分支推送分别触发检查和镜像构建，两个工作流独立执行。手动构建仅支持这两个分支。沿用原有新 Git 标签推送即发布 `latest` 的规则，也支持从已有标签发布正式 GitHub Release。更新或删除 Git 标签、在标签上手动构建均不发布。发布 Go 版本时，请确认标签指向包含 Go 工作流的提交。旧版分支的镜像仍使用原有 `server` 包。
 
-镜像构建以仓库根目录为上下文，使用 `docker/Dockerfile` 生成 `linux/amd64` 镜像。Dockerfile 仍会执行生成运行代码所需的 TypeScript 编译，但不运行 ESLint 或 PostgreSQL 测试。镜像推送到 GitHub Container Registry：
+镜像构建以仓库根目录为上下文，使用 `docker/Dockerfile` 生成 `linux/amd64` 镜像。Dockerfile 分阶段构建 React 前端和 Go 二进制，运行镜像包含 PostgreSQL 18 客户端工具。镜像推送到 GitHub Container Registry：
 
 ```text
-ghcr.io/bilibilisponsorblock/server:dev
-ghcr.io/bilibilisponsorblock/server:latest
-ghcr.io/bilibilisponsorblock/server:sha-<完整提交号>
+ghcr.io/bilibilisponsorblock/server-go:dev
+ghcr.io/bilibilisponsorblock/server-go:latest
+ghcr.io/bilibilisponsorblock/server-go:sha-<完整提交号>
 ```
 
-镜像路径按 GitHub 仓库名称自动生成并转为小写。发布使用 `GITHUB_TOKEN` 的 `packages: write` 权限，无需额外配置 PAT；仓库或组织策略需允许发布 Packages。首次发布后，可在 GitHub Packages 设置中将镜像设为 Public，以允许匿名拉取；私有镜像拉取需要另行认证。
+包名固定为 `server-go`，命名空间为小写的 GitHub 仓库所有者。发布使用 `GITHUB_TOKEN` 的 `packages: write` 权限，无需额外配置 PAT；仓库或组织策略需允许发布 Packages。首次发布后，可在 GitHub Packages 设置中将镜像设为 Public，以允许匿名拉取；私有镜像拉取需要另行认证。
 
 每次发布会在 Actions 运行摘要中记录镜像标签和 digest。正式部署使用已验证提交的 SHA 标签或 digest，具体流程见[主站部署文档](doc/Production-Deployment.md#ci-产物部署)。工作流只发布镜像，不自动更新服务器。
 

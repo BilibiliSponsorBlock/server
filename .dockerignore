@@ -17,3 +17,9 @@ docker/database-export
 databases/*.db
 databases/*.db-shm
 databases/*.db-wal
+working
+databases/mirror-state
+databases/mirror-backups
+databases/cache
+*.key
+*.pem

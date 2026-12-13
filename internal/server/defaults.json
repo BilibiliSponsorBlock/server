@@ -1,0 +1,354 @@
+{
+  "mirror": {
+    "enabled": true,
+    "backupOnStartup": true,
+    "primaryURL": "",
+    "publicURL": "",
+    "name": "Mirror",
+    "token": "",
+    "requireAuth": true,
+    "directoryEnabled": true,
+    "intervalMs": 300000,
+    "stateDirectory": "./databases/mirror-state",
+    "backupDirectory": "./databases/mirror-backups",
+    "backupSchedule": "0 6 * * *",
+    "backupDays": 7,
+    "cleanupManagedBackups": false,
+    "logDays": 30,
+    "queueMaxBytes": 104857600,
+    "requestMaxBytes": 1048576
+  },
+  "statistics": {
+    "batchWriteEnabled": true,
+    "flushIntervalMs": 50,
+    "maxBatchEvents": 500,
+    "maxPendingEvents": 20000,
+    "rollupEnabled": true,
+    "rollupIntervalMs": 30000,
+    "rollupSeedBatchSize": 2000,
+    "rollupBatchSize": 500,
+    "rollupBatchDelayMs": 500,
+    "redisLeaderboardEnabled": true
+  },
+  "contributionStats": {
+    "enabled": false,
+    "collectionStartedAt": null
+  },
+  "port": 8080,
+  "createDatabaseIfNotExist": true,
+  "schemaFolder": "./databases",
+  "readOnly": false,
+  "ota": {
+    "enabled": false
+  },
+  "maxTitleLength": 110,
+  "maxNumberOfActiveWarnings": 1,
+  "hoursAfterWarningExpires": 16300000,
+  "adminUserID": "",
+  "minReputationToSubmitFiller": 0,
+  "globalSalt": null,
+  "mode": "",
+  "bilibiliApiURL": "https://api.bilibili.com",
+  "bilibiliFallbackApiURL": "",
+  "cidReplacement": {
+    "enabled": true,
+    "apiProxyURL": "",
+    "cdnFallbackProxyURL": "",
+    "cdnTLSMaxVersion": "TLSv1.2",
+    "cacheDirectory": "./databases/cache/cid",
+    "cacheMaxBytes": 268435456,
+    "cacheMaxEntries": 4096
+  },
+  "rateLimit": {
+    "vote": {
+      "windowMs": 900000,
+      "max": 15,
+      "message": "OK",
+      "statusCode": 200
+    },
+    "view": {
+      "windowMs": 900000,
+      "max": 10,
+      "statusCode": 200,
+      "message": "OK"
+    }
+  },
+  "userCounterURL": null,
+  "userCounterRatio": 10,
+  "maxRewardTimePerSegmentInSeconds": 600,
+  "poiMinimumStartTime": 2,
+  "postgres": {
+    "enabled": true,
+    "user": "",
+    "host": "127.0.0.1",
+    "password": "",
+    "port": 5432,
+    "db": "sponsorTimes",
+    "max": 10,
+    "connectionTimeoutMillis": 5000,
+    "idleTimeoutMillis": 10000,
+    "maxTries": 3,
+    "maxActiveRequests": 0,
+    "timeout": 60000,
+    "highLoadThreshold": 10,
+    "redisTimeoutThreshold": 1000,
+    "sslmode": "disable"
+  },
+  "postgresReadOnly": {
+    "enabled": false,
+    "weight": 1,
+    "user": "",
+    "host": "",
+    "password": "",
+    "port": 5432,
+    "db": "sponsorTimes",
+    "readTimeout": 250,
+    "max": 10,
+    "connectionTimeoutMillis": 5000,
+    "idleTimeoutMillis": 10000,
+    "maxTries": 3,
+    "fallbackOnFail": true,
+    "stopRetryThreshold": 800,
+    "sslmode": "disable"
+  },
+  "postgresPrivateMax": 10,
+  "dumpDatabase": {
+    "enabled": false,
+    "schedule": "0 6 * * *",
+    "appExportPath": "./docker/database-export",
+    "s3Upload": {
+      "enabled": false,
+      "region": "",
+      "endpoint": "",
+      "accessKeyId": "",
+      "secretAccessKey": "",
+      "bucket": "",
+      "path": "",
+      "zipPassword": ""
+    }
+  },
+  "crons": {
+    "enabled": false
+  },
+  "redis": {
+    "enabled": false,
+    "database": 0,
+    "socket": {
+      "host": "",
+      "port": 0
+    },
+    "disableOfflineQueue": true,
+    "expiryTime": 86400,
+    "getTimeout": 40,
+    "maxConnections": 15000,
+    "maxWriteConnections": 1000,
+    "commandsQueueMaxLength": 3000,
+    "stopWritingAfterResponseTime": 50,
+    "responseTimePause": 1000,
+    "disableHashCache": false,
+    "clientCacheSize": 33554432,
+    "useCompression": false,
+    "dragonflyMode": false
+  },
+  "redisRead": {
+    "enabled": false,
+    "database": 0,
+    "username": "",
+    "password": "",
+    "getTimeout": 40,
+    "socket": {
+      "host": "",
+      "port": 0
+    },
+    "disableOfflineQueue": true,
+    "weight": 1
+  },
+  "redisRateLimit": true,
+  "tokenSeed": "",
+  "minUserIDLength": 30,
+  "useCacheForSegmentGroups": false,
+  "maxConnections": 100,
+  "maxResponseTime": 1000,
+  "maxResponseTimeWhileLoadingCache": 2000,
+  "otel": {
+    "enabled": false,
+    "serviceName": "SponsorBlockServer",
+    "endpoint": "http://localhost:4318",
+    "headers": "",
+    "traces": true,
+    "metrics": true,
+    "metricsIntervalMs": 60000
+  },
+  "categories": {
+    "sponsor": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 1,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 0,
+      "actions": [
+        "skip",
+        "mute",
+        "full"
+      ]
+    },
+    "selfpromo": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 2,
+      "actions": [
+        "skip",
+        "mute",
+        "full"
+      ]
+    },
+    "exclusive_access": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 1,
+      "actions": [
+        "full"
+      ]
+    },
+    "aigc_voiceover": {
+      "enabled": true,
+      "sponsorBlock": false,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "full"
+      ]
+    },
+    "aigc_script": {
+      "enabled": true,
+      "sponsorBlock": false,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "full"
+      ]
+    },
+    "aigc_video": {
+      "enabled": true,
+      "sponsorBlock": false,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "full"
+      ]
+    },
+    "aigc_overall": {
+      "enabled": true,
+      "sponsorBlock": false,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "full"
+      ]
+    },
+    "interaction": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "skip",
+        "mute"
+      ]
+    },
+    "intro": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "skip",
+        "mute"
+      ]
+    },
+    "outro": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "skip",
+        "mute"
+      ]
+    },
+    "preview": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "skip",
+        "mute"
+      ]
+    },
+    "music_offtopic": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "skip"
+      ]
+    },
+    "filler": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "skip",
+        "mute"
+      ]
+    },
+    "poi_highlight": {
+      "enabled": true,
+      "sponsorBlock": true,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "poi"
+      ]
+    },
+    "padding": {
+      "enabled": true,
+      "sponsorBlock": false,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": true,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "skip"
+      ]
+    },
+    "jumpscare": {
+      "enabled": true,
+      "sponsorBlock": false,
+      "minimumSkipDuration": 0,
+      "excludeFromCoverage": false,
+      "fullVideoPriority": 9007199254740991,
+      "actions": [
+        "mute"
+      ]
+    }
+  },
+  "maximumPrefix": 32
+}

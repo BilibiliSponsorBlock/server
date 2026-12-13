@@ -5,7 +5,8 @@
     "ota": { "enabled": false }, // Enable /api/ota on the HTTPS API
     "globalSalt": "[global salt (pepper) that is added to every ip before hashing to make it even harder for someone to decode the ip]",
     "adminUserID": "[the hashed id of the user who can perform admin actions]",
-    "userCounterURL": null, // For user counting. URL to instance of https://github.com/ajayyy/PrivacyUserCount
+    "userCounterURL": null, // Optional trusted HTTPS PrivacyUserCount base URL, e.g. https://counter.example.org
+    "userCounterRatio": 10,
     "bilibiliApiURL": "https://api.bilibili.com",
     "cidReplacement": {
         "enabled": true,
@@ -21,6 +22,7 @@
         "enabled": true,
         "host": "127.0.0.1",
         "port": 5432,
+        "sslmode": "disable", // Go default. Use verify-full with a trusted CA for remote PostgreSQL.
         "user": "bsb_app",
         "password": "REPLACE_WITH_DATABASE_PASSWORD",
         "db": "sponsorTimes"
@@ -52,17 +54,19 @@
       }
     },
     "maxRewardTimePerSegmentInSeconds": 86400, // maximum time a user get rewarded in the leaderboard for a single segment
+    "mirror": { "enabled": false, "cleanupManagedBackups": false, "backupDays": 7 },
     "dumpDatabase": {
         "enabled": true, // Automatic standalone backups, or dated retention/S3 of production mirror snapshots
         "schedule": "0 6 * * *", // Standalone schedule; production mirrors use mirror.backupSchedule
         "appExportPath": "./docker/database-export", // Private full-database archives; do not serve this directory publicly
         "s3Upload": { // Optional: Upload dated PostgreSQL .dump archives; no automatic retention/deletion
             "enabled": false, // Set to true to enable S3 uploads
-            "endpoint": "https://your-account-id.r2.cloudflarestorage.com", // S3-compatible endpoint
-            "bucket": "your-bucket-name", // S3 bucket name
+            "endpoint": "https://s3.us-east-1.amazonaws.com", // Trusted regional S3 or S3-compatible endpoint, without bucket
+            "bucket": "your-bucket-name",
+            "zipPassword": "", // Required when enabled. Use an independent, randomly generated AES ZIP password.
             "accessKeyId": "your-access-key-id", // S3 access key ID
             "secretAccessKey": "your-secret-access-key", // S3 secret access key
-            "region": "auto", // Region (use "auto" for Cloudflare R2)
+            "region": "us-east-1",
             "path": "database-backups" // Optional: Path prefix in the bucket
         }
     },
