@@ -162,15 +162,12 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 			q.exec(`WITH owners AS (SELECT owner_id FROM private.statistics_dirty_targets WHERE due_at<=$1 AND ($2::bigint IS NULL OR id<=$2) ORDER BY due_at,id LIMIT $3),claimed AS(DELETE FROM private.statistics_dirty_targets WHERE due_at<=$1 AND owner_id IN(SELECT owner_id FROM owners) RETURNING owner_id,video_id,usage_day,view_uuid,amount,first_use) INSERT INTO stats_work SELECT * FROM claimed`, now, state["seed_until"], limit)
 			var days, owners, videos pq.StringArray
 			must(tx.QueryRowContext(ctx, query("claims")).Scan(&n, &days, &owners, &videos))
-			dates := func() {
-				if !initial {
-					for _, r := range q.all(`SELECT DISTINCT stat_date::text AS date FROM private.contributor_daily_stats WHERE user_id=ANY($1::text[])`, owners) {
-						days = append(days, str(r, "date"))
-					}
-				}
-			}
 			if len(owners) > 0 {
-				dates()
+				if !initial {
+					q.exec(`CREATE TEMP TABLE stats_previous_days ON COMMIT DROP AS
+                        SELECT user_id,stat_date,submissions,public_skips,public_saved_ms,skips,saved_ms
+                        FROM private.contributor_daily_stats WHERE user_id=ANY($1::text[])`, owners)
+				}
 				for _, table := range []string{"contributor_totals", "contributor_daily_stats", "contributor_daily_category_stats", "contributor_lifetime"} {
 					q.exec(`DELETE FROM private.`+table+` WHERE user_id=ANY($1::text[])`, owners)
 				}
@@ -178,7 +175,11 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 				q.exec(query("ownerLifetime"), s.C.MaxRewardTimePerSegmentInSeconds, owners)
 				q.exec(query("ownerCategories"), owners)
 				q.exec(query("ownerDaily"), owners, now, owners, now, owners, s.C.coverage(), now)
-				dates()
+				if !initial {
+					for _, r := range q.all(query("changedDays"), owners) {
+						days = append(days, str(r, "day"))
+					}
+				}
 				q.exec(`DELETE FROM stats_work WHERE owner_id=ANY($1::text[])`, owners)
 			}
 			if n > int64(len(owners)) {

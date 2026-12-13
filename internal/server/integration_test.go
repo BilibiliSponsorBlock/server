@@ -163,3 +163,35 @@ func TestSampleUser(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+func TestLargeRankingPages(t *testing.T) {
+	s := fixture(t)
+	q := request{Server: s, ctx: s.ctx, d: s.db, now: time.Now().UnixMilli()}
+	q.exec(`INSERT INTO private.contributor_totals(user_id,category,submissions,skips,saved_ms)
+        SELECT lpad(to_hex(i),64,'0'),category,i,1000-i,i%2 FROM generate_series(1,510) i CROSS JOIN (VALUES('sponsor'),('intro')) c(category)`)
+	check := func(sort, category string, page, expected int) {
+		t.Helper()
+		v := q.rankPage(map[string]string{"page": text(page), "sort": sort, "category": category, "limit": "10"})
+		rows := v["rows"].([]M)
+		if v["pagination"].(M)["total"] != 510 {
+			t.Fatal(v["pagination"])
+		}
+		if expected == 0 {
+			if len(rows) != 0 {
+				t.Fatal("non-empty page")
+			}
+			return
+		}
+		factor := 1
+		if category == "" {
+			factor = 2
+		}
+		if len(rows) != 10 || rows[0]["publicUserID"] != fmt.Sprintf("%064x", expected) || rows[0]["rank"] != (page-1)*10+1 || num(rows[0]["submissions"]) != float64(expected*factor) || rows[0]["total"] != nil {
+			t.Fatal(rows)
+		}
+	}
+	check("submissions", "", 1, 510)
+	check("skips", "sponsor", 2, 11)
+	check("saved", "", 2, 21)
+	check("skips", "", 52, 0)
+}

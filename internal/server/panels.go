@@ -166,12 +166,7 @@ func (q *request) website(p map[string]string, rolled bool, since int64) M {
 	first := dayOf(start)
 	var all []M
 	if rolled && q.name == "leaderboard" {
-		users := q.all(`SELECT t.user_id AS "publicUserID",coalesce(nullif(trim(n."userName"),''),t.user_id) AS "userName",
-            t.submissions,t.skips,t.saved_ms AS "savedMs" FROM (
-            SELECT user_id,sum(submissions) AS submissions,sum(skips) AS skips,sum(saved_ms) AS saved_ms
-            FROM private.contributor_totals WHERE ($1='' OR category=$1) AND length(user_id)=64 AND user_id COLLATE "C" !~ '[^a-f0-9]' GROUP BY user_id
-            ) t LEFT JOIN public."userNames" n ON n."userID"=t.user_id`, p["category"])
-		return q.ranking(p, users)
+		return q.rankPage(p)
 	}
 	if rolled {
 		all = q.all(query("overview"), first, today)
@@ -241,6 +236,26 @@ func (q *request) website(p map[string]string, rolled bool, since int64) M {
 	totals["contributors"] = contributors
 	return M{"apiVersion": 1, "generatedAt": iso(q.now), "totals": totals, "categories": categories, "history": history, "collection": M{"enabled": since > 0, "startedAt": started}}
 }
+func (q *request) rankPage(p map[string]string) M {
+	const sortedSetLimit = 500
+	// Column names can only come from this fixed list.
+	metric := map[string]string{"skips": "skips", "saved": "saved_ms", "submissions": "submissions"}[p["sort"]]
+	page, _ := strconv.Atoi(p["page"])
+	limit, _ := strconv.Atoi(p["limit"])
+	data := q.all(fmt.Sprintf(query("rankPage"), metric, metric), p["category"], limit, (page-1)*limit, sortedSetLimit)
+	total := int(num(data[0]["total"]))
+	if data[0]["publicUserID"] == nil {
+		data = []M{}
+	}
+	for _, r := range data {
+		delete(r, "total")
+	}
+	if total <= sortedSetLimit {
+		return q.ranking(p, data)
+	}
+	return rankResult(p, total, q.now, data)
+}
+
 func (q *request) rankKey(p map[string]string) string {
 	return "go:rank:v2:" + text(q.now/300000) + ":" + p["category"] + ":" + p["sort"] + ":" + q.C.rollupID()
 }

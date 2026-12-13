@@ -177,3 +177,47 @@ func TestBusyRollup(t *testing.T) {
 		t.Fatal("rebuild started while overloaded")
 	}
 }
+
+func TestRefreshOnlyChangedDays(t *testing.T) {
+	s := fixture(t)
+	s.C.Mode = "production"
+	if err := s.configureStats(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	first := seed(t, s, "older-day")
+	second := seed(t, s, "newer-day")
+	exec(s.ctx, s.db, `UPDATE public."sponsorTimes" SET "timeSubmitted"=$1 WHERE "UUID"=$2`, now-90*dayMS, first)
+	exec(s.ctx, s.db, `UPDATE public."sponsorTimes" SET "timeSubmitted"=$1 WHERE "UUID"=$2`, now-dayMS, second)
+	step := func() {
+		t.Helper()
+		for range 20 {
+			more, err := s.rollup(s.ctx, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !more {
+				return
+			}
+		}
+		t.Fatal("rollup did not finish")
+	}
+	step()
+	day := func(ms int64) M {
+		return one(s.ctx, s.db, `SELECT xmin::text AS revision,submissions FROM private.dashboard_daily_stats WHERE stat_date=$1`, dayOf(ms))
+	}
+	old := day(now - 90*dayMS)
+	if old == nil || day(now-dayMS) == nil {
+		t.Fatal("missing initial days")
+	}
+	exec(s.ctx, s.db, `DELETE FROM public."sponsorTimes" WHERE "UUID"=$1`, second)
+	step()
+	if day(now-dayMS) != nil || day(now - 90*dayMS)["revision"] != old["revision"] {
+		t.Fatal("wrong days refreshed after deletion")
+	}
+	exec(s.ctx, s.db, `UPDATE public."sponsorTimes" SET "timeSubmitted"=$1 WHERE "UUID"=$2`, now-2*dayMS, first)
+	step()
+	if day(now-90*dayMS) != nil || num(day(now - 2*dayMS)["submissions"]) != 1 {
+		t.Fatal("day move not reflected")
+	}
+}
