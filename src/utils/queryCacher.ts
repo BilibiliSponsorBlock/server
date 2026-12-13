@@ -1,3 +1,4 @@
+import { LRUCache } from "lru-cache";
 import { config } from "../config";
 import { operationContext } from "../databases/operationContext";
 import { Service, VideoID, VideoIDHash } from "../types/segments.model";
@@ -22,6 +23,8 @@ interface PendingRead {
     promise: Promise<ReadResult<unknown>>;
 }
 
+const versions = new LRUCache<string, Date>({ maxSize: 4 * 1024 * 1024, max: 4096,
+    sizeCalculation: (_, value) => Math.max(1, Buffer.byteLength(value)) });
 const pendingReads = new Map<string, PendingRead>();
 let cacheGeneration = 0;
 /** Prevent reads started before replication from repopulating invalidated caches. */
@@ -171,8 +174,12 @@ async function getKeyLastModified(key: string): Promise<Date> {
         .getWithCache(key)
         .then((value) => {
             if (value === null) return null;
-            const contentVersion = Number.parseInt(getHash(value, 1).substring(0, 12), 16);
-            return new Date(contentVersion);
+            let version = versions.get(value);
+            if (!version) {
+                version = new Date(Number.parseInt(getHash(value, 1).substring(0, 12), 16));
+                versions.set(value, version);
+            }
+            return version;
         })
         .catch(() => Promise.reject("ETag - Redis error"));
 }

@@ -18,6 +18,8 @@ addDefaults(config, {
         backupDirectory: "./databases/mirror-backups", backupSchedule: "0 6 * * *",
         backupDays: 7, logDays: 30, queueMaxBytes: 104857600, requestMaxBytes: 1048576,
     },
+    statistics: { batchWriteEnabled: true, flushIntervalMs: 50, maxBatchEvents: 500, maxPendingEvents: 20000,
+        rollupEnabled: true, rollupIntervalMs: 30000, redisLeaderboardEnabled: true },
     contributionStats: { enabled: false, collectionStartedAt: null },
     port: 8080,
     createDatabaseIfNotExist: true,
@@ -70,6 +72,7 @@ addDefaults(config, {
         port: 5432,
         db: "sponsorTimes",
         max: 10,
+        connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 10000,
         maxTries: 3,
         maxActiveRequests: 0,
@@ -87,6 +90,7 @@ addDefaults(config, {
         db: "sponsorTimes",
         readTimeout: 250,
         max: 10,
+        connectionTimeoutMillis: 5000,
         idleTimeoutMillis: 10000,
         maxTries: 3,
         fallbackOnFail: true,
@@ -116,7 +120,7 @@ addDefaults(config, {
         stopWritingAfterResponseTime: 50,
         responseTimePause: 1000,
         disableHashCache: false,
-        clientCacheSize: 2000,
+        clientCacheSize: 32 * 1024 * 1024,
         useCompression: false,
         dragonflyMode: false,
     },
@@ -176,6 +180,17 @@ for (const key of ["intervalMs", "backupDays", "logDays", "queueMaxBytes", "requ
     if (!Number.isSafeInteger(config.mirror[key]) || config.mirror[key] <= 0) throw new Error(`Invalid mirror.${key}`);
 }
 if (config.mirror.requestMaxBytes < 16384) throw new Error("mirror.requestMaxBytes must be at least 16384");
+
+for (const key of ["batchWriteEnabled", "rollupEnabled", "redisLeaderboardEnabled"] as const) {
+    if (typeof config.statistics[key] !== "boolean") throw new Error(`statistics.${key} must be a boolean`);
+}
+for (const key of ["flushIntervalMs", "maxBatchEvents", "maxPendingEvents", "rollupIntervalMs"] as const) {
+    const value = config.statistics[key];
+    if (!Number.isSafeInteger(value) || value < 1 || value > 2147483647) throw new Error(`Invalid statistics.${key}`);
+}
+if (config.statistics.maxBatchEvents > 10000 || config.statistics.maxBatchEvents > config.statistics.maxPendingEvents) {
+    throw new Error("Invalid statistics batch capacity");
+}
 
 // Add defaults
 function addDefaults(config: Record<string, any>, defaults: Record<string, any>) {

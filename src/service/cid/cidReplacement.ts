@@ -7,7 +7,7 @@ import { CID_ALGORITHM, CidReplacement, PreviewFingerprint } from "../../types/c
 import { Service, VideoID } from "../../types/segments.model";
 import { invalidateSegmentCaches } from "../segment/segmentCache";
 import { BilibiliPreviewClient, PreviewUnavailable } from "./bilibiliPreview";
-import { verifyCidSegments } from "./segmentVerification";
+import { compareInWorker } from "../../utils/cpuQueue";
 import { acquireCidWorker, cacheResult, getCachedResult, getPreviewFingerprint, savePreviewFingerprint } from "./cidCache";
 import redis from "../redis/redis";
 import { cidListKey, shadowHiddenIPKey, videoDetailCacheKey } from "../redis/redisKeys";
@@ -106,7 +106,7 @@ export async function reportCidReplacement(videoID: VideoID, oldCid: string, new
             return fingerprint;
         };
         const oldPreview = await load(oldCid), newPreview = await load(newCid);
-        const comparison = verifyCidSegments(oldPreview, newPreview, source);
+        const comparison = await compareInWorker(oldPreview, newPreview, source);
         result.evidence = comparison.evidence;
         if (comparison.status !== "accepted") return await finish(comparison.status, comparison.reason);
         let selected = source.filter((s) => comparison.evidence.segmentChecks.some((c) => c.UUID === s.UUID && c.status === "accepted"));
@@ -118,7 +118,7 @@ export async function reportCidReplacement(videoID: VideoID, oldCid: string, new
         result.evidence.originChecks = [];
         for (const cid of originCids) {
             const segments = selected.filter((s) => origins.get(s.UUID) === cid);
-            const check = verifyCidSegments(await load(cid), newPreview, segments);
+            const check = await compareInWorker(await load(cid), newPreview, segments);
             result.evidence.originChecks.push({ cid, evidence: check.evidence });
             for (const failed of check.evidence.segmentChecks.filter((c) => c.status !== "accepted")) {
                 const initial = result.evidence.segmentChecks.find((c) => c.UUID === failed.UUID);

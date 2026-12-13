@@ -2,7 +2,7 @@
 
 `GET /api/contributionStats?publicUserID=<64 lowercase hex characters>&year=2026`
 
-Primary only. Enable explicitly with `contributionStats.enabled=true` and an ISO `contributionStats.collectionStartedAt` timestamp describing the actual beginning of continuous collection. Defaults are disabled/null. Missing configuration and read-only instances return 503, not fabricated zeroes. Do not set the timestamp to an earlier date to manufacture history.
+The primary computes statistics. Mirrors proxy this public GET and cache the response within the original window. Enable explicitly with `contributionStats.enabled=true` and an ISO `contributionStats.collectionStartedAt` timestamp describing the actual beginning of continuous collection. Defaults are disabled/null. Missing configuration and read-only instances return 503, not fabricated zeroes. Do not set the timestamp to an earlier date to manufacture history.
 
 The versioned response (`apiVersion: 1`) contains `todaySubmissions` independently of the selected calendar year, a year of sparse submission counts, 90 calendar days of skips and saved milliseconds, and seven days of category totals. Dates use Asia/Shanghai. `generatedAt` is the snapshot generation time; `today`, `detailStart`, `collectionStartedAt`, `submissionBasis` and daily `status` describe coverage. Before collection starts, values are null. The first date and today are partial. Missing rows inside configured coverage are zero. The requested public-user dashboard also returns `topSegments.bySkips` and `topSegments.bySavedMs`: separately ranked seven-day Top 10 lists. Each includes UUID, video ID, CID, current segment range/category and period skip/saved-ms totals. Stored videoInfo metadata supplies the title and part number in one bounded lookup; missing metadata returns null, never an assumed first part. Viewer identity and private user tokens are never returned.
 
@@ -12,7 +12,7 @@ Submissions count existing Bilibili rows by timeSubmitted, using the popup eligi
 
 The Bilibili deployment stores segments with the legacy service value `YouTube`. All submission, impact and ranking queries use that value; fixtures now match production. Private migration 17 adds a contributor/service/date index. The API reads one selected submission year and at most 90 impact days using indexed per-user ranges. PostgreSQL uses a repeatable-read, read-only transaction and a three-second statement timeout. The seven-day candidate aggregate is computed once; two window rankings return the union of both Top 10 lists, at most twenty rows.
 
-Cache the complete response on demand through the existing `QueryCacher.get` and Redis wrapper. There is no dashboard-specific LRU, refresh worker, distributed lock, stale-response queue or daily full-user warmup. Redis-disabled environments still serve bounded database reads. Redis read failures follow the existing QueryCacher fallback; overload errors do not bypass safeguards.
+Cache the complete response on demand through the existing `QueryCacher.get` and Redis wrapper. The primary refreshes durable aggregates in the background. See [Statistics runtime](Statistics-Runtime.md). Redis-disabled environments still serve bounded database reads. Redis read failures follow the existing QueryCacher fallback; overload errors do not bypass safeguards.
 
 Keys include version, legacy service, public user ID, requested year, the five-minute time window and the collection-start timestamp. A new window forces a new key, including at Beijing midnight. Entries expire at the end of the window. This also bounds the age of the Redis wrapper's existing process cache. All displayed values, including visibility-filtered rankings, can lag until the next window; this first version does not add per-vote/deletion purge fanout.
 
@@ -24,7 +24,7 @@ Successful responses use the generic `src/utils/cacheHeaders.ts` helper:
 
 Here remaining is the number of seconds until the original five-minute window ends, calculated after the query. It is not reset to 300 on a cache hit. Browser and edge caches therefore cannot add another full window to old data. If a query crosses the boundary, return its result with no-store. Validation errors, unavailable configuration, 429 and 503 responses receive `Cache-Control: no-store`. The route bypasses the unrelated segment ETag middleware.
 
-This is not the long-term aggregation and retention worker. No rows are deleted. Before retention is enabled, publish durable per-user daily aggregates and prove those survive source expiry. Keep private segment details excluded from bulk public exports.
+The original daily facts are retained. Before retention is enabled, publish durable per-user daily aggregates and prove those survive source expiry. Keep private segment details excluded from bulk public exports.
 
 ## Shared HTTP caches
 
@@ -69,7 +69,7 @@ No seven-day deletion task is enabled. The existing-record submission calendar a
 
 ## Community today API
 
-`GET /api/communityStats` is a separate public, primary-only dashboard using the same feature gate and coverage validation. It accepts no identity or date selector. All visitors share a fixed five-minute Redis key, including coverage configuration; simultaneous misses are coalesced per process. At most one community calculation runs per process, with a full-pool admission check, read-only snapshot and three-second statement timeout. Errors are no-store, cache headers expire at the same window boundary, and midnight creates a new key. It uses a dedicated 60/minute/IP limiter. No new schema is needed.
+`GET /api/communityStats` is a separate public dashboard computed on the primary using the same feature gate and coverage validation. It accepts no identity or date selector. All visitors share a fixed five-minute Redis key, including coverage configuration; simultaneous misses are coalesced per process. At most one community calculation runs per process, with a full-pool admission check, read-only snapshot and three-second statement timeout. Errors are no-store, cache headers expire at the same window boundary, and midnight creates a new key. It uses a dedicated 60/minute/IP limiter. Private migration 21 adds the primary summary tables.
 
 The versioned response contains today/timezone/generatedAt/collectionStartedAt, totals (skips, savedMs, contributors), topSaved (publicUserID, userName, skips, savedMs) topSubmissions (publicUserID, userName, submissions, videos), and topSegments (UUID, video/part metadata, category, segment range, skips and savedMs). User rankings are capped at five; topSegments contains the ten most skipped public segments today, ordered by skips, savedMs and UUID. Category snapshots are combined per segment before ranking, and videoInfo is joined only after limiting the PostgreSQL candidates to ten. Imported segments remain eligible for the segment ranking, but internal submitter IDs are excluded from user rankings. Saved-time ties use skips then public ID; submission ties use distinct video count then public ID. Names are read in one bounded lookup. No external video or user service is called.
 

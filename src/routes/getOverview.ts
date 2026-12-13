@@ -1,3 +1,5 @@
+import { proxyPanel } from "../service/statistics/proxy";
+import { isMirror } from "../service/mirror/status";
 import { Request, Response } from "express";
 import { getWebStatistics, WebStatisticsUnavailable } from "../service/webStatistics";
 import { setContributionCacheHeaders } from "../utils/cacheHeaders";
@@ -5,6 +7,7 @@ import { Logger } from "../utils/logger";
 
 export async function getOverview(_req: Request, res: Response): Promise<Response> {
     setContributionCacheHeaders(res);
+    if (isMirror()) return proxyPanel(res, "overview");
     try {
         const result = await getWebStatistics();
         setContributionCacheHeaders(res, (result.expiresAt - Date.now()) / 1000);

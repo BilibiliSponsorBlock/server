@@ -52,6 +52,8 @@ export interface CustomPostgresReadOnlyConfig extends CustomPostgresConfig {
 
 export interface SBSConfig {
     mirror: MirrorConfig;
+    statistics: { batchWriteEnabled: boolean; flushIntervalMs: number; maxBatchEvents: number; maxPendingEvents: number;
+        rollupEnabled: boolean; rollupIntervalMs: number; redisLeaderboardEnabled: boolean };
     contributionStats?: { enabled: boolean; collectionStartedAt: string | null };
     ota: { enabled: boolean };
     [index: string]: any;

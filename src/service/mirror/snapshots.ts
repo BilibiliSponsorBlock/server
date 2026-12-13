@@ -157,7 +157,7 @@ export async function restoreSnapshot(manifest: Snapshot, archive: string): Prom
     const suffix = path.join(staging, "suffix.sql");
     try {
         await unpackBusinessSnapshot(archive, sqlFile);
-        await fs.writeFile(prefix, `SET LOCAL bsb.replication_apply='on';\nTRUNCATE ${businessTables.map(tableSQL).join(",")};\n`, { mode: 0o600 });
+        await fs.writeFile(prefix, `SET LOCAL bsb.replication_apply='on';\nTRUNCATE private.mirror_view_fence, ${businessTables.map(tableSQL).join(",")};\n`, { mode: 0o600 });
         let verification = "";
         for (const table of businessTables) {
             // Verify restored contents inside the same transaction, before opening the service.

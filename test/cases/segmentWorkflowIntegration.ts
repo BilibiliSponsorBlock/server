@@ -3,8 +3,8 @@ import sinon from "sinon";
 import { config } from "../../src/config";
 import { db, privateDB } from "../../src/databases/databases";
 import redis from "../../src/service/redis/redis";
-import { skipSegmentsHashKey } from "../../src/service/redis/redisKeys";
-import { Service, VideoIDHash } from "../../src/types/segments.model";
+import { skipSegmentsHashKey, skipSegmentsKey } from "../../src/service/redis/redisKeys";
+import { Service, VideoID, VideoIDHash } from "../../src/types/segments.model";
 import { getHash } from "../../src/utils/HashCacheUtil";
 import { client } from "../utils/httpClient";
 import { postSkipSegmentJSON } from "../utils/postSkipSegments";
@@ -58,8 +58,9 @@ describe("segment submission and query workflows", () => {
         const beforeSubmission = await querySegments(videoID);
         assert.strictEqual(beforeSubmission.status, 200);
         assert.deepStrictEqual(beforeSubmission.data, []);
-        assert.notStrictEqual(await redis.get(cacheKey), null);
+        assert.notStrictEqual(await redis.get(skipSegmentsKey(videoID as VideoID, Service.YouTube)), null);
         const beforeHashSubmission = await querySegmentsByHash(videoID);
+        assert.notStrictEqual(await redis.get(cacheKey), null);
         const hashEtag = beforeHashSubmission.headers.etag;
         assert.strictEqual(typeof hashEtag, "string");
         const unchangedHashQuery = await client.get(`${skipSegmentsEndpoint}/${hashPrefix}`, {

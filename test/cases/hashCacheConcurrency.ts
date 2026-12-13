@@ -19,16 +19,16 @@ describe("hash cache concurrent loads", () => {
         assert.deepStrictEqual(values, Array(40).fill(expected));
         sinon.assert.calledOnce(read);
         sinon.assert.calledOnce(write);
-        assert.strictEqual(hash.callCount, 40 + 4999);
+        assert.strictEqual(hash.callCount, 40);
     });
 
-    it("does not retain completed tasks or change non-default hash rounds", async () => {
+    it("reuses local hashes without retaining tasks or change non-default hash rounds", async () => {
         sandbox.stub(config.redis, "disableHashCache").value(false);
         const read = sandbox.stub(redis, "get").resolves("cached-hash");
         assert.strictEqual(await getHashCache("later-hash-value"), "cached-hash");
         assert.strictEqual(await getHashCache("later-hash-value"), "cached-hash");
-        assert.strictEqual(read.callCount, 2);
+        assert.strictEqual(read.callCount, 1);
         assert.strictEqual(await getHashCache("later-hash-value", 1), getHash("later-hash-value", 1));
-        assert.strictEqual(read.callCount, 2);
+        assert.strictEqual(read.callCount, 1);
     });
 });

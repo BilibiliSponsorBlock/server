@@ -112,7 +112,7 @@ describe("mirror replication", function() {
             await first.query("COMMIT");
         } finally { first.release(); second.release(); }
         await publishChanges();
-        const events = (await mirrorPool.query("SELECT payload FROM private.mirror_log ORDER BY sequence")).rows.slice(1);
+        const events = (await mirrorPool.query("SELECT payload FROM private.mirror_log ORDER BY mirror_log.sequence")).rows.slice(1);
         for (const event of events) {
             const rows = JSON.parse(event.payload).filter((change: any) => change.table === "public.userNames");
             assert(rows.every((change: any) => change.row.includes("later-commit")));
@@ -170,7 +170,8 @@ describe("mirror replication", function() {
             await mirrorPool.query('DELETE FROM private."licenseKeys" WHERE "licenseKey"=$1', [privateMarker]);
         }
         assert(snapshot);
-        assert.strictEqual(snapshot.protocol, 2);
+        assert.strictEqual(snapshot.protocol, 3);
+        assert(!Object.keys(snapshot.tables).includes("private.segment_daily_stats"));
         assert.strictEqual(snapshot.format, "sql-gzip");
         assert(snapshot.includedTransactions.length > 0);
         assert(!Object.keys(snapshot.tables).includes("private.oauthLicenseKeys"));
@@ -185,7 +186,7 @@ describe("mirror replication", function() {
         const node = await loadIdentity();
         await mirrorPool.query('UPDATE public."userNames" SET "userName"=\'incremental-value\' WHERE "userID"=$1', [user]);
         await publishChanges();
-        const events = (await mirrorPool.query("SELECT sequence::text,transaction_id,payload,digest FROM private.mirror_log WHERE sequence>$1 ORDER BY sequence", [snapshot.cursor])).rows;
+        const events = (await mirrorPool.query("SELECT sequence::text,transaction_id,payload,digest FROM private.mirror_log WHERE sequence>$1 ORDER BY mirror_log.sequence", [snapshot.cursor])).rows;
         await restoreSnapshot(snapshot, archive);
         for (const table of businessTables) assert.deepStrictEqual(await tableManifest(mirrorPool, table), snapshot.tables[table], table);
         assert((await mirrorPool.query("SELECT count(*)::text AS count FROM private.mirror_outbox")).rows[0].count !== "0");
@@ -206,7 +207,7 @@ describe("mirror replication", function() {
         await mirrorPool.query('INSERT INTO public."userNames" ("userID","userName",locked) VALUES ($1,\'remove-me\',0)', [key]);
         await mirrorPool.query('DELETE FROM public."userNames" WHERE "userID"=$1', [key]);
         await publishChanges();
-        const events = (await mirrorPool.query("SELECT sequence::text,transaction_id,payload,digest FROM private.mirror_log WHERE sequence>$1 ORDER BY sequence",
+        const events = (await mirrorPool.query("SELECT sequence::text,transaction_id,payload,digest FROM private.mirror_log WHERE sequence>$1 ORDER BY mirror_log.sequence",
             [(await readState<any>("replica", null)).cursor])).rows;
         for (const event of events) {
             await applyTransaction({ sequence: event.sequence, transaction: event.transaction_id, changes: JSON.parse(event.payload), digest: event.digest }, epoch);
@@ -219,6 +220,24 @@ describe("mirror replication", function() {
         await assert.rejects(applyTransaction({ sequence: (BigInt(state.cursor) + 1n).toString(), transaction: "invalid", changes, digest: digest(JSON.stringify(changes)) }, epoch), /Unknown replication table/);
         assert.strictEqual((await mirrorPool.query('SELECT to_jsonb(t)::text AS row FROM public."userNames" t WHERE "userID"=$1', [user])).rows[0].row, row);
         assert.strictEqual((await readState<any>("replica", null)).cursor, state.cursor);
+    });
+    it("replicates only counter deltas and skips increments already covered by a full row", async () => {
+        const uuid = randomUUID();
+        const epoch = await readState("epoch", "");
+        await mirrorPool.query(`INSERT INTO public."sponsorTimes" ("UUID","userID","videoID","startTime","endTime",votes,locked,
+            "timeSubmitted",views,category,"actionType",service,hidden,"shadowHidden") VALUES ($1,$1,$1,1,3,0,0,1,0,'sponsor','skip','YouTube',0,0)`,[uuid]);
+        await mirrorPool.query(`UPDATE public."sponsorTimes" SET views=views+3 WHERE "UUID"=$1`,[uuid]);
+        await publishChanges();
+        const state = await readState<any>("replica",null);
+        const events = (await mirrorPool.query(`SELECT * FROM private.mirror_log WHERE sequence>$1 ORDER BY sequence`, [state.cursor])).rows;
+        assert(events.some(e => JSON.parse(e.payload).some((c: Change) => c.action === "VIEWS" && c.views[0].delta === "3" && !c.row)));
+        for (const event of events) {
+            const payload = { sequence: event.sequence, transaction: event.transaction_id, changes: JSON.parse(event.payload), digest: event.digest };
+            await applyTransaction(payload,epoch);
+            await applyTransaction(payload,epoch);
+        }
+        assert.strictEqual((await mirrorPool.query(`SELECT views::text FROM public."sponsorTimes" WHERE "UUID"=$1`,[uuid])).rows[0].views,"3");
+        await mirrorPool.query(`DELETE FROM public."sponsorTimes" WHERE "UUID"=$1`,[uuid]);
     });
     it("records TRUNCATE so older mirrors must reinitialize", async () => {
         const rows = (await mirrorPool.query('SELECT to_jsonb(t)::text AS row FROM public."userNames" t')).rows;

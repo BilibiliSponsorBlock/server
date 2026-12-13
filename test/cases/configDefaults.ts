@@ -69,7 +69,7 @@ describe("nested configuration defaults", () => {
         const result = loadConfig(input);
         assert.strictEqual(result.redis.expiryTime, 86400);
         assert.strictEqual(result.redis.maxConnections, 15000);
-        assert.strictEqual(result.redis.clientCacheSize, 2000);
+        assert.strictEqual(result.redis.clientCacheSize, 32 * 1024 * 1024);
         assert.strictEqual(result.redis.socket.host, input.redis.socket.host);
         assert.strictEqual(result.postgres.host, input.postgres.host);
         assert.strictEqual(result.mirror.enabled, false);

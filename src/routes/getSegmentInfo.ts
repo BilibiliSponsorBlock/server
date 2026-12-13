@@ -10,13 +10,11 @@ async function getSegmentFromDBByUUID(UUID: SegmentUUID): Promise<DBSegment> {
 }
 
 async function getSegmentsByUUID(UUIDs: SegmentUUID[]): Promise<DBSegment[]> {
-    const DBSegments: DBSegment[] = [];
-    for (const UUID of UUIDs) {
-        // if UUID is invalid, skip
-        if (!isValidSegmentUUID(UUID)) continue;
-        DBSegments.push(await getSegmentFromDBByUUID(UUID as SegmentUUID));
-    }
-    return DBSegments;
+    const ids = UUIDs.filter(isValidSegmentUUID);
+    if (!ids.length) return [];
+    const rows: DBSegment[] = await db.prepare("all", `SELECT * FROM "sponsorTimes" WHERE "UUID"=ANY(?::text[])`, [ids]);
+    const byId = new Map(rows.map(row => [row.UUID, row]));
+    return ids.map(id => byId.get(id));
 }
 
 async function handleGetSegmentInfo(req: Request, res: Response): Promise<DBSegment[]> {

@@ -1,8 +1,8 @@
+import { getHash } from "../utils/HashCacheUtil";
 import { NextFunction, Request, Response } from "express";
 import { VideoID, VideoIDHash, Service } from "../types/segments.model";
 import { QueryCacher } from "../utils/queryCacher";
-import { skipSegmentsHashKey, videoLabelsHashKey, videoLabelsKey } from "../service/redis/redisKeys";
-import { getHash } from "../utils/HashCacheUtil";
+import { skipSegmentsKey, skipSegmentsHashKey, videoLabelsHashKey, videoLabelsKey } from "../service/redis/redisKeys";
 import { getCategoryConfigSignature } from "../config/categories";
 
 type hashType = "skipSegments" | "skipSegmentsHash" | "videoLabel" | "videoLabelHash";
@@ -10,6 +10,7 @@ type ETag = `"${hashType};${VideoIDHash};${Service};${number};${string}"`;
 type hashKey = string | VideoID | VideoIDHash;
 
 export function cacheMiddleware(req: Request, res: Response, next: NextFunction): void {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
     if (/^\/api\/mirror(?:\/|$)/i.test(req.path)) return next();
     if (/^\/api\/(voteOnSponsorTime|viewedVideoSponsorTime)\/?$/i.test(req.path)) return next();
     // These routes do not use the segment ETag format; never short-circuit them with another route's ETag.
@@ -19,7 +20,9 @@ export function cacheMiddleware(req: Request, res: Response, next: NextFunction)
     if (!reqEtag || reqEtag.startsWith("W/")) return next();
     // split into components
     const [hashType, hashKey, service, lastModified, categorySignature] = reqEtag.replace(/^"|"$/g, "").split(";");
-    if (!hashKey || !service || !lastModified || categorySignature !== getCategoryConfigSignature()) return next();
+    const signature = getCategoryConfigSignature();
+    const scope = req.path === "/etag" ? signature : `${signature}.${getHash(req.originalUrl, 1).slice(0,24)}`;
+    if (!hashKey || !service || !lastModified || categorySignature !== scope) return next();
     // fetch last-modified
     getLastModified(hashType as hashType, hashKey as VideoIDHash, service as Service)
         // A failed cache lookup cannot establish a 304; continue the normal query.
@@ -38,8 +41,7 @@ export function cacheMiddleware(req: Request, res: Response, next: NextFunction)
 function getLastModified(hashType: hashType, hashKey: hashKey, service: Service): Promise<Date | null> {
     let redisKey: string | null;
     if (hashType === "skipSegments") {
-        const hashPrefix = getHash(hashKey as VideoID, 1).substring(0, 4) as VideoIDHash;
-        redisKey = skipSegmentsHashKey(hashPrefix, service);
+        redisKey = skipSegmentsKey(hashKey as VideoID, service);
     }
     else if (hashType === "skipSegmentsHash") redisKey = skipSegmentsHashKey(hashKey as VideoIDHash, service);
     else if (hashType === "videoLabel") redisKey = videoLabelsKey(hashKey as VideoID, service);
@@ -52,9 +54,10 @@ function getLastModified(hashType: hashType, hashKey: hashKey, service: Service)
     return QueryCacher.getKeyLastModified(redisKey);
 }
 
-export async function getEtag(hashType: hashType, hashKey: hashKey, service: Service): Promise<ETag> {
+export async function getEtag(hashType: hashType, hashKey: hashKey, service: Service, url?: string): Promise<ETag> {
     const lastModified = await getLastModified(hashType, hashKey, service);
-    return `"${hashType};${hashKey};${service};${(lastModified ?? new Date()).getTime()};${getCategoryConfigSignature()}"` as ETag;
+    const scope = getCategoryConfigSignature() + (url ? `.${getHash(url, 1).slice(0,24)}` : "");
+    return `"${hashType};${hashKey};${service};${(lastModified ?? new Date()).getTime()};${scope}"` as ETag;
 }
 
 /* example usage

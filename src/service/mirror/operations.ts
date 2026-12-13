@@ -17,15 +17,24 @@ import { uuidPattern } from "./identity";
 import { digest } from "./replication";
 import { businessReady, isMirror } from "./status";
 import { MirrorHTTPError, mirrorRequest } from "./transport";
+import { Batch } from "../statistics/batch";
+import { UserID } from "../../types/user.model";
+import { invalidateViews, writeViewBatch } from "../segment/segmentDailyStats";
+import { withTransaction } from "../../databases/transaction";
 import { Logger } from "../../utils/logger";
 
 interface MirrorRuntimeHooks {
     reportMirror: () => Promise<unknown>;
     syncAfterWrite: () => Promise<void>;
+    publishSoon: () => void;
 }
 let runtimeHooks: MirrorRuntimeHooks | null = null;
 export function registerMirrorRuntimeHooks(hooks: MirrorRuntimeHooks): void {
     runtimeHooks = hooks;
+}
+
+export function schedulePublication(): void {
+    runtimeHooks?.publishSoon();
 }
 
 const handlers = { skipSegments: postSkipSegments, voteOnSponsorTime, setUsername,
@@ -110,7 +119,8 @@ export async function replayOperation(nodeID: string, operation: QueuedOperation
         // Per-node ordering and receipt insertion serialize duplicate deliveries, including across workers.
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [nodeID]);
         const receipt = (await client.query(`SELECT digest,result FROM private.mirror_operation_receipts
-            WHERE node_id=$1 AND operation_id=$2`, [nodeID, operation.id])).rows[0];
+            WHERE node_id=$1 AND operation_id=$2
+            UNION ALL SELECT digest,result FROM private.statistics_view_receipts WHERE node_id=$1 AND operation_id=$2`, [nodeID, operation.id])).rows[0];
         if (receipt) {
             if (receipt.digest !== hash) return { status: 409, body: "Operation ID payload mismatch" };
             return JSON.parse(receipt.result);
@@ -131,6 +141,44 @@ export async function replayOperation(nodeID: string, operation: QueuedOperation
     });
     await Promise.allSettled(effects.map(effect => operationContext.run(undefined, effect)));
     return result;
+}
+
+/** Preserve validation, limiter and per-operation receipts while committing the counters once. */
+export async function replayViews(nodeID: string, operations: QueuedOperation[]) {
+    const affected = new Set<UserID>();
+    const output = await inTransaction(async client => {
+        await client.query("SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='2s'");
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [nodeID]);
+        const found = await client.query(`SELECT operation_id,digest,result FROM private.statistics_view_receipts
+            WHERE node_id=$1 AND operation_id=ANY($2::uuid[])
+            UNION ALL SELECT operation_id,digest,result FROM private.mirror_operation_receipts
+            WHERE node_id=$1 AND operation_id=ANY($2::uuid[])`, [nodeID, operations.map(op => op.id)]);
+        const known = new Map(found.rows.map(r => [r.operation_id, r]));
+        const context: OperationContext = { client: applicationClient(client), active: true, receivedAt: 0, views: [], afterCommit: [] };
+        const results = [];
+        const receipts: string[][] = [];
+        try {
+            for (const op of operations) {
+                if (op.kind !== "viewedVideoSponsorTime" || !validOperation(op)) throw new Error("Invalid view batch");
+                const hash = digest(JSON.stringify(op));
+                const old = known.get(op.id);
+                context.receivedAt = op.receivedAt;
+                const result: OperationResult = old ? old.digest === hash ? JSON.parse(old.result)
+                    : { status: 409, body: "Operation ID payload mismatch" } : await operationContext.run(context, () => execute(op));
+                results.push({ id: op.id, ...result });
+                if (old || result.status >= 500 || result.status === 429) continue;
+                const encoded = JSON.stringify(result);
+                known.set(op.id, { digest: hash, result: encoded });
+                receipts.push([op.id, hash, encoded]);
+            }
+            await operationContext.run(context, () => withTransaction(connection => writeViewBatch(connection, context.views, affected)));
+            if (receipts.length) await client.query(`INSERT INTO private.statistics_view_receipts(node_id,operation_id,digest,result)
+                SELECT $1, * FROM unnest($2::uuid[],$3::text[],$4::text[])`, [nodeID, ...receipts[0].map((_, i) => receipts.map(r => r[i]))]);
+            return results;
+        } finally { context.active = false; }
+    });
+    invalidateViews(affected);
+    return output;
 }
 
 export async function enqueueOperation(operation: QueuedOperation): Promise<OperationResult> {
@@ -188,27 +236,53 @@ export async function pendingOperations(): Promise<QueuedOperation[]> {
     return result;
 }
 
-export async function forwardOperation(operation: QueuedOperation): Promise<OperationResult> {
+async function uploadOperations(operations: QueuedOperation[]) {
     if (!config.mirror.primaryURL) throw new Error("Mirror primary URL is not configured");
+    const uploadBody = { operations, viewBatch: operations.every(op => op.kind === "viewedVideoSponsorTime") };
     let upload: any;
     try {
-        upload = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/upload", "POST", { operations: [operation] });
+        upload = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/upload", "POST", uploadBody);
     } catch (error) {
         if (error instanceof MirrorHTTPError && error.status === 403 && runtimeHooks) {
             await runtimeHooks.reportMirror();
-            upload = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/upload", "POST", { operations: [operation] });
+            upload = await mirrorRequest(config.mirror.primaryURL, "/api/mirror/upload", "POST", uploadBody);
         } else {
             throw error;
         }
     }
-    const result = upload?.results?.[0];
+    return upload?.results;
+}
+
+export const forwardedViews = new Batch<QueuedOperation, OperationResult>(config.statistics.flushIntervalMs, 50,
+    config.statistics.maxPendingEvents, async operations => {
+        const results = [];
+        for (let start = 0; start < operations.length;) {
+            let end = start;
+            let bytes = 40;
+            while (end < operations.length) {
+                bytes += Buffer.byteLength(JSON.stringify(operations[end])) + 1;
+                if (bytes > config.mirror.requestMaxBytes) break;
+                end++;
+            }
+            if (end === start) throw new Error("View exceeds request limit");
+            const page = await uploadOperations(operations.slice(start, end));
+            if (!Array.isArray(page) || page.length !== end - start) throw new Error("Incomplete upload");
+            results.push(...page);
+            start = end;
+        }
+        return results;
+    });
+
+export async function forwardOperation(operation: QueuedOperation): Promise<OperationResult> {
+    const view = operation.kind === "viewedVideoSponsorTime";
+    const result = view ? await forwardedViews.push(operation) : (await uploadOperations([operation]))?.[0];
     if (!result || result.id !== operation.id || typeof result.status !== "number") {
         throw new Error("Invalid mirror upload receipt");
     }
     if (result.status >= 500) {
         throw new Error(`Primary write failed: HTTP ${result.status}`);
     }
-    if (result.status < 400 && runtimeHooks) {
+    if (!view && result.status < 400 && runtimeHooks) {
         await runtimeHooks.syncAfterWrite().catch(error => Logger.error(error));
     }
     return { status: result.status, body: result.body };
@@ -237,6 +311,6 @@ const forwardWrite = async (req: Request, res: Response, next: () => void): Prom
         const result = await forwardOperation(operation);
         if (result.status < 400) res.set({ "X-Mirror-Write-Status": "forwarded", "X-Mirror-Operation-ID": operation.id });
         res.status(result.status).send(result.body);
-    } catch { res.status(503).json({ error: "Primary server is unavailable; write was not applied" }); }
+    } catch { res.status(503).json({ error: "Primary write could not be confirmed" }); }
 };
 export const mirrorWriteMiddleware: RequestHandler = (req, res, next) => { void forwardWrite(req, res, next).catch(next); };

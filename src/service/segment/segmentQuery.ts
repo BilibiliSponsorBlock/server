@@ -16,7 +16,7 @@ import {
 } from "../../types/segments.model";
 import { getHashCache } from "../../utils/HashCacheUtil";
 import { Logger } from "../../utils/logger";
-import { getSegmentGroups, getSegmentsByHash } from "./segmentCache";
+import { getSegmentGroups, getSegmentsByHash, getSegmentsByVideoID } from "./segmentCache";
 import { buildSegmentGroups, chooseSegmentsFromGroups } from "./segmentSelection";
 import { belongsToRequester, passesPublicSegmentState } from "./segmentVisibility";
 import { getReputation } from "../reputationService";
@@ -112,7 +112,16 @@ export async function querySegmentsByHash(
     spec: SegmentQuerySpec,
     requesterIP: IPAddress
 ): Promise<SegmentQueryResult> {
-    const candidates = (await getSegmentsByHash(hashedVideoIDPrefix, spec.service))
+    return queryCandidates(await getSegmentsByHash(hashedVideoIDPrefix, spec.service), spec, requesterIP);
+}
+
+export async function querySegmentsByVideo(videoID: VideoID, spec: SegmentQuerySpec, requesterIP: IPAddress) {
+    const rows = await getSegmentsByVideoID(videoID, spec.service);
+    return queryCandidates(rows.map(row => ({ ...row, videoID })), spec, requesterIP);
+}
+
+async function queryCandidates(rows: DBSegment[], spec: SegmentQuerySpec, requesterIP: IPAddress): Promise<SegmentQueryResult> {
+    const candidates = rows
         .filter((segment) => supportsCategoryAction(segment.category, segment.actionType));
     const containsShadowHiddenSegments = candidates.some((segment) => segment.shadowHidden !== Visibility.VISIBLE);
     const segmentsByVideo = new Map<VideoID, Map<string, DBSegment[]>>();
@@ -133,7 +142,7 @@ export async function querySegmentsByHash(
     const preparedGroups = await Promise.all(
         groups.map(async ({ videoID, cid, segments }) => {
             const visible = await filterVisibleSegments(segments, requesterIP, spec.service, visibilityCache);
-            const chosen = await chooseSegments(videoID, cid, spec.service, visible.segments, !visible.includesRequesterOnlySegment);
+            const chosen = await chooseSegments(videoID, cid, spec.service, visible.segments, !visible.includesRequesterOnlySegment && !isSegmentDatabaseUnderHighLoad());
             return {
                 videoID,
                 responseSegments: chosen

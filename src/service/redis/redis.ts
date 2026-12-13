@@ -30,7 +30,7 @@ interface RedisSB {
     setWithCache(key: RedisCommandArgument, value: RedisCommandArgument, options?: SetOptions): Promise<string>;
     setEx(key: RedisCommandArgument, seconds: number, value: RedisCommandArgument): Promise<string>;
     setExWithCache(key: RedisCommandArgument, seconds: number, value: RedisCommandArgument): Promise<string>;
-    del(...keys: [RedisCommandArgument]): Promise<number>;
+    del(...keys: RedisCommandArgument[]): Promise<number>;
     delPattern(pattern: RedisCommandArgument): Promise<number>;
     increment?(key: RedisCommandArgument): Promise<RedisCommandRawReply[]>;
     sendCommand(args: RedisCommandArguments, options?: RedisClientOptions): Promise<RedisReply>;
@@ -99,13 +99,14 @@ function resetLocalCache(): void {
 }
 const cache = config.redis.clientCacheSize ? new LRUCache<RedisCommandArgument, string>({
     maxSize: config.redis.clientCacheSize,
-    sizeCalculation: (value) => value.length,
+    max: 20000,
+    sizeCalculation: (value) => Math.max(1, Buffer.byteLength(value, "utf8")),
     ttl: 1000 * 60 * 5,
     ttlResolution: 1000
 }) : null;
 // Used to cache ttl data
 const ttlCache = config.redis.clientCacheSize ? new LRUCache<RedisCommandArgument, number>({
-    max: Math.max(1, Math.floor(config.redis.clientCacheSize / 40)),
+    max: Math.min(20000, Math.max(1, Math.floor(config.redis.clientCacheSize / 40))),
     ttl: 1000 * 60 * 5,
     ttlResolution: 1000
 }) : null;
@@ -208,7 +209,7 @@ if (config.redis?.enabled) {
         if (config.redis.useCompression) {
             return del(keys.flatMap((key) => [key, createKeyName(key)]) as [RedisCommandArgument]);
         } else {
-            return del(...keys);
+            return del(keys);
         }
     };
 
@@ -216,16 +217,18 @@ if (config.redis?.enabled) {
     exportClient.delPattern = async (pattern) => {
         // A pending cache fill has no Redis key for SCAN to find yet.
         invalidatePendingCacheReads();
-        const matchingKeys = new Set<RedisCommandArgument>();
+        let deleted = 0;
         let cursor = 0;
         do {
             const result = await scan(cursor, { MATCH: pattern, COUNT: 100 } as ScanCommandOptions);
-            result.keys.forEach((key) => matchingKeys.add(key));
+            if (result.keys.length) {
+                for (const key of result.keys) invalidateLocalKey(config.redis.useCompression ? key.replace(/\.c$/, "") : key);
+                deleted += await client.unlink(result.keys);
+            }
             cursor = result.cursor;
         } while (cursor !== 0);
 
-        await Promise.allSettled([...matchingKeys].map((key) => exportClient.del(key)));
-        return matchingKeys.size;
+        return deleted;
     };
 
     const ttl = client.ttl.bind(client);

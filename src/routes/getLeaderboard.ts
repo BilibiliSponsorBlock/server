@@ -1,3 +1,6 @@
+import { rankedPage } from "../service/statistics/rankings";
+import { proxyPanel } from "../service/statistics/proxy";
+import { isMirror } from "../service/mirror/status";
 import { Request, Response } from "express";
 import { config } from "../config";
 import { getWebStatistics, LeaderboardSort, WebStatisticsUnavailable } from "../service/webStatistics";
@@ -21,16 +24,20 @@ export async function getLeaderboard(req: Request, res: Response): Promise<Respo
         || (category !== null && (typeof category !== "string" || !config.categoryList.includes(category)))) {
         return res.status(400).send({ error: "invalid_leaderboard_query" });
     }
+    if (isMirror()) return proxyPanel(res, "leaderboard", { sort, page: String(page), limit: String(limit),
+        ...(category ? { category: String(category) } : {}) });
     try {
         const result = await getWebStatistics();
         const rankings = category === null ? result.rankings : result.categoryRankings[category as string];
-        const ranking = rankings?.[sort as LeaderboardSort] ?? [];
+        const list = category === null ? result.snapshot.contributors : result.snapshot.categoryContributors[category as string] ?? [];
         const offset = (page - 1) * limit;
-        const rows = ranking.slice(offset, offset + limit).map((row, index) => ({ rank: offset + index + 1, ...row }));
+        const pageRows = await rankedPage(`${result.snapshot.overview.generatedAt}:${category ?? "all"}`,
+            sort as LeaderboardSort, list, offset, limit) ?? rankings?.[sort as LeaderboardSort]?.slice(offset, offset + limit) ?? [];
+        const rows = pageRows.map((row, index) => ({ rank: offset + index + 1, ...row }));
         setContributionCacheHeaders(res, (result.expiresAt - Date.now()) / 1000);
         return res.send({
             apiVersion: 1, generatedAt: result.snapshot.overview.generatedAt, sort, category, rows,
-            pagination: { page, limit, total: ranking.length, totalPages: Math.ceil(ranking.length / limit) },
+            pagination: { page, limit, total: list.length, totalPages: Math.ceil(list.length / limit) },
         });
     } catch (error) {
         if (!(error instanceof WebStatisticsUnavailable)) Logger.warn("Web leaderboard statistics unavailable");

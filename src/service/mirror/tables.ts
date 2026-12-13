@@ -4,7 +4,7 @@ export const businessTables = [
     "public.userFeatures", "public.portVideo", "public.config", "public.extensionUpdates",
     "public.unlistedVideos", "public.archivedSponsorTimes", "public.videoInfo", "public.cidMigrationLog",
     "private.sponsorTimes", "private.votes", "private.categoryVotes", "private.portVideo",
-    "private.portVideoVotes", "private.segment_daily_stats", "private.userNameLogs", "private.tempVipLog",
+    "private.portVideoVotes", "private.userNameLogs", "private.tempVipLog",
     "private.config", "private.mirror_operation_receipts",
 ] as const;
 
@@ -16,7 +16,9 @@ export function tableSQL(name: string): string {
 
 export interface Change {
     table: string;
-    action: "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE";
+    action: "INSERT" | "UPDATE" | "DELETE" | "TRUNCATE" | "VIEWS";
+    views?: { uuid: string; delta: string; id: string }[];
+    through?: string;
     old: string | null;
     row: string | null;
 }
@@ -27,5 +29,5 @@ export interface PublishedTransaction {
     digest: string;
 }
 
-// v2 transports filtered SQL-gzip snapshots derived from a shared full archive.
-export const protocolVersion = 2;
+// v3 excludes primary-only statistics and supports batched pages and view deltas.
+export const protocolVersion = 3;

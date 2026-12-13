@@ -134,7 +134,7 @@ export async function updateVotes(segments: DBSegment[]): Promise<void> {
         "run",
         `UPDATE "sponsorTimes" SET "votes" = f."votes"
         FROM (VALUES ${Array(segments.length).fill("(?::TEXT, ?::INT)").join(",")})
-        AS f("UUID", "votes") WHERE "sponsorTimes"."UUID" = f."UUID"`,
+        AS f("UUID", "votes") WHERE "sponsorTimes"."UUID" = f."UUID" AND "sponsorTimes".votes IS DISTINCT FROM f.votes`,
         segmentVotes.flat()
     );
 

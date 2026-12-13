@@ -27,8 +27,10 @@ let backupJob: CronJob;
 let stopped = false;
 let started = false;
 let primaryRunning = false;
+let nextExpiry = Date.now() + 60000;
 let lastReport = 0;
 let syncRequested = false;
+let retryTimer: NodeJS.Timeout | undefined;
 let activeSync: Promise<void> | null = null;
 let primaryWork = Promise.resolve();
 let stopping: Promise<void> | null = null;
@@ -74,6 +76,10 @@ async function initializeMirror(): Promise<void> {
     if (config.readOnly) { mirrorStatus.phase = "read-only"; mirrorStatus.ready = true; return; }
     await configureCapture(config.mirror.enabled);
     if (stopped) return;
+    if (!isMirror() && config.contributionStats?.enabled && await readState("historyIncomplete", false)) {
+        config.contributionStats.enabled = false;
+        Logger.warn("Daily history unavailable after promotion. Restore statistics before enabling historical panels.");
+    }
     if (!config.mirror.enabled) {
         if (config.dumpDatabase.enabled && config.crons?.enabled) await checkPgTools();
         mirrorStatus.phase = "disabled";
@@ -98,6 +104,7 @@ async function initializeMirror(): Promise<void> {
         mirrorStatus.ready = replica?.ready === true && lastRole === "mirror";
         mirrorStatus.lastSuccess = await readState<string | null>("lastSuccess", null);
         mirrorStatus.phase = mirrorStatus.ready ? "serving" : "initializing";
+        await writeState("historyIncomplete", true);
         await writeState("lastRole", "mirror");
     } else {
         if (lastRole === "mirror" && !replica?.ready) throw new Error("Cannot promote an uninitialized mirror");
@@ -123,7 +130,7 @@ async function initializeMirror(): Promise<void> {
 async function reconcileOutbox(): Promise<void> {
     const identity = await loadIdentity();
     await mirrorPool.query(`UPDATE private.mirror_outbox o SET status=CASE WHEN (r.result::jsonb->>'status')::int<400 THEN 'applied' ELSE 'rejected' END,
-        result=r.result::jsonb,payload='',bytes=0 FROM private.mirror_operation_receipts r WHERE o.id=r.operation_id AND r.node_id=$1`, [identity.id]);
+        result=r.result::jsonb,payload='',bytes=0 FROM private.mirror_operation_receipts r WHERE o.id=r.operation_id AND r.node_id=$1 AND (o.status IN ('accepted','queued') OR o.bytes>0)`, [identity.id]);
 }
 async function clearBusinessCaches(): Promise<void> {
     QueryCacher.invalidatePendingReads();
@@ -142,7 +149,7 @@ async function pullChanges(state: ReplicaState): Promise<void> {
     let transaction = "";
     const file = path.resolve(config.mirror.stateDirectory, "incoming-transaction.utf16");
     let payloadHash = "";
-    let appliedAny = false;
+    let usedFile = false;
     try {
         for (;;) {
             if (stopped) return;
@@ -152,17 +159,36 @@ async function pullChanges(state: ReplicaState): Promise<void> {
             const page = await mirrorRequest(config.mirror.primaryURL, `/api/mirror/changes?${query}`);
             if (stopped) return;
             if (page.epoch !== state.epoch) throw new Error("Replication epoch mismatch");
+            if (typeof page.highWater !== "string" || (highWater !== undefined && page.highWater !== highWater)) {
+                throw new Error("Inconsistent replication watermark");
+            }
             highWater = page.highWater;
+            mirrorStatus.highWater = highWater;
+            mirrorStatus.cursor = state.cursor;
+            if (Array.isArray(page.events) && page.events.length) {
+                if (offset || page.events.length > 100 || page.event) throw new Error("Invalid transaction page");
+                for (const event of page.events) {
+                    if (stopped) return;
+                    if (BigInt(event.sequence) !== BigInt(state.cursor) + 1n || BigInt(event.sequence) > BigInt(highWater)
+                        || digest(event.payload) !== event.digest) throw new Error("Invalid incremental transaction");
+                    await applyTransaction({ sequence: event.sequence, transaction: event.transaction,
+                        changes: JSON.parse(event.payload), digest: event.digest }, state.epoch);
+                    mirrorStatus.cursor = state.cursor = event.sequence;
+                }
+                if (state.cursor === highWater) break;
+                continue;
+            }
             if (!page.event) {
                 if (state.cursor !== highWater) throw new Error("Missing incremental transaction");
                 break;
             }
             const event = page.event;
-            if (event.offset !== offset || event.nextOffset !== offset + event.chunk.length || event.nextOffset <= offset
+            if (BigInt(event.sequence) > BigInt(highWater) || event.offset !== offset || event.nextOffset !== offset + event.chunk.length || event.nextOffset <= offset
                 || BigInt(event.sequence) !== BigInt(state.cursor) + 1n) throw new Error("Invalid incremental chunk");
             if (offset === 0) {
                 transaction = event.transaction;
                 payloadHash = event.digest;
+                usedFile = true;
                 await fs.writeFile(file, Buffer.from(event.chunk, "utf16le"), { mode: 0o600 });
             } else {
                 if (transaction !== event.transaction || payloadHash !== event.digest) throw new Error("Incremental transaction changed");
@@ -174,13 +200,12 @@ async function pullChanges(state: ReplicaState): Promise<void> {
             if (stopped) return;
             if (digest(payload) !== payloadHash) throw new Error("Incremental checksum mismatch");
             await applyTransaction({ sequence: event.sequence, transaction, changes: JSON.parse(payload), digest: payloadHash }, state.epoch);
-            state.cursor = event.sequence;
+            mirrorStatus.cursor = state.cursor = event.sequence;
             offset = 0;
-            appliedAny = true;
+            if (state.cursor === highWater) break;
         }
     } finally {
-        if (appliedAny) await clearBusinessCaches();
-        await fs.rm(file, { force: true });
+        if (usedFile) await fs.rm(file, { force: true });
     }
 }
 
@@ -262,7 +287,7 @@ async function runSynchronization(): Promise<void> {
             }
         }
         if (stopped) return;
-        state = await pullChangesWithReset(state);
+        if (operations.length) state = await pullChangesWithReset(state);
         if (stopped) return;
         state.ready = true;
         // Preserve the actual inclusion set advanced by applyTransaction.
@@ -279,6 +304,13 @@ async function runSynchronization(): Promise<void> {
         mirrorStatus.error = null;
         await reportMirror();
     } catch (error) {
+        if (!stopped && error instanceof MirrorHTTPError && error.status === 429 && !retryTimer) {
+            retryTimer = setTimeout(() => {
+                retryTimer = undefined;
+                void synchronizeMirror();
+            }, 60000 + Math.floor(Math.random() * 5000));
+            retryTimer.unref();
+        }
         mirrorStatus.error = error instanceof MirrorHTTPError ? error.message : "Synchronization failed; check the server log";
         Logger.error(error);
     } finally {
@@ -289,7 +321,7 @@ async function runSynchronization(): Promise<void> {
 }
 
 export function synchronizeMirror(): Promise<void> {
-    if (stopped || !config.mirror.enabled || config.readOnly || !isMirror()) return Promise.resolve();
+    if (stopped || retryTimer || !config.mirror.enabled || config.readOnly || !isMirror()) return Promise.resolve();
     if (activeSync !== null) {
         syncRequested = true;
         return activeSync;
@@ -304,7 +336,14 @@ export function synchronizeMirror(): Promise<void> {
     return activeSync;
 }
 
-async function syncAfterWrite(): Promise<void> {
+let followingWrite: Promise<void> | undefined;
+function syncAfterWrite(): Promise<void> {
+    followingWrite ??= new Promise<void>(resolve => setTimeout(resolve, 150))
+        .then(waitForSyncAfterWrite).finally(() => { followingWrite = undefined; });
+    return followingWrite;
+}
+
+async function waitForSyncAfterWrite(): Promise<void> {
     if (stopped || !isMirror()) return;
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -322,7 +361,7 @@ async function syncAfterWrite(): Promise<void> {
     }
 }
 
-registerMirrorRuntimeHooks({ reportMirror, syncAfterWrite });
+registerMirrorRuntimeHooks({ reportMirror, syncAfterWrite, publishSoon: () => { void primaryTick(); } });
 
 async function primaryTick(): Promise<void> {
     if (stopped || primaryRunning) return;
@@ -347,6 +386,10 @@ async function primaryTick(): Promise<void> {
             if (stopped) return;
             await publishChanges();
             if (stopped) return;
+            if (Date.now() >= nextExpiry) {
+                nextExpiry = Date.now() + 60000;
+                await expireLog();
+            }
             const requiresSnapshot = await readState("requiresSnapshot", false);
             if (requiresSnapshot && !stopped) await dumpDatabase();
         });
@@ -401,6 +444,7 @@ export function startMirrorService(): void {
 export function pauseMirrorService(): void {
     stopped = true;
     syncRequested = false;
+    if (retryTimer) clearTimeout(retryTimer);
     for (const timer of timers) clearInterval(timer);
     timers.length = 0;
     backupJob?.stop();

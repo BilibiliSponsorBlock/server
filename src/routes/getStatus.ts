@@ -1,3 +1,6 @@
+import { viewBuffer } from "../service/segment/segmentDailyStats";
+import { rollupMetrics } from "../service/statistics/rollups";
+import { mirrorPool } from "../service/mirror/database";
 import { db, privateDB } from "../databases/databases";
 import { isMirror, mirrorStatus } from "../service/mirror/status";
 import { Logger } from "../utils/logger";
@@ -44,6 +47,8 @@ export async function getStatus(req: Request, res: Response, server: Server): Pr
             connections: await new Promise((resolve) => server.getConnections((_, count) => resolve(count))),
             statusRequests: numberRequests?.[0],
             hostname: os.hostname(),
+            statistics: { views: viewBuffer.stats, rollups: rollupMetrics },
+            mirrorPool: { waiting: mirrorPool.waitingCount, total: mirrorPool.totalCount, idle: mirrorPool.idleCount },
             postgresStats: db.getStats(),
             postgresPrivateStats: privateDB.getStats(),
             redisStats: getRedisStats(),
