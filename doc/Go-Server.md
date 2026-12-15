@@ -6,7 +6,7 @@ Go 服务端保留公开 API v1 和镜像协议 v3。`cmd/bsb` 构建一个 Go �
 
 ## 本地启动
 
-需要 Go 1.25 或更新版本、PostgreSQL 18、启用 Redis 时可用的 Redis 实例。镜像和备份还需 PATH 中的 `pg_dump`、`pg_restore` 与 PostgreSQL 服务器版本兼容。只有构建网页需要 Node.js 26 或更高版本和 npm；Go 后端与测试不依赖 Node.js 或根目录 `node_modules`。
+需要 Go 1.27.5 或更新版本、PostgreSQL 18、启用 Redis 时可用的 Redis 实例。镜像和备份还需 PATH 中的 `pg_dump`、`pg_restore` 与 PostgreSQL 服务器版本兼容。只有构建网页需要 Node.js 26 或更高版本和 npm；Go 后端与测试不依赖 Node.js 或根目录 `node_modules`。
 
 从仓库根目录运行。将 `config/config.json5.example` 复制为本地 `config.json5` 并替换占位符，注释可直接保留。只在专用的本地回环数据库上使用下面的无 TLS 示例。不要使用测试盐值处理真实流量。
 
