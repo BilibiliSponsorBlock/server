@@ -126,7 +126,10 @@ func version(s string) []int {
 	return v
 }
 func (q *request) publishRelease() result {
-	key := os.Getenv("UPDATE_PUBLISH_KEY")
+	key, defined := os.LookupEnv("UPDATE_PUBLISH_KEY")
+	if !defined {
+		key = q.C.publishKey
+	}
 	if len(key) < 32 || strings.ContainsAny(key, " \t\n\r") {
 		return problem(503, "publishing_disabled")
 	}

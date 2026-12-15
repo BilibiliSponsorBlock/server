@@ -8,6 +8,7 @@
     // development：本地开发；production：主站；mirror：镜像节点；test：测试；
     // init-db-and-exit：初始化或升级数据库后退出，不启动 HTTP 服务。
     mode: 'development',
+    // 镜像节点请使用 mirror.json5.example，以下两项仅用于主站，勿分发给镜像。
     // IP 哈希使用的固定秘密盐值。首次部署生成随机值，后续升级保持不变。
     globalSalt: 'REPLACE_WITH_A_STABLE_RANDOM_SECRET',
     // 拥有管理权限的用户 ID 的哈希值，不是原始用户 ID。

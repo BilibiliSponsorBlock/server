@@ -206,6 +206,10 @@ func (q *request) readSegments() result {
 			continue
 		}
 		if num(s["shadowHidden"]) != 0 {
+			// Only the primary can match the submitting IP, including for cached rows.
+			if q.C.Mode == "mirror" {
+				continue
+			}
 			private = true
 			if ip == "" {
 				ip = q.identity(q.ctx, q.ip+q.C.GlobalSalt)

@@ -11,16 +11,18 @@
 - public：`sponsorTimes`、`userNames`、`categoryVotes`、`lockCategories`、`warnings`、`vipUsers`、`shadowBannedUsers`、`shadowBannedIPs`、`userFeatures`、`portVideo`、`config`、`extensionUpdates`、`unlistedVideos`、`archivedSponsorTimes`、`videoInfo`、`cidMigrationLog`。
 - private：`sponsorTimes`、`votes`、`categoryVotes`、`portVideo`、`portVideoVotes`、`userNameLogs`、`tempVipLog`、`config`、镜像操作回执。
 
-每日用量明细 `private.segment_daily_stats`、dashboard 和 contributor 汇总表、统计任务状态、在线浏览量回执、许可证、OAuth 令牌、镜像鉴权记录、本机操作队列及运行状态均不分发。已有镜像上的旧统计数据保留但停止读取。数据库配置中的结构版本由协议核验，普通增量不能修改。应用配置文件、`globalSalt`、管理员身份和节点私钥由部署者在每个站点预先配置，不经过同步接口下发。
+每日用量明细 `private.segment_daily_stats`、dashboard 和 contributor 汇总表、统计任务状态、在线浏览量回执、许可证、OAuth 令牌、镜像鉴权记录、本机操作队列及运行状态均不分发。已有镜像上的旧统计数据保留但停止读取。数据库配置中的结构版本由协议核验，普通增量不能修改。应用配置文件和节点私钥由各站点独立保管，不经过同步接口下发。
 
-**默认开启 token 鉴权（`mirror_requireAuth=true`），仅允许已由主站签发 token 的可信镜像拉取上述业务表并上报普通操作**（包括 IP 哈希、投票明细、权限及封禁记录）。如需允许公开匿名镜像加入，须显式设置 `mirror_requireAuth=false`；注意业务表包含私密明细且镜像需配置相同 `globalSalt`，请谨慎评估公开匿名节点的信任边界。所有节点均必须提供可验证的公网 HTTPS 服务，使用本机持久化签名身份。
+**镜像无需配置 `globalSalt` 和 `adminUserID`。** `mode=mirror` 时服务忽略配置文件、`.env` 和进程环境中这两项的旧值。已有镜像应从本机配置和环境文件中移除这两项，避免继续保存主站凭据。镜像的 `/api/skipSegments` 直接过滤影子隐藏片段，即使请求来自提交者也不会返回。主站仍可按 IP 哈希判断可见性，投稿和投票继续由主站处理。
+
+**默认开启 token 鉴权（`mirror_requireAuth=true`），仅允许已由主站签发 token 的可信镜像拉取上述业务表并上报普通操作**（包括 IP 哈希、投票明细、权限及封禁记录）。如需允许公开匿名镜像加入，须显式设置 `mirror_requireAuth=false`；业务表仍包含 IP 哈希等私密明细。开放匿名访问前应评估数据披露风险。所有节点均必须提供可验证的公网 HTTPS 服务，使用本机持久化签名身份。
 
 ## Docker 快速配置
 
 环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。反向代理由部署环境管理，将本节点 HTTPS 域名转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto` 并覆盖客户端传入的 `X-Forwarded-For`。为快照同步预留足够的读取超时并关闭响应缓冲，使节点在初始化阶段也能被主站访问。
 
 1. 按[生产发布流程](Production-Deployment.md)核对 `master` 提交、检查和 CI 产物。创建本地 `.deploy/` 目录，复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`，将 `BSB_IMAGE` 设置为已经验证的镜像引用。
-2. 复制 `config/config.json5.example` 为 `.deploy/mirror.config.json5`，设置 `mode='mirror'`、`port=9876`、`redis.enabled=true`、`mirror.enabled=true` 和 `dumpDatabase.enabled=false`。通过可信运维渠道配置与主站一致的 `globalSalt`，将管理员占位值替换为本机管理员的哈希 ID，无管理员时留空。`BSB_CONFIG_PATH` 指向该文件。不要把凭据提交到仓库。
+2. 复制 `config/mirror.json5.example` 为 `.deploy/mirror.config.json5`，将 `BSB_CONFIG_PATH` 指向该文件。模板已启用镜像与 Redis，关闭独立数据库备份。只使用镜像自己的配置和环境文件。
 3. 在 `.deploy/mirror.env` 中配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。Compose 会将数据库与 Redis 地址设置为内部服务名，并将镜像地址与令牌传入应用。Go 默认关闭 PostgreSQL TLS；需要 TLS 时，在实际使用的 `compose.mirror.yml` 中配置数据库证书和应用 CA 挂载，要求见 [Go 服务端说明](Go-Server.md#数据库与镜像)。
 4. 使用已有 CI 产物。以下命令只检查 Compose 配置：
 
@@ -146,7 +148,7 @@ HTTPS 回源校验证书并固定 DNS 解析结果，拒绝内网、回环、保
 ## 手动接管与回退
 
 1. 核对最近一次成功同步时间、队列积压和本机数据库健康，隔离旧主站写入口。同步周期不是零数据丢失承诺；未下发的数据无法凭空恢复。
-2. 保留当前数据库、配置、节点身份卷和原 CI 镜像引用。确认本机管理员及应用密钥已经配置。
+2. 保留当前数据库、配置、节点身份卷和原 CI 镜像引用。只有在节点获授权接管主站时，才为新的主站配置原主站的 `globalSalt`，以便匹配历史 IP 哈希。需要管理员时再配置 `adminUserID`。
 3. 按正常配置发布流程，将 `BSB_MODE` 改为 `production` 并重建应用容器，保留所有数据卷。
 4. 服务核对已初始化状态，停止上游同步，调整序列、处理本机剩余队列、建立新代次并启用主站每日备份。无法重验的请求保留重试。
 5. 验证 `/api/ready`、`/api/status` 角色、关键读写和依赖。其他镜像修改上游地址后按新代次重新初始化。镜像 token 不复制；新主站开启鉴权时，须在新主站为其他节点签发 token。

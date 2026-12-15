@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,6 +54,7 @@ type MirrorConfig struct {
 	IntervalMs, BackupDays, LogDays, RequestMaxBytes, QueueMaxBytes                     int
 }
 type Config struct {
+	publishKey                                                                                                                 string
 	PostgresPrivateMax                                                                                                         int
 	RedisRead                                                                                                                  RedisConfig
 	YoutubeDataAPIKey                                                                                                          string
@@ -91,11 +93,12 @@ func Defaults() Config {
 	}
 	return c
 }
-func overlay(dst, src map[string]any, prefix string) error {
+
+func (env dotEnv) overlay(dst, src map[string]any, prefix string) error {
 	for k, val := range src {
 		if sub, ok := val.(map[string]any); ok {
 			if _, ok := dst[k].(map[string]any); ok {
-				if err := overlay(dst[k].(map[string]any), sub, prefix+k+"_"); err != nil {
+				if err := env.overlay(dst[k].(map[string]any), sub, prefix+k+"_"); err != nil {
 					return err
 				}
 				continue
@@ -105,12 +108,12 @@ func overlay(dst, src map[string]any, prefix string) error {
 	}
 	for k, val := range dst {
 		if sub, ok := val.(map[string]any); ok {
-			if err := overlay(sub, nil, prefix+k+"_"); err != nil {
+			if err := env.overlay(sub, nil, prefix+k+"_"); err != nil {
 				return err
 			}
 			continue
 		}
-		if s := os.Getenv(prefix + k); s != "" {
+		if s := env.get(prefix + k); s != "" {
 			switch val.(type) {
 			case bool, float64:
 				var v any
@@ -164,7 +167,12 @@ func Load(path string) (Config, error) {
 	}
 	categoryOverrides := raw["categories"]
 	delete(raw, "categories")
-	if err = overlay(base, raw, ""); err != nil {
+	env, err := readDotEnv(filepath.Join(filepath.Dir(path), ".env"))
+	if err != nil {
+		return c, err
+	}
+	c.publishKey = env["UPDATE_PUBLISH_KEY"]
+	if err = env.overlay(base, raw, ""); err != nil {
 		return c, err
 	}
 	data, err = json.Marshal(base)
@@ -173,6 +181,10 @@ func Load(path string) (Config, error) {
 	}
 	if err = json.Unmarshal(data, &c); err != nil {
 		return c, err
+	}
+	// Mirrored writes run on the primary. Discard legacy primary settings after all overrides.
+	if c.Mode == "mirror" {
+		c.GlobalSalt, c.AdminUserID = "", ""
 	}
 	if c.RedisRead.Host != "" {
 		c.RedisRead.Socket.Host = c.RedisRead.Host

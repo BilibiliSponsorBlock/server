@@ -10,6 +10,29 @@ import (
 	"time"
 )
 
+func TestMirrorSkipsShadowHiddenSegments(t *testing.T) {
+	c := Defaults()
+	c.Mode = "mirror"
+	s := &Server{C: c, cache: newCache(4096), mirror: &mirrorService{}}
+	s.mirror.ready.Store(true)
+	id := "BV9999999999"
+	prefix := sha(id)[:4]
+	rows := encode([]M{
+		{"videoID": id, "hashedVideoID": sha(id), "UUID": "hidden", "category": "sponsor", "actionType": "skip", "startTime": 1, "endTime": 5, "shadowHidden": 1},
+		{"videoID": id, "hashedVideoID": sha(id), "UUID": "visible", "category": "sponsor", "actionType": "skip", "startTime": 6, "endTime": 9, "shadowHidden": 0},
+	})
+	// No database is attached: even a cached shadow-hidden row must not trigger an IP lookup.
+	s.cache.set("go:video:"+id, rows, time.Minute, 0)
+	s.cache.set("go:prefix:"+prefix, rows, time.Minute, 0)
+	for _, path := range []string{"/api/skipSegments?videoID=" + id, "/api/skipSegments/" + prefix} {
+		body := fetch(t, s, "GET", path, nil, 200)
+		if strings.Contains(body, "hidden") || !strings.Contains(body, "visible") {
+			t.Fatalf("unexpected mirror segments: %s", body)
+		}
+	}
+	fetch(t, s, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)
+}
+
 func TestMirrorTLS(t *testing.T) {
 	ctx := context.Background()
 	primary := fixture(t)

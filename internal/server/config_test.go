@@ -110,6 +110,41 @@ func TestDefaultConfigPath(t *testing.T) {
 	}
 }
 
+func TestMirrorConfigOmitsPrimarySettings(t *testing.T) {
+	t.Setenv("mode", "")
+	t.Setenv("mirror_enabled", "true")
+	t.Setenv("mirror_primaryURL", "https://primary.example.org")
+	t.Setenv("mirror_publicURL", "https://mirror.example.org")
+	t.Setenv("globalSalt", "")
+	t.Setenv("adminUserID", "")
+	checkMirror := func(path string) {
+		t.Helper()
+		c, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Mode != "mirror" || c.GlobalSalt != "" || c.AdminUserID != "" {
+			t.Fatal("mirror retained primary settings")
+		}
+	}
+	checkMirror("../../config/mirror.json5.example")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json5")
+	if err := os.WriteFile(path, []byte(`{mode:'production', globalSalt:'old', adminUserID:'old'}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("mode", "mirror")
+	checkMirror(path)
+	t.Setenv("globalSalt", "test-salt")
+	t.Setenv("adminUserID", "test-admin")
+	checkMirror(path)
+	t.Setenv("mode", "production")
+	c, err := Load(path)
+	if err != nil || c.GlobalSalt != "test-salt" || c.AdminUserID != "test-admin" {
+		t.Fatalf("primary settings lost on role change: %v", err)
+	}
+}
+
 func TestConfigurationJSON5Examples(t *testing.T) {
 	for _, path := range []string{
 		"../../config/ci.json5",

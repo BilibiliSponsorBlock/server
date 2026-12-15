@@ -52,7 +52,7 @@ openssl rand -hex 32
 | `dumpDatabase.enabled` | 默认关闭；启用时必须同时启用并配置 `dumpDatabase.s3Upload`，上传成功后清理本地临时归档 |
 | `mirror` | 无镜像节点时保留 `enabled=false`；需要镜像时再配置地址、鉴权和备份策略 |
 
-主站和镜像节点共用[通用配置示例](../config/config.json5.example)，复制后按上表调整角色和依赖。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。Compose 默认挂载根目录的 `config.json5`；已有文件仍名为 `config.json` 时，可显式设置 `BSB_CONFIG_PATH=./config.json`，容器内统一挂载为 `config.json5`。
+主站使用[主站配置示例](../config/config.json5.example)，镜像节点使用[镜像配置示例](../config/mirror.json5.example)。不要向镜像分发主站的 `globalSalt` 或 `adminUserID`。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。Compose 默认挂载根目录的 `config.json5`；已有文件仍名为 `config.json` 时，可显式设置 `BSB_CONFIG_PATH=./config.json`，容器内统一挂载为 `config.json5`。
 
 首次安装空库会初始化两个 schema，后续启动执行结构升级。已有双库部署必须先使用[数据库切换工具](../cmd/dbtool/)完成迁移，并在内部操作清单中明确切换与回退步骤，不能直接升级镜像并删除旧配置。工具使用 `go run ./cmd/dbtool`，也可先用 `go build -o dist/dbtool ./cmd/dbtool` 构建，再通过 `./dist/dbtool` 执行。子命令参数为：
 

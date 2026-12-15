@@ -45,6 +45,7 @@
   "mode": "",
   "bilibiliApiURL": "https://api.bilibili.com",
   "bilibiliFallbackApiURL": "",
+  "youtubeDataAPIKey": "",
   "cidReplacement": {
     "enabled": true,
     "apiProxyURL": "",
@@ -125,6 +126,8 @@
   "redis": {
     "enabled": false,
     "database": 0,
+    "username": "",
+    "password": "",
     "socket": {
       "host": "",
       "port": 0

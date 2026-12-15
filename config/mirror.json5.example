@@ -1,0 +1,10 @@
+// 镜像节点专用。复制为 .deploy/mirror.config.json5，配合 docker/compose.mirror.yml 使用。
+// Compose 从独立的 .deploy/mirror.env 设置节点地址、同步令牌、数据库和 Redis 连接。
+// 镜像不需要主站的 IP 哈希盐值或管理员身份，请勿复制主站配置或环境文件。
+{
+    mode: 'mirror',
+    port: 9876,
+    mirror: { enabled: true },
+    redis: { enabled: true },
+    dumpDatabase: { enabled: false },
+}

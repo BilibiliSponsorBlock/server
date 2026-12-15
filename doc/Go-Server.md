@@ -38,6 +38,12 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 `internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时优先读取 `config.json5`，仅当该文件不存在时兼容旧的 `config.json`；JSON5 语法错误会直接报错，不会回退到旧配置。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。分类覆盖使用 JSON 中的 `categories`。`UPDATE_PUBLISH_KEY` 单独由环境提供。
 
+服务每次加载配置时都会读取**配置文件所在目录**的可选 `.env`。例如 `-config ./local/config.json5` 对应 `./local/.env`。复制 [`.env.example`](../.env.example) 为 `.env` 并按需取消注释。配置文件仍须存在，只使用变量时可写 `{}`。非空标量的优先级为进程环境变量、`.env`、配置文件、内置默认值。进程已定义的空值会屏蔽 `.env` 的同名项，保留配置文件值。内置分类单独合并，`categories` 中显式指定的属性优先于环境变量，数组仍在 JSON5 中设置。
+
+原生运行支持单行 `KEY=value`、可选的 `export`、单引号原文、双引号转义和空白后的 `#` 注释。相同键最后一行生效，不展开变量或执行命令。含 `$`、`#`、空格或反斜杠的密码建议用单引号。缺少 `.env` 时正常启动，读取失败或格式错误会阻止启动。修改后重启服务。仅把本服务的变量放入该文件，限制文件权限并避免提交。
+
+主站和镜像的 Compose 配置需要 Docker Compose 2.24.0 或更高版本。两个 `server` 服务默认通过 `env_file` 读取项目根目录的 `.env`。独立环境文件可用 `BSB_ENV_PATH` 指定，同时使用 `--env-file` 指向同一文件以提供 Compose 插值。Compose 中显式配置的 `environment` 优先于 `env_file`，包括运行模式、持久化目录和镜像节点的数据库、Redis、端口等。宿主机变量仅在 Compose 引用或传递时生效。变更环境文件后需重建容器才能生效。
+
 | 模式 | 用途 |
 | --- | --- |
 | `development` | 本地开发，面板按原始数据查询 |
@@ -50,7 +56,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 ## 数据库与镜像
 
-[数据库结构](DatabaseSchema.md)中，`public` 版本为 47，`private` 版本为 22，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库升级前先备份，计划切换时保留原 `globalSalt`、配置、节点身份及回滚产物。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
+[数据库结构](DatabaseSchema.md)中，`public` 版本为 47，`private` 版本为 22，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库升级前先备份，计划切换时保留主站原 `globalSalt`、配置、节点身份及回滚产物。`mode=mirror` 忽略 `globalSalt` 和 `adminUserID`，镜像部署使用[独立示例](../config/mirror.json5.example)，不要复制主站的配置文件。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
 
 `docker/compose.mirror.yml` 自带的 PostgreSQL 镜像默认没有开启 TLS。需要 TLS 时，在实际使用的这份 Compose 中为数据库配置 `ssl=on`、`ssl_cert_file`、`ssl_key_file`，并只读挂载服务器证书与密钥；证书需包含 DNS 名 `database`，密钥遵守 PostgreSQL 的属主与权限要求。Go 容器只挂载签发证书的 CA，将 `postgres_sslmode` 设为 `verify-full`，并用 `PGSSLROOTCERT` 指向容器内的 CA 文件。参考[镜像配置](Mirror.md)。
 
