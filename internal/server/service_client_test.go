@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-func TestTrustedServiceConfig(t *testing.T) {
+func TestServiceURLValidation(t *testing.T) {
 	for _, v := range []string{"https://s3.us-west-2.amazonaws.com", "https://account.r2.cloudflarestorage.com", "https://storage.example.org:9443/base/", "http://127.0.0.1:9000"} {
 		if !validServiceURL(v) {
 			t.Fatalf("valid service rejected: %q", v)
@@ -26,19 +26,57 @@ func TestTrustedServiceConfig(t *testing.T) {
 			t.Fatalf("invalid service accepted: %q", v)
 		}
 	}
+}
+
+func TestS3ConfigEnvironment(t *testing.T) {
+	want := S3Config{Enabled: true, Endpoint: "https://env.example.org", Bucket: "env-bucket", Path: "env-backups", Region: "us-east-1", AccessKeyID: "env-key", SecretAccessKey: uuid(), ZipPassword: uuid()}
+	t.Setenv("dumpDatabase_enabled", "true")
+	for key, value := range map[string]string{
+		"enabled": "true", "endpoint": want.Endpoint, "bucket": want.Bucket,
+		"path": want.Path, "region": want.Region, "accessKeyId": want.AccessKeyID,
+		"secretAccessKey": want.SecretAccessKey, "zipPassword": want.ZipPassword,
+	} {
+		t.Setenv("dumpDatabase_s3Upload_"+key, value)
+	}
+	for _, tc := range []struct{ name, source string }{
+		{"environment_only", `{}`},
+		{"override_file", `{
+			dumpDatabase: {
+				enabled: false,
+				s3Upload: {
+					enabled: false, endpoint: 'https://file.example.org',
+					bucket: 'file-bucket', path: 'file-backups', region: 'us-west-2',
+					accessKeyId: 'file-key', secretAccessKey: 'file-secret', zipPassword: 'file-password',
+				},
+			},
+		}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "settings.json5")
+			if err := os.WriteFile(file, []byte(tc.source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.DumpDatabase.Enabled || got.DumpDatabase.S3Upload != want {
+				t.Fatal("S3 settings did not use the environment overrides")
+			}
+		})
+	}
 	file := filepath.Join(t.TempDir(), "settings.json5")
-	cfg := M{"dumpDatabase": M{"enabled": true, "s3Upload": M{"enabled": true, "endpoint": "https://s3.us-west-2.amazonaws.com", "bucket": "test-bucket", "path": "daily", "region": "us-west-2", "accessKeyId": "fixture", "secretAccessKey": uuid(), "zipPassword": uuid()}}}
-	if err := os.WriteFile(file, encode(cfg), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(file); err != nil {
-		t.Fatal(err)
-	}
-	for key, val := range map[string]string{"dumpDatabase_s3Upload_endpoint": "https://other.example.org", "dumpDatabase_s3Upload_bucket": "another-bucket", "dumpDatabase_s3Upload_path": "other"} {
-		t.Run(key, func(t *testing.T) {
-			t.Setenv(key, val)
+	for key, value := range map[string]string{
+		"enabled": "not-a-boolean", "endpoint": "http://storage.example.org",
+		"bucket": "invalid/bucket", "path": "../outside", "zipPassword": "",
+	} {
+		t.Run("invalid_"+key, func(t *testing.T) {
+			t.Setenv("dumpDatabase_s3Upload_"+key, value)
 			if _, err := Load(file); err == nil {
-				t.Fatal("destination overridden")
+				t.Fatal("invalid S3 environment setting accepted")
 			}
 		})
 	}

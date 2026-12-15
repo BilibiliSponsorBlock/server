@@ -4,7 +4,7 @@
 
 主站以 `mode: production` 运行，处理查询、提交、投票和管理请求。生产应用使用 [compose.prod.yml](../docker/compose.prod.yml) 配置。
 
-从仓库根目录调用此文件时，使用 `docker compose --project-directory . -f docker/compose.prod.yml ...`，确保相对路径仍以仓库根目录为基准。应用 Dockerfile 位于 `docker/Dockerfile`，CI 构建须以仓库根目录为 context 并显式指定该文件。
+从仓库根目录调用此文件时，使用 `docker compose --project-directory . --env-file .deploy/prod.env -f docker/compose.prod.yml ...`，确保相对路径仍以仓库根目录为基准。复制 `docker/prod.env.example` 准备部署环境文件，将 `BSB_IMAGE` 设置为已核验的 CI 镜像标签或 digest。Compose 只运行预构建镜像；应用 Dockerfile 位于 `docker/Dockerfile`，CI 构建以仓库根目录为 context。首次配置和启动命令见 [README](../README.MD#主服务端)。
 
 ## 环境依赖
 

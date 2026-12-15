@@ -21,7 +21,7 @@
 
 环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。反向代理由部署环境管理，将本节点 HTTPS 域名转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto` 并覆盖客户端传入的 `X-Forwarded-For`。为快照同步预留足够的读取超时并关闭响应缓冲，使节点在初始化阶段也能被主站访问。
 
-1. 按[生产发布流程](Production-Deployment.md)核对 `master` 提交、检查和 CI 产物。创建本地 `.deploy/` 目录，复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`，将 `BSB_IMAGE` 设置为已经验证的镜像引用。
+1. 按[生产发布流程](Production-Deployment.md)核对目标提交、检查和 CI 产物。创建本地 `.deploy/` 目录，复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`，将 `BSB_IMAGE` 设置为已经验证的镜像标签或 digest。首次配置和启动命令见 [README](../README.MD#mirror-镜像节点)。
 2. 复制 `config/mirror.json5.example` 为 `.deploy/mirror.config.json5`，将 `BSB_CONFIG_PATH` 指向该文件。模板已启用镜像与 Redis，关闭独立数据库备份。只使用镜像自己的配置和环境文件。
 3. 在 `.deploy/mirror.env` 中配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。Compose 会将数据库与 Redis 地址设置为内部服务名，并将镜像地址与令牌传入应用。Go 默认关闭 PostgreSQL TLS；需要 TLS 时，在实际使用的 `compose.mirror.yml` 中配置数据库证书和应用 CA 挂载，要求见 [Go 服务端说明](Go-Server.md#数据库与镜像)。
 4. 使用已有 CI 产物。以下命令只检查 Compose 配置：
@@ -74,7 +74,7 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 ## 快照与增量实现
 
-主站启用镜像时使用 `mirror.backupSchedule` 统一调度，自动备份和镜像初始化共用一次完整 `pg_dump`。同时开启 `dumpDatabase.enabled` 和 `dumpDatabase.s3Upload.enabled` 时，从这份 `internal.dump` 创建带 UTC 日期的临时归档，加密为 ZIP 后上传到 `config.json5` 指定的受信任 HTTPS S3 兼容存储。上传成功后删除临时归档和 ZIP；上传失败时保留完整归档，并在错误中报告路径。镜像使用的 `internal.dump`、`business.sql.gz` 和清单仍保留在镜像快照目录。`mirror.cleanupManagedBackups=true` 时按照 `mirror.backupDays` 清理已登记的镜像快照，跳过当前快照、未登记的历史目录和校验失败的目录。远端 S3 归档不参与清理。
+主站启用镜像时使用 `mirror.backupSchedule` 统一调度，自动备份和镜像初始化共用一次完整 `pg_dump`。同时开启 `dumpDatabase.enabled` 和 `dumpDatabase.s3Upload.enabled` 时，从这份 `internal.dump` 创建带 UTC 日期的临时归档，加密为 ZIP 后上传到配置文件或环境变量指定的 HTTPS S3 兼容存储。上传成功后删除临时归档和 ZIP；上传失败时保留完整归档，并在错误中报告路径。镜像使用的 `internal.dump`、`business.sql.gz` 和清单仍保留在镜像快照目录。`mirror.cleanupManagedBackups=true` 时按照 `mirror.backupDays` 清理已登记的镜像快照，跳过当前快照、未登记的历史目录和校验失败的目录。远端 S3 归档不参与清理。
 
 `mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到计划时间，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建也走同一导出入口。旧 CSV/ZIP 导出及独立定时器已经删除。关闭镜像且开启 `dumpDatabase.enabled`、`dumpDatabase.s3Upload.enabled`、`crons.enabled` 时，按 `dumpDatabase.schedule` 生成完整备份并上传 S3。
 

@@ -95,6 +95,7 @@
     dumpDatabase: {
         enabled: false, // 启用 S3 备份；需同时启用并配置下方 s3Upload。
         schedule: '0 6 * * *', // 独立备份每天 06:00 执行；镜像主站使用 mirror.backupSchedule。
+        // 所有 S3 配置均可通过 dumpDatabase_s3Upload_<字段名> 环境变量覆盖，非空环境值优先。
         s3Upload: {
             enabled: false, // 上传成功后删除本地临时备份；失败时保留，mirror 快照不受影响。
             endpoint: 'https://s3.us-east-1.amazonaws.com', // 受信任的 S3 HTTPS 端点，不含桶名。

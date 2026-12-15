@@ -158,8 +158,7 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return c, fmt.Errorf("invalid config %s: %w", path, err)
 	}
-	var file Config
-	if err = json.Unmarshal(data, &file); err != nil {
+	if err = json.Unmarshal(data, new(Config)); err != nil {
 		return c, err
 	}
 	if err = json.Unmarshal(defaults, &base); err != nil {
@@ -228,9 +227,6 @@ func Load(path string) (Config, error) {
 			}
 			c.Categories[k] = v
 		}
-	}
-	if err = c.checkServiceDestinations(file); err != nil {
-		return c, err
 	}
 	return c, c.Validate()
 }
