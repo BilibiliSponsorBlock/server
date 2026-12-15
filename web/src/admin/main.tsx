@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowRight, ChevronRight, Clapperboard, KeyRound, LayoutDashboard, LoaderCircle, LogOut, Network, ShieldCheck, UsersRound } from "lucide-react";
+import { ArrowUpRight, Clapperboard, KeyRound, LayoutDashboard, LogOut, Network, ShieldCheck, UsersRound } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Sidebar, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
+import { Spinner } from "@/components/ui/spinner";
 import { api } from "./api";
 import { Videos, Users } from "./Content";
 import { Nodes } from "./Nodes";
 import { Overview } from "./Overview";
+import { Feedback, Loading } from "./shared";
 import "./admin.css";
 
 type Session = { authenticated: boolean; setup: boolean; role: "primary" | "mirror" };
@@ -16,7 +25,19 @@ const pages = [
 ];
 
 function Brand() {
-  return <div className="brand"><span className="brand-icon"><ShieldCheck size={23} /></span>BSB <span>管理控制台</span></div>;
+  return <div className="flex items-center gap-2.5 font-semibold tracking-tight">
+    <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground"><ShieldCheck className="size-5" /></span>
+    BSB 管理控制台
+  </div>;
+}
+
+function Gate({ children }: { children: ReactNode }) {
+  return <main className="grid min-h-dvh place-items-center p-4">
+    <Card className="w-full max-w-[420px] min-w-0 shadow-sm">
+      <CardHeader><Brand /></CardHeader>
+      <CardContent className="grid gap-5">{children}</CardContent>
+    </Card>
+  </main>;
 }
 
 function Login({ session, refresh }: { session: Session; refresh: () => void }) {
@@ -52,24 +73,30 @@ function Login({ session, refresh }: { session: Session; refresh: () => void }) 
       setBusy(false);
     }
   }
-  return <main className="gate">
-    <div className="auth-card stack">
-      <Brand />
-      <div className="gate-heading">
-        <div className="eyebrow">{session.role === "mirror" ? "镜像站" : "主站"} · {setup ? `首次设置 ${verified ? "2" : "1"} / 2` : "管理员入口"}</div>
-        <h1>{setup ? (verified ? "设置登录密码" : "验证管理员身份") : "登录管理控制台"}</h1>
-        <p className="muted">{verified ? "验证有效期为 5 分钟。请设置至少 12 个字符的独立密码。" : "请填写本节点管理员的原始 ID，而不是配置文件中的哈希值。"}</p>
-      </div>
-      <form key={String(verified)} className="stack" onSubmit={submit}>
-        {!verified && <label>管理员 ID<input name="id" type="password" autoComplete="username" placeholder="输入原始管理员 ID" maxLength={1024} autoFocus required /></label>}
-        {(!setup || verified) && <label>{verified ? "新密码" : "密码"}<input name="password" type="password" autoComplete={verified ? "new-password" : "current-password"} placeholder="输入密码" autoFocus={verified} minLength={12} maxLength={512} required /></label>}
-        {verified && <label>确认密码<input name="confirm" type="password" autoComplete="new-password" placeholder="再次输入新密码" required /></label>}
-        {message && <div role="alert" className="error">{message}</div>}
-        <button disabled={busy} className="primary">{busy ? <LoaderCircle className="spin" /> : <KeyRound size={17} />}{action}<ArrowRight size={17} /></button>
-        {setup && (verified || message) && <button type="button" disabled={busy} onClick={() => { setVerified(false); setMessage(""); refresh(); }}>返回登录入口</button>}
-      </form>
+  return <Gate>
+    <div className="grid gap-2">
+      <Badge className="w-fit bg-muted">{session.role === "mirror" ? "镜像站" : "主站"} · {setup ? `首次设置 ${verified ? "2" : "1"} / 2` : "管理员入口"}</Badge>
+      <h1 className="text-2xl font-semibold tracking-tight">{setup ? (verified ? "设置登录密码" : "验证管理员身份") : "登录管理控制台"}</h1>
+      <CardDescription>{verified ? "验证有效期为 5 分钟。请设置至少 12 个字符的独立密码。" : "请输入本节点的原始管理员 ID，请勿填写哈希值。"}</CardDescription>
     </div>
-  </main>;
+    <form key={String(verified)} className="grid gap-4" onSubmit={submit}>
+      {!verified && <div className="grid gap-2">
+        <Label htmlFor="admin-id">管理员 ID</Label>
+        <Input id="admin-id" name="id" type="password" autoComplete="username" placeholder="输入原始管理员 ID" maxLength={1024} autoFocus required />
+      </div>}
+      {(!setup || verified) && <div className="grid gap-2">
+        <Label htmlFor="password">{verified ? "新密码" : "密码"}</Label>
+        <Input id="password" name="password" type="password" autoComplete={verified ? "new-password" : "current-password"} placeholder="输入密码" autoFocus={verified} minLength={12} maxLength={512} required />
+      </div>}
+      {verified && <div className="grid gap-2">
+        <Label htmlFor="confirm">确认密码</Label>
+        <Input id="confirm" name="confirm" type="password" autoComplete="new-password" placeholder="再次输入新密码" required />
+      </div>}
+      {message && <Feedback kind="error">{message}</Feedback>}
+      <Button type="submit" disabled={busy}>{busy ? <Spinner /> : <KeyRound />}{action}</Button>
+      {setup && (verified || message) && <Button variant="outline" type="button" disabled={busy} onClick={() => { setVerified(false); setMessage(""); refresh(); }}>返回登录入口</Button>}
+    </form>
+  </Gate>;
 }
 
 function App() {
@@ -94,7 +121,7 @@ function App() {
     const timer = window.setInterval(refresh, 60_000);
     return () => window.clearInterval(timer);
   }, [session?.authenticated, refresh]);
-  if (!session) return <main className="gate"><section className="auth-card stack"><Brand />{error ? <><div role="alert" className="error">{error}</div><button onClick={refresh}>重新连接</button></> : <div role="status">正在检查登录状态…</div>}</section></main>;
+  if (!session) return <Gate>{error ? <><Feedback kind="error">{error}</Feedback><Button onClick={refresh}>重新连接</Button></> : <Loading>正在检查登录状态…</Loading>}</Gate>;
   if (!session.authenticated) return <Login session={session} refresh={refresh} />;
   const mirror = session.role === "mirror";
   const links = mirror ? pages.slice(0, 2) : pages;
@@ -104,20 +131,31 @@ function App() {
     try { await api("logout", {}); location.replace("/admin/"); }
     catch (e) { setLogoutError(e instanceof Error ? e.message : "退出失败"); }
   }
-  return <div className="shell">
-    <aside>
+  return <div className="min-h-dvh lg:grid lg:grid-cols-[218px_minmax(0,1fr)]">
+    <Sidebar>
       <Brand />
-      <nav aria-label="控制台导航">{links.map(({ path, title, icon: Icon }) => <a key={path} href={`/admin/${path}`} aria-current={page.path === path ? "page" : undefined}><Icon size={18} />{mirror && path === "videos" ? "视频查询" : title}</a>)}</nav>
-      <button className="logout" onClick={logout}><LogOut size={17} />退出登录</button>
-    </aside>
-    <main className="workspace">
-      <header><div className="breadcrumb">{mirror ? "镜像站" : "主站"} <ChevronRight size={14} /> {title}</div><a href="/">访问站点 ↗</a></header>
-      {logoutError && <div role="alert" className="error">{logoutError}</div>}
-      <div className="page"><h1>{title}</h1>
-        {page.path === "videos" ? <Videos mirror={mirror} /> : page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
-      </div>
+      <Separator className="hidden lg:block" />
+      <nav aria-label="控制台导航" className="col-span-2 row-start-2">
+        <SidebarMenu>
+          {links.map(({ path, title, icon: Icon }) => <SidebarMenuItem key={path}>
+            <SidebarMenuButton asChild isActive={page.path === path}>
+              <a href={`/admin/${path}`}><Icon />{mirror && path === "videos" ? "视频查询" : title}</a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>)}
+        </SidebarMenu>
+      </nav>
+      <Button variant="ghost" size="sm" className="col-start-2 row-start-1 text-muted-foreground lg:mt-auto lg:justify-start" onClick={logout}><LogOut />退出登录</Button>
+    </Sidebar>
+    <main className="mx-auto w-full max-w-[1480px] min-w-0 space-y-5 p-4 lg:p-8">
+      <header className="flex items-center gap-2">
+        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
+        <Badge className="bg-card">{mirror ? "镜像站" : "主站"}</Badge>
+        <Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" asChild><a href="/">访问站点<ArrowUpRight /></a></Button>
+      </header>
+      {logoutError && <Feedback kind="error">{logoutError}</Feedback>}
+      {page.path === "videos" ? <Videos mirror={mirror} /> : page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
     </main>
   </div>;
 }
 
-createRoot(document.getElementById("root")!).render(<div className="admin-app"><App /></div>);
+createRoot(document.getElementById("root")!).render(<App />);

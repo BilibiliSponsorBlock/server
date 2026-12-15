@@ -1,5 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, CheckCircle2, CircleAlert, Clock3, RefreshCw, Server } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { Feedback, Loading, StatusBadge } from "./shared";
 import { api } from "./api";
 
 type Status = {
@@ -16,7 +20,13 @@ function when(s?: string | null) {
 }
 
 function Metric({ label, children, note }: { label: string; children: ReactNode; note: string }) {
-  return <div className="metric"><span>{label}</span><strong>{children}</strong><small>{note}</small></div>;
+  return <Card className="min-w-0 shadow-xs">
+    <CardHeader className="grid grid-cols-[auto_1fr] items-center gap-2 p-4 sm:flex sm:items-start sm:p-5">
+      <CardDescription>{label}</CardDescription>
+      <CardTitle className="text-right text-xl tabular-nums wrap-anywhere sm:text-left lg:text-2xl">{children}</CardTitle>
+      <CardDescription className="col-span-2 text-xs">{note}</CardDescription>
+    </CardHeader>
+  </Card>;
 }
 
 function MirrorProgress({ data }: { data: Status }) {
@@ -28,33 +38,48 @@ function MirrorProgress({ data }: { data: Status }) {
     : !measured ? null : high === "0" ? 100 : Number(BigInt(cursor!) * 100n / BigInt(high!));
   const phase = downloading ? "下载快照" : data.error && !data.syncing ? "等待重试" : data.syncing && measured ? "追赶增量" : data.phase === "restoring" ? "校验与恢复快照" : data.syncing ? "同步中" : data.ready ? "已就绪" : "初始化中";
   return <>
-    <div className="metrics">
+    <div className="grid gap-3 sm:grid-cols-3">
       <Metric label="本地游标" note="已应用到本地的序列号">{cursor ?? "—"}</Metric>
       <Metric label="上游高水位" note="最近一次收到的目标序列号">{high ?? "—"}</Metric>
       <Metric label="待同步增量" note="上游高水位与本地游标之差">{lag?.toString() ?? "—"}</Metric>
     </div>
-    <section className="panel stack">
-      <div className="split"><h2>上游同步</h2><span className="badge">{phase}</span></div>
-      {progress !== null ? <div>
-        <div className="split"><span>{downloading ? `${(data.downloaded / 1048576).toFixed(1)} / ${(data.downloadSize / 1048576).toFixed(1)} MiB` : "游标进度"}</span><strong>{progress}%</strong></div>
-        <progress aria-label={downloading ? "快照下载进度" : "游标进度"} value={progress} max="100" />
-      </div> : <div className="muted">收到上游快照或增量游标后显示进度。</div>}
-      <dl><dt>上游地址</dt><dd>{data.upstream}</dd><dt>最近同步成功</dt><dd>{when(data.lastSuccess)}</dd>
-        <dt>同步周期</dt><dd>{data.intervalMs / 1000} 秒</dd>
-        <dt>复制代次</dt><dd className="mono">{data.epoch || "—"}</dd></dl>
-    </section>
+    <Card>
+      <CardHeader className="flex-row items-center justify-between">
+        <CardTitle>上游同步</CardTitle><StatusBadge>{phase}</StatusBadge>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {progress !== null ? <div className="space-y-2">
+          <div className="flex justify-between text-sm tabular-nums">
+            <span>{downloading ? `${(data.downloaded / 1048576).toFixed(1)} / ${(data.downloadSize / 1048576).toFixed(1)} MiB` : "游标进度"}</span>
+            <strong>{progress}%</strong>
+          </div>
+          <Progress aria-label={downloading ? "快照下载进度" : "游标进度"} value={progress} className="[&_[data-slot=progress-indicator]]:bg-[#0d9488]" />
+        </div> : <CardDescription>收到上游快照或增量游标后显示进度。</CardDescription>}
+        <dl className="info-grid">
+          <dt>上游地址</dt><dd>{data.upstream}</dd>
+          <dt>最近同步成功</dt><dd>{when(data.lastSuccess)}</dd>
+          <dt>同步周期</dt><dd>{data.intervalMs / 1000} 秒</dd>
+          <dt>复制代次</dt><dd className="font-mono">{data.epoch || "—"}</dd>
+        </dl>
+      </CardContent>
+    </Card>
   </>;
 }
 
 function PrimaryOverview({ data }: { data: Status }) {
   return <>
-    <div className="metrics">
+    <div className="grid gap-3 sm:grid-cols-3">
       <Metric label="在线镜像 / 已启用" note="按最近验证和活动时间判断">{data.enabled ? `${data.nodes?.online} / ${data.nodes?.enabled}` : "未启用"}</Metric>
       <Metric label="发布游标" note="主站已发布的增量序列号">{(data.enabled && data.published) || "—"}</Metric>
       <Metric label="快照游标" note={data.backingUp ? "正在生成快照" : `最近生成：${when(data.snapshot?.created)}`}>{(data.enabled && data.snapshot?.cursor) || "—"}</Metric>
     </div>
-    {!data.enabled && <div className="notice">主站未开启镜像同步。可管理邀请，但需启用 mirror.enabled 并生成快照后镜像才能同步。</div>}
-    <div className="shortcuts">{[["videos", "搜索与管理视频片段"], ["users", "管理用户权限"], ["nodes", "查看节点与签发邀请"]].map(([path, label]) => <a key={path} href={`/admin/${path}`}>{label}<ArrowUpRight size={17} /></a>)}</div>
+    {!data.enabled && <Feedback>主站未开启镜像同步。可管理邀请，但需启用 mirror.enabled 并生成快照后镜像才能同步。</Feedback>}
+    <div className="grid gap-3 sm:grid-cols-3">
+      {[["videos", "搜索与管理视频片段"], ["users", "管理用户权限"], ["nodes", "查看节点与签发邀请"]].map(([path, label]) =>
+        <Button key={path} variant="outline" className="h-12 justify-between" asChild>
+          <a href={`/admin/${path}`}>{label}<ArrowUpRight /></a>
+        </Button>)}
+    </div>
   </>;
 }
 
@@ -89,25 +114,32 @@ export function Overview({ mirror }: { mirror: boolean }) {
     catch (e) { setError(e instanceof Error ? e.message : "同步请求失败"); setRequested(false); return; }
     window.setTimeout(() => { setRequested(false); setRevision(v => v + 1); }, 1500);
   }
-  return <div className="stack">
-    <div className="split">
-      {data ? <span className={`badge ${data.error ? "bad" : data.ready ? "good" : "warn"}`}>
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      {data ? <StatusBadge tone={data.error ? "bad" : data.ready ? "good" : "warn"}>
         {data.error ? <CircleAlert /> : data.ready ? <CheckCircle2 /> : <Clock3 />}
-        {data.error ? "最近任务异常" : data.ready ? "服务已就绪" : "等待同步"}</span> : <span role="status">{error ? "未获取到状态" : "正在读取状态…"}</span>}
-      <div className="toolbar">
-        <button onClick={() => setRevision(v => v + 1)}><RefreshCw size={15} />刷新状态</button>
-        {mirror && <button className="primary" disabled={requested || data?.syncing} onClick={sync}>{requested ? "已请求同步" : data?.syncing ? "同步中" : "立即同步"}</button>}
+        {data.error ? "最近任务异常" : data.ready ? "服务已就绪" : "等待同步"}
+      </StatusBadge> : !error && <Loading>正在读取状态…</Loading>}
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" onClick={() => setRevision(v => v + 1)}><RefreshCw />刷新状态</Button>
+        {mirror && <Button size="sm" disabled={requested || data?.syncing} onClick={sync}>{requested ? "已请求同步" : data?.syncing ? "同步中" : "立即同步"}</Button>}
       </div>
     </div>
-    {error && <div className="error" role="alert">{error}{data && "，当前为上次成功读取的状态。"}</div>}
-    {data?.error && <div className="error" role="alert">{data.error}</div>}
+    {error && <Feedback kind="error">{error}{data && "，当前为上次成功读取的状态。"}</Feedback>}
+    {data?.error && <Feedback kind="error">{data.error}</Feedback>}
     {data && <>
       {mirror ? <MirrorProgress data={data} /> : <PrimaryOverview data={data} />}
-      <section className="panel stack"><h2><Server size={18} />本机信息</h2>
-        <dl><dt>站点</dt><dd>{mirror ? data.name : "主站"}</dd><dt>版本提交</dt><dd className="mono">{data.commit}</dd>
-          {data.nodeID && <><dt>节点 ID</dt><dd className="mono">{data.nodeID}</dd></>}
-          <dt>启动时间</dt><dd>{when(data.started)}</dd></dl>
-      </section>
+      <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Server className="size-4" />本机信息</CardTitle></CardHeader>
+        <CardContent>
+          <dl className="info-grid">
+            <dt>站点</dt><dd>{mirror ? data.name : "主站"}</dd>
+            <dt>版本提交</dt><dd className="font-mono">{data.commit}</dd>
+            {data.nodeID && <><dt>节点 ID</dt><dd className="font-mono">{data.nodeID}</dd></>}
+            <dt>启动时间</dt><dd>{when(data.started)}</dd>
+          </dl>
+        </CardContent>
+      </Card>
     </>}
   </div>;
 }
