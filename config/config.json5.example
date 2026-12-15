@@ -12,8 +12,6 @@
     globalSalt: 'REPLACE_WITH_A_STABLE_RANDOM_SECRET',
     // 拥有管理权限的用户 ID 的哈希值，不是原始用户 ID。
     adminUserID: 'REPLACE_WITH_HASHED_ADMIN_USER_ID',
-    // 是否拒绝写入。只读模式要求数据库版本已匹配，不能与 mirror 模式同时使用。
-    readOnly: false,
     // 是否开放 /api/ota 更新查询接口。
     ota: { enabled: false },
 

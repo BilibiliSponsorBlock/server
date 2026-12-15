@@ -60,7 +60,7 @@ type Config struct {
 	Mode, GlobalSalt, AdminUserID, SchemaFolder, BilibiliAPIURL, BilibiliFallbackAPIURL, UserCounterURL                                          string
 	Port, MinUserIDLength, MaximumPrefix, MaxNumberOfActiveWarnings, HoursAfterWarningExpires, MaxConnections, MaxResponseTime, UserCounterRatio int
 	MaxRewardTimePerSegmentInSeconds, PoiMinimumStartTime                                                                                        float64
-	ReadOnly, CreateDatabaseIfNotExist, RedisRateLimit                                                                                           bool
+	CreateDatabaseIfNotExist, RedisRateLimit                                                                                                     bool
 	Postgres, PostgresReadOnly                                                                                                                   Database
 	Redis                                                                                                                                        RedisConfig
 	RateLimit                                                                                                                                    struct{ Vote, View Limit }
@@ -266,7 +266,7 @@ func (c Config) Validate() error {
 		return errors.New("invalid mirror limits")
 	}
 	if c.Mode == "mirror" {
-		if !c.Mirror.Enabled || c.ReadOnly {
+		if !c.Mirror.Enabled {
 			return errors.New("invalid mirror mode")
 		}
 		for _, addr := range []string{c.Mirror.PrimaryURL, c.Mirror.PublicURL} {

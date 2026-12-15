@@ -29,11 +29,11 @@ func (st *statistics) info() M {
 	return M{"ready": st.phase == "active", "phase": st.phase, "lastSuccess": st.lastSuccess, "lastRows": st.lastRows, "errors": st.errors, "nextAttempt": st.next, "paused": st.paused}
 }
 func (c Config) rolls() bool {
-	return c.Mode == "production" && !c.ReadOnly && c.Statistics.RollupEnabled
+	return c.Mode == "production" && c.Statistics.RollupEnabled
 }
 func (c Config) coverage() int64 {
 	t, e := time.Parse(time.RFC3339Nano, c.ContributionStats.CollectionStartedAt)
-	if !c.ContributionStats.Enabled || e != nil || c.ReadOnly {
+	if !c.ContributionStats.Enabled || e != nil {
 		return 0
 	}
 	return t.UnixMilli()
@@ -46,7 +46,7 @@ func (c Config) rollupID() string {
 	return string(encode([]any{c.MaxRewardTimePerSegmentInSeconds, since}))
 }
 func (s *Server) configureStats() error {
-	if s.C.ReadOnly || s.C.Mode != "production" && s.C.Mode != "mirror" {
+	if s.C.Mode != "production" && s.C.Mode != "mirror" {
 		return nil
 	}
 	return guard(func() error {

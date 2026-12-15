@@ -88,14 +88,12 @@ func TestGoHTTP(t *testing.T) {
 	t.Run("users_and_permissions", func(t *testing.T) { testUsers(t, f, p) })
 	t.Run("category_locks", func(t *testing.T) { testLocks(t, p) })
 	t.Run("warnings_and_bans", func(t *testing.T) { testModeration(t, f, p) })
-	t.Run("restart_and_read_only", func(t *testing.T) {
+	t.Run("restart_persistence", func(t *testing.T) {
 		video, owner := "restart-video", "restart-owner"
 		created := submit(t, p, video, owner, segmentBody("sponsor", "skip", 10, 20))
 		p.stop(t)
 		runCLI(t, f.binary, f.dir, map[string]string{"port": p.port}, false, "-config", f.configPath, "-healthcheck")
-		// Persisted submissions survive a fresh process, with writes disabled by
-		// startup config. This also checks configuration is actually consumed.
-		f.config["readOnly"], f.config["createDatabaseIfNotExist"] = true, false
+		f.config["createDatabaseIfNotExist"] = false
 		f.saveConfig(t)
 		restarted := f.start(t)
 		got := decode[[]segment](t, restarted.request(t, "GET", query("/api/skipSegments", "videoID", video), nil, 200))
@@ -103,13 +101,7 @@ func TestGoHTTP(t *testing.T) {
 			t.Fatalf("lost persisted submission on restart: %#v", got)
 		}
 		equal(t, got[0].UUID, created[0].UUID)
-		caps := decode[object](t, restarted.request(t, "GET", "/api/capabilities", nil, 200))
-		equal(t, caps["writePolicy"], "disabled")
-		for _, method := range []string{"POST", "GET"} {
-			r := restarted.request(t, method, query("/api/voteOnSponsorTime", "UUID", got[0].UUID, "userID", owner, "type", "0"), nil, 405)
-			equal(t, decode[object](t, r)["error"], "read_only")
-		}
-		restarted.request(t, "POST", "/api/skipSegments", submission("read-only-video", owner, segmentBody("sponsor", "skip", 1, 10)), 405)
+		submit(t, restarted, "post-restart-video", owner, segmentBody("sponsor", "skip", 1, 10))
 		restarted.stop(t)
 	})
 }

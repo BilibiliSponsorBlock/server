@@ -126,7 +126,7 @@ func Manage(c Config, args []string) error {
 		fmt.Println(string(encode(M{"id": n.ID, "publicKey": n.Public})))
 		return nil
 	}
-	if len(args) < 2 || !uuidPattern.MatchString(args[1]) || c.ReadOnly || c.Mode == "mirror" {
+	if len(args) < 2 || !uuidPattern.MatchString(args[1]) || c.Mode == "mirror" {
 		return errors.New("usage: bsb backup | identity | issue NODE_ID NAME | revoke NODE_ID")
 	}
 	db, e := connect(context.Background(), c)
@@ -205,7 +205,7 @@ func (m *mirrorService) init() error {
 	m.publishNow = make(chan struct{}, 1)
 	m.uploads = make(chan forwarded, 1024)
 	m.client = &http.Client{Transport: &http.Transport{DialContext: publicDial, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 12, IdleConnTimeout: time.Minute, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, CheckRedirect: m.s.client.CheckRedirect}
-	if c.ReadOnly || c.Mode != "mirror" && c.Mode != "production" {
+	if c.Mode != "mirror" && c.Mode != "production" {
 		return nil
 	}
 	if c.Mirror.Enabled {
@@ -365,7 +365,7 @@ func (m *mirrorService) handle(q *request) result {
 		v["healthy"] = q.healthy()
 		return ok(v)
 	}
-	if !c.Enabled || q.C.ReadOnly || m.node.ID == "" {
+	if !c.Enabled || m.node.ID == "" {
 		return problem(503, "Mirror service is disabled")
 	}
 	if route == "GET challenge" {

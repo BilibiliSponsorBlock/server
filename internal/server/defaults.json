@@ -37,7 +37,6 @@
   "port": 8080,
   "createDatabaseIfNotExist": true,
   "schemaFolder": "./databases",
-  "readOnly": false,
   "ota": {
     "enabled": false
   },

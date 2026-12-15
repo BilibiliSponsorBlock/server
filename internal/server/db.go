@@ -38,7 +38,7 @@ func (d Database) dsn(name string) string {
 }
 func connect(ctx context.Context, c Config) (*sql.DB, error) {
 	d := c.Postgres
-	if c.CreateDatabaseIfNotExist && !c.ReadOnly {
+	if c.CreateDatabaseIfNotExist {
 		admin, e := sql.Open("postgres", d.dsn("postgres"))
 		if e != nil {
 			return nil, e
@@ -54,7 +54,7 @@ func connect(ctx context.Context, c Config) (*sql.DB, error) {
 			}
 		}
 	}
-	db, e := openPool(d, c.ReadOnly)
+	db, e := openPool(d, false)
 	if e != nil {
 		return nil, e
 	}
@@ -91,7 +91,7 @@ func migrate(ctx context.Context, db *sql.DB, c Config) error {
 		if entry.schema == "public" {
 			fresh = missing
 		}
-		if missing && (!fresh || !c.CreateDatabaseIfNotExist || c.ReadOnly) {
+		if missing && (!fresh || !c.CreateDatabaseIfNotExist) {
 			return fmt.Errorf("missing %s schema configuration", entry.schema)
 		}
 		if missing && entry.schema == "private" {
@@ -122,18 +122,16 @@ func migrate(ctx context.Context, db *sql.DB, c Config) error {
 		if e != nil && !(missing && errors.Is(e, sql.ErrNoRows)) {
 			return e
 		}
-		if version > entry.target || c.ReadOnly && version != entry.target {
+		if version > entry.target {
 			return fmt.Errorf("unsupported %s schema %d", entry.schema, version)
 		}
-		if !c.ReadOnly {
-			for i := version + 1; i <= entry.target; i++ {
-				if e = run(fmt.Sprintf("_upgrade_%s_%d.sql", entry.prefix, i)); e != nil {
-					return e
-				}
-			}
-			if e = run("_" + entry.prefix + "_indexes.sql"); e != nil {
+		for i := version + 1; i <= entry.target; i++ {
+			if e = run(fmt.Sprintf("_upgrade_%s_%d.sql", entry.prefix, i)); e != nil {
 				return e
 			}
+		}
+		if e = run("_" + entry.prefix + "_indexes.sql"); e != nil {
+			return e
 		}
 	}
 	return nil

@@ -46,7 +46,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 | `production` | 主站，按开关执行统计、镜像发布和备份 |
 | `mirror` | 可信镜像，独立数据库、节点身份和缓存 |
 
-显式指定角色。`readOnly=true` 要求已有数据库版本与代码一致，会拒绝写入，不能与 `mode=mirror` 同用。反向代理应覆盖外部传入的 `X-Forwarded-For`，避免污染限流和可见性判断。
+通过 `mode` 显式指定角色。`GET /api/capabilities` 返回的 `writePolicy` 表示写入由主站本地处理（`local`）或经镜像转发（`forwarded`）。反向代理应覆盖外部传入的 `X-Forwarded-For`，避免污染限流和可见性判断。
 
 ## 数据库与镜像
 

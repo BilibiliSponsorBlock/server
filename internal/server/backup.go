@@ -121,8 +121,8 @@ func derive(ctx context.Context, archive, dest string) error {
 	return errors.Join(proc.Run(), gz.Close(), f.Close())
 }
 func manualBackup(c Config) error {
-	if c.Mode == "mirror" || c.ReadOnly {
-		return errors.New("full backup requires a writable primary")
+	if c.Mode == "mirror" {
+		return errors.New("full backup requires a primary")
 	}
 	if c.Mode != "production" {
 		c.Mirror.Enabled = false
@@ -262,9 +262,6 @@ func (m *mirrorService) backup(ctx context.Context) error {
 func (s *Server) background() error {
 	c := s.C
 	m := s.mirror
-	if c.ReadOnly {
-		return nil
-	}
 	if c.Mode == "mirror" {
 		if c.Postgres.Max < 2 {
 			return errors.New("mirror needs two database connections")

@@ -30,9 +30,6 @@ func (q *request) system() result {
 	if q.C.Mode == "mirror" {
 		role, policy, source = "mirror", "forwarded", "replicated"
 	}
-	if q.C.ReadOnly {
-		policy = "disabled"
-	}
 	switch q.name {
 	case "ready":
 		if !q.mirror.ready.Load() {
@@ -48,7 +45,7 @@ func (q *request) system() result {
 		return status(200)
 	case "capabilities":
 		q.cacheFor(0)
-		return ok(M{"apiVersion": 1, "role": role, "readOnly": q.C.ReadOnly, "writePolicy": policy, "dataSource": source, "cidReplacement": M{"reporting": role == "primary" && !q.C.ReadOnly && q.C.CIDReplacement.Enabled && q.redis != nil, "endpoint": "/api/cidReplacement", "requiresVIP": true, "singlePartOnly": true}})
+		return ok(M{"apiVersion": 1, "role": role, "writePolicy": policy, "dataSource": source, "cidReplacement": M{"reporting": role == "primary" && q.C.CIDReplacement.Enabled && q.redis != nil, "endpoint": "/api/cidReplacement", "requiresVIP": true, "singlePartOnly": true}})
 	case "status":
 		start := time.Now()
 		db := q.one("SELECT value FROM public.config WHERE key='version'")

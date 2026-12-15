@@ -121,7 +121,7 @@ func New(c Config) (*Server, error) {
 	if c.PostgresPrivateMax > 0 {
 		private.Max = c.PostgresPrivateMax
 	}
-	if s.privateDB, err = openPool(private, c.ReadOnly); err != nil {
+	if s.privateDB, err = openPool(private, false); err != nil {
 		return nil, err
 	}
 	if c.PostgresReadOnly.Enabled {
@@ -434,10 +434,6 @@ func (q *request) dispatch() result {
 	write := method != "GET" || q.name == "voteonsponsortime" || q.name == "viewedvideosponsortime"
 	if q.r.Method == "HEAD" && write {
 		return status(405)
-	}
-	if write && q.C.ReadOnly {
-		q.w.Header().Set("Allow", "GET, HEAD, OPTIONS")
-		return problem(405, "read_only")
 	}
 	if write && q.C.Mode == "mirror" && !q.replay {
 		return q.mirror.forward(q)

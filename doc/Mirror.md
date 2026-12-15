@@ -20,7 +20,7 @@
 环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。反向代理由部署环境管理，将本节点 HTTPS 域名转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto` 并覆盖客户端传入的 `X-Forwarded-For`。为快照同步预留足够的读取超时并关闭响应缓冲，使节点在初始化阶段也能被主站访问。
 
 1. 按[生产发布流程](Production-Deployment.md)核对 `master` 提交、检查和 CI 产物。创建本地 `.deploy/` 目录，复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`，将 `BSB_IMAGE` 设置为已经验证的镜像引用。
-2. 复制 `config/config.json5.example` 为 `.deploy/mirror.config.json5`，设置 `mode='mirror'`、`port=9876`、`readOnly=false`、`redis.enabled=true`、`mirror.enabled=true` 和 `dumpDatabase.enabled=false`。通过可信运维渠道配置与主站一致的 `globalSalt`，将管理员占位值替换为本机管理员的哈希 ID，无管理员时留空。`BSB_CONFIG_PATH` 指向该文件。不要把凭据提交到仓库。
+2. 复制 `config/config.json5.example` 为 `.deploy/mirror.config.json5`，设置 `mode='mirror'`、`port=9876`、`redis.enabled=true`、`mirror.enabled=true` 和 `dumpDatabase.enabled=false`。通过可信运维渠道配置与主站一致的 `globalSalt`，将管理员占位值替换为本机管理员的哈希 ID，无管理员时留空。`BSB_CONFIG_PATH` 指向该文件。不要把凭据提交到仓库。
 3. 在 `.deploy/mirror.env` 中配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。Compose 会将数据库与 Redis 地址设置为内部服务名，并将镜像地址与令牌传入应用。Go 默认关闭 PostgreSQL TLS；需要 TLS 时，在实际使用的 `compose.mirror.yml` 中配置数据库证书和应用 CA 挂载，要求见 [Go 服务端说明](Go-Server.md#数据库与镜像)。
 4. 使用已有 CI 产物。以下命令只检查 Compose 配置：
 
@@ -55,7 +55,7 @@ Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节�
 | `mirror_stateDirectory` | 节点签名私钥和恢复中间文件；必须持久化 |
 | `mirror_backupDirectory` | 主站内部备份与可下载业务快照；必须持久化 |
 
-`readOnly` 与镜像角色不同：镜像仍需写入复制数据和本地队列，必须使用 `readOnly=false`。镜像禁止管理写入，通过路由控制业务权限。
+镜像节点需要本地数据库写权限，用于保存复制数据和本地队列。镜像通过路由禁止管理写入。
 
 先在镜像容器内读取节点 ID，再在主站签发 token：
 
