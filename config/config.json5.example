@@ -32,9 +32,6 @@
     },
     createDatabaseIfNotExist: true, // 允许启动时初始化数据库，需要相应建库权限。
     schemaFolder: './databases', // Go 读取建表与升级 SQL 的目录。
-    // 以下两个路径供保留的 TypeScript 后端使用。
-    dbSchema: './databases/_sponsorTimes.db.sql',
-    privateDBSchema: './databases/_private.db.sql',
 
     // 缓存与限流；启用临时 VIP、CID 迁移等依赖 Redis 的功能时需配置可用实例。
     redis: {
@@ -52,7 +49,6 @@
         enabled: true, // 验证并处理视频 CID 替换。
         apiProxyURL: '', // 仅 CID 校验 API 使用的 HTTP(S) CONNECT 代理。
         cdnFallbackProxyURL: '', // CDN 临时下载失败后的一次重试可使用独立代理。
-        cdnTLSMaxVersion: 'TLSv1.2', // 仅原 TypeScript 后端使用；Go 不读取此项。
         cacheDirectory: './databases/cache/cid',
         cacheMaxBytes: 268435456, // 磁盘缓存上限：256 MiB。
         cacheMaxEntries: 4096, // 最多缓存的条目数。

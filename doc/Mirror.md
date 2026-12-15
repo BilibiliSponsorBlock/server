@@ -1,5 +1,7 @@
 # 镜像节点、同步协议与接管
 
+[数据范围](#角色与数据范围) · [部署](#docker-快速配置) · [鉴权](#配置与-token) · [同步](#快照与增量实现) · [写入转发](#普通操作与上游转发) · [HTTP 接口](#http-协议-v3) · [接管与回退](#手动接管与回退) · [验证](#开发验证)
+
 ## 角色与数据范围
 
 主站使用 `mode=production`，镜像使用 `mode=mirror`。两者使用同一 CI Docker 镜像和数据库结构，每个站点独立持有 PostgreSQL。切换角色继续使用本机数据库，不连接已离线主站的数据库。
@@ -111,7 +113,7 @@ X-Mirror-Operation-ID: 操作UUID
 
 普通业务写入成功后，主站异步调度发布，镜像触发异步增量同步。浏览量每批最多转发 50 个原始操作，保留逐条限流和操作 ID，等待主站事务提交后返回，不等待本地增量同步。上游响应丢失时，503 表示提交结果尚未确认。客户端重新请求会获得新 ID，不能承诺跨请求去重。镜像管理接口返回 403。
 
-镜像只代理四个公开面板 `overview`、`leaderboard`、`communityStats`、`contributionStats`。代理只传递公开参数白名单，按原始缓存窗口缓存结果。其他业务读取继续在镜像本地完成。见 [统计运行说明](Statistics-Runtime.md)。
+镜像只代理四个公开面板 `overview`、`leaderboard`、`communityStats`、`contributionStats`。代理只传递公开参数白名单，按原始缓存窗口缓存结果。其他业务读取继续在镜像本地完成。见 [Go 统计运行说明](Go-Server.md#计数与汇总)。
 
 主站执行转发请求时重新进行完整业务校验、权限计算以及按客户端的访问限流/VIP 例外（包括超额跳过统计沿用原接口 HTTP 200 行为）；不能从镜像直接设置 VIP、封禁、锁定字段或票数。业务写入与操作回执在同一事务提交，网络重试导致的重复 `operation_id` 返回原回执。超过 30 天的操作将被拒绝。
 
@@ -156,8 +158,8 @@ HTTPS 回源校验证书并固定 DNS 解析结果，拒绝内网、回环、保
 
 ## 开发验证
 
-Go 版按 [隔离测试步骤](Go-Server.md#隔离测试) 执行 `make check-go`。原 TypeScript 服务使用专用测试 PostgreSQL 与 Redis，运行 `npm test`、`npm run test:mirror`、`npm run lint`。测试会重建 `bsb_test_ci`、`bsb_test_mirror_primary` 和 `bsb_test_mirror_mirror`；不要使用业务数据库名称。`pg_dump`、`pg_restore`、`psql` 必须在 PATH 中且版本兼容。
+按[隔离测试步骤](Go-Server.md#隔离测试)准备回环 PostgreSQL、Redis 和 `BSB_GO_TEST=1`，执行 `make check-go`。后端、镜像和 HTTP 测试均使用 Go，不再运行 TypeScript 兼容套件。测试会创建和修改 `bsb_test_*` 数据库，必须使用专用服务与可丢弃数据。`pg_dump`、`pg_restore`、`psql` 必须在 PATH 中且版本兼容。
 
-双数据库演练使用真实应用、数据库、备份及签名协议，仅将 HTTPS 传输替换为回环 HTTP，覆盖首次初始化、离线投稿及依赖投票、重启恢复、重连、主站限流、鉴权启停与接管。因此该演练不等同于真实证书、Docker 网络与反向代理部署验证。公网地址过滤有独立反例测试。
+`internal/server/mirror_test.go` 的 `TestMirrorTLS` 使用两个 Go 服务和本机测试证书，覆盖快照初始化、签名写入转发、重复操作与冲突、增量同步、鉴权撤销及接管后的历史禁用。`TestMirrorRollback` 与 `TestMirrorReceiptRollback` 检查禁止表回放和回执失败的事务回滚。`service_test.go` 的快照用例覆盖恢复流程。这些用例不等同于生产证书、Docker 网络与反向代理部署验证，也不代表旧演练中的离线投稿、重启恢复和全部鉴权组合已经逐项移植。详见 [TEST_BASELINE](../test/TEST_BASELINE.md)。
 
 以下是旧版记录，未覆盖 v3。历史验证使用 Node 22.23.2、Windows、PostgreSQL 18.3 与隔离 Redis。镜像 10 项、统计 12 项及双数据库演练通过；TypeScript 与 lint 无错误。完整回归 1201 项通过、3 项既有 CID 文件缓存测试失败（POSIX 权限断言、并发文件操作超时及清理）；独立重跑 CID 用例为 6 通过、1 项 Windows 无法表达的 `0600` 权限断言失败。旧版本地 Redis 的客户端追踪与延迟保护仅在测试环境中调整。Linux PostgreSQL 16 / Redis 7 回归已加入 CI，尚未运行；本机无可用 Docker，尚未验证容器构建与启动。

@@ -10,6 +10,8 @@ import (
 func TestConfigurationJSON5(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("postgres_max", "8")
+	// Integration runs override the database name; this test checks file defaults.
+	t.Setenv("postgres_db", "")
 	t.Setenv("port", "9912")
 	var first Config
 	for _, tc := range []struct {

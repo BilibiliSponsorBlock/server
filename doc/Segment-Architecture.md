@@ -1,94 +1,376 @@
-# Segment architecture
+# 片段业务、分类与 CID 迁移
 
-Segment code uses a small functional layering model. It does not use controller classes, dependency injection, an ORM, or generic repositories.
+[代码入口](#代码入口) · [查询](#片段查询) · [投稿](#片段投稿) · [投票](#投票与事务) · [搬运](#搬运与时长校验) · [分类配置](#分类配置) · [CID 迁移](#cid-替换与片段迁移) · [测试](#业务测试)
 
-## Dependency direction
+## 代码入口
 
-```text
-routes -> application services -> repositories and gateways
-                            \-> pure policies
+`cmd/bsb` 负责启动和管理命令，Go 后端的业务代码位于 `internal/server/`。TypeScript 仅用于 `web/` 前端。
+
+| `internal/server/` 下的文件 | 职责 |
+| --- | --- |
+| `server.go` | 解析和分发 HTTP 请求、编码响应、管理请求事务、托管静态文件 |
+| `segments.go` | 查询、分组、选择、标签、锁定和搜索 |
+| `submission.go` | 获取视频元数据、校验投稿和批量写入 |
+| `votes.go` | 普通投票和分类投票 |
+| `port.go` | 导入上游片段、绑定、刷新和搬运投票 |
+| `cache.go`、`readers.go` | 缓存、失效处理和读副本路由 |
+| `db.go`、`sql/` | PostgreSQL 访问、迁移和嵌入式 SQL |
+
+业务方法在 `request` 上执行，返回 `result`，由 HTTP 层写入响应。复用业务逻辑时直接调用方法，不向本站发起 HTTP 请求。SQL 使用参数化语句和当前请求的数据库执行器。
+
+## 片段查询
+
+`segments.go` 中的 `readSegments` 按以下顺序处理：
+
+1. 校验视频 ID、可选 CID、哈希前缀以及分类和动作过滤条件。
+2. 从共享缓存加载候选片段。缓存以视频 ID 或哈希前四位为范围，更长的哈希前缀在候选集内过滤。
+3. 按视频与 CID 分组，区分公开片段和仅投稿者可见的片段。
+4. 用 `groupSegments` 和 `choose` 从重叠候选中选择片段，并限制信誉查询次数。
+5. 根据请求的分类和动作过滤结果。分类来自 [Config.Categories](#分类配置)。未指定 CID 时可返回多个分 P；每个 CID 单独选择标签。
+
+含仅投稿者可见内容的响应使用 `Cache-Control: no-store`，不带 ETag。公开响应使用片段 ETag 和缓存策略。写事务提交成功后才触发视频与缓存失效。缓存有效期用于处理读取与失效之间的竞争，不保证代理和客户端立即获得新数据。
+
+## 片段投稿
+
+`submission.go` 的 `submit` 解析输入，核实官方视频元数据和 CID，检查权限与审核规则，再写入通过校验的片段。仅单 P 视频允许自动补全缺失的 CID。时间范围、查重和投稿覆盖率检查均限定在所选视频及 CID 内。
+
+同一视频和 CID 的投稿通过 PostgreSQL 事务级咨询锁串行处理。直接投稿时，已核实的时长修正在独立事务内提交，后续投稿被拒不会撤销修正。投稿事务同时写入公开片段及私有投稿记录。新 UUID 由包含 CID 和其他标识字段的 JSON 数组计算哈希生成，不重写已有 UUID。
+
+完全重复的整片投稿会复制请求并直接调用投票方法，复用当前事务。批量新增片段的所有数据库操作都必须使用该事务的执行器。
+
+## 投票与事务
+
+`votes.go` 在事务中用 `FOR UPDATE` 重新读取片段，通过行锁串行处理同一片段的并发投票。在同一连接上更新私有投票记录和公开分数、锁定、时长或分类状态。
+
+`server.go` 的 `request.transaction` 将 `*sql.Tx` 设为请求执行器，嵌套调用复用该事务。成功时先提交，再执行延迟的缓存失效回调；出错或返回失败结果时回滚。事务内不得另取连接，因此 [public 和 private](DatabaseSchema.md) 必须位于同一个 PostgreSQL 数据库。
+
+## 搬运与时长校验
+
+`port.go` 在进入写事务前拉取并校验上游数据。上游不可用时拒绝操作。绑定记录、导入片段和私有记录一起写入，提交后刷新缓存。刷新搬运数据时核对上游 UUID，并针对绑定的 CID 校验时长。
+
+只有官方视频元数据能确认时长变化。客户端时长可以细化精度，但不能单独证明旧片段失效。对特定 CID 的操作不能隐藏其他分 P 的片段；分类锁仍作用于整个视频。若视频更换了 CID，按下文的迁移规则处理。
+
+## 分类配置
+
+内置分类统一定义在 `internal/server/defaults.json` 的 `categories` 中。`internal/server/config.go` 在服务启动时合并 `config.json5` 的覆盖项，得到 `Config.Categories`。查询、提交校验、分类投票、锁定、用户权限、统计和 SponsorBlock 转载请求都使用这份配置。
+
+默认包含 `jumpscare` 和四个 AIGC 整片分类（`aigc_voiceover`、`aigc_script`、`aigc_video`、`aigc_overall`）。AIGC 分类只支持已有的 `full` 动作，其他分类继续按各自定义提供动作。分类存储格式和接口参数不变，不需要数据库迁移。
+
+### 覆盖默认分类
+
+`config.json5` 不需要复制整份分类名单，只写需要修改的字段：
+
+```json
+{
+    "categories": {
+        "jumpscare": { "enabled": false },
+        "sponsor": { "actions": ["skip", "mute"] }
+    }
+}
 ```
 
-- `src/routes`: parse HTTP input and map service results to HTTP responses.
-- `src/service/segment`: segment query, submission, visibility, duration, label, and cache behavior.
-- `src/service/vote`: segment vote orchestration and pure vote calculations.
-- `src/dao`: named public/private database operations. SQL for the main segment and vote flows belongs here.
+对象字段按分类合并，`actions` 数组整体替换。上述配置禁用惊吓分类，并关闭广告分类的 `full` 动作；其他分类保留默认设置。修改后重启应用生效。
 
-Routes must not call other route files. Repositories must not import routes.
+片段选择和标签的 Redis 缓存键、HTTP ETag 包含分类配置摘要，重启后会区分新旧配置。原始片段缓存仍可复用；已有 CDN 和客户端缓存按原有有效期更新。
 
-## Query flow
+禁用分类会拒绝新的提交、分类投票和锁定，默认播放查询也不再返回该分类。已有记录保留，用户分类统计继续计数。需要保留历史统计的分类应设置 `enabled: false`，保留其定义。
 
-`segmentQuery.ts` performs the following steps:
+### 增加分类
 
-1. Load the shared candidate set through `segmentCache.ts`.
-2. Group candidates by video and cid.
-3. Resolve normal and submitter-only visibility.
-4. Select overlap winners with the pure functions in `segmentSelection.ts`.
-5. Filter the selected segments by requested category and action type.
-6. Map database rows to the public response DTO.
+内置分类只需要在 `internal/server/defaults.json` 的 `categories` 增加一项；Go 使用 `Category` 结构校验字段，通过分类名称索引定义。
 
-Segment time ranges, duplicate checks, duration checks and submission coverage are scoped to `service + videoID + cid`. Numeric submission cids are normalized to decimal strings. Without a cid, submission resolves a single-page video and rejects a multi-page video; query returns every page. Labels select a winner independently for each cid.
+也可以在 `config.json5` 中增加部署专用分类：
 
-Hash prefixes must contain 4 to 32 characters. Candidate caches always use the first four characters, and longer requested prefixes are filtered after the shared candidate set is loaded.
+```json
+{
+    "categories": {
+        "custom_warning": { "actions": ["mute"] }
+    }
+}
+```
 
-Responses that can differ by requester IP must not be stored in a shared CDN cache. Video labels use only publicly visible full-video segments and reuse the same candidate cache and public visibility rule. Four-character label responses also use a dedicated Redis cache; longer prefixes are filtered from the shared candidate cache. HTTP responses use standard Cache-Control and ETag headers; no provider-specific cache tags are emitted.
+新分类默认启用，只从本站取片段。它会自动出现在默认查询、分类统计和校验中。客户端仍需提供该分类的文案、颜色和设置入口；服务端配置不会自动更新插件。
 
-If ETag validation cannot read its cache, the request continues through the normal query. It must not return a 304 without validation, or turn a cache outage into a query failure. Failures in the actual database query still return an error.
+支持以下字段：
 
-Candidate, segment-group and hash-label caches each expire after five minutes. Writes still invalidate caches immediately, but an in-flight read may briefly restore old data. Redis expiry and a five-minute process-local cache limit provide eventual convergence. Cache layers and CDN freshness windows can add together; five minutes is a per-layer TTL, not an end-to-end freshness guarantee. Existing keys keep their previous TTL until replaced or expired.
+- `actions`：允许的动作，取值为 `skip`、`mute`、`full`、`poi`。新分类必须提供；空数组表示不允许任何动作。
+- `enabled`：是否启用，默认 `true`。
+- `sponsorBlock`：是否从 SponsorBlock 转载，默认 `false`。只有确认上游支持同名分类时才启用。请求只包含启用的上游分类，返回记录也按各分类的动作配置过滤。
+- `minimumSkipDuration`：普通用户提交 `skip` 动作时的最短秒数，默认 `0`。保留 VIP 豁免。
+- `excludeFromCoverage`：新提交区间是否排除在已有的覆盖率检查之外，默认 `false`。`padding` 的默认值为 `true`。
+- `fullVideoPriority`：多个整片标签的选择优先级，数值越小越优先。锁定标签仍然优先。未指定时排在有明确优先级的分类之后。
 
-## Submission flow
+启动时检查分类名称、动作和字段类型，错误配置会阻止启动。名称使用小写字母、下划线或连字符，并以字母开头。自定义分类经过同样的运行时校验。
 
-`submitSegmentInput.ts` parses and normalizes HTTP input without modifying the request body. `segmentSubmission.ts` then:
+### 兼容旧配置
 
-1. Resolves cid and acquires the video/cid submission lock.
-2. Checks the official video duration and independently invalidates stale data when the video changed.
-3. Applies request, permission, warning, category-lock, segment, duplicate, and automatic moderation rules.
-4. Writes all accepted new segments and their private submission records in one PostgreSQL transaction.
-5. Commits, then invalidates Redis caches before returning.
+旧的 `categoryList`、`categorySupport` 仍可读取，按以下顺序解析：
 
-New submission and port UUIDs hash a JSON array of fields, including cid, so adjacent numeric fields cannot collide by concatenation. Existing stored UUIDs remain valid and are not rewritten.
+1. 加载内置定义。
+2. 应用旧的 `categorySupport` 动作覆盖，以及 `categoryList` 启用白名单。显式空白名单会禁用所有分类。
+3. 应用 `categories` 中明确提供的字段。
 
-The `public` and `private` schemas share one PostgreSQL database. If any new segment or private submission insert fails, the entire batch rolls back. Video metadata updates and duration housekeeping remain independent. An exact duplicate full-video submission still invokes its own vote before the new-segment batch; the request does not wrap that vote in the batch transaction.
+旧白名单之外的分类仍然禁用。新增分类时，如果部署还保留旧白名单，需要在 `categories` 中显式设置 `enabled: true`，或先将旧白名单迁移为各分类的 `enabled` 设置。
 
-## Vote flow
+未知的旧白名单分类必须在 `categorySupport` 或 `categories` 中有动作定义。旧 `categorySupport` 中单独增加的分类不会绕过启用白名单。
 
-`voteService.ts` owns normal and category vote orchestration. `votePolicy.ts` contains the pure vote increment and category threshold calculations. `voteRepository.ts` owns vote SQL.
+旧字段仅作为启动时的兼容输入。服务端业务代码统一读取合并后的 `Config.Categories`；Go 不再生成 TypeScript 版的兼容快照供外部代码修改。
 
-Submission forwards an exact duplicate full-video segment to `voteService.ts`; it never calls the vote HTTP route.
+## CID 替换与片段迁移
 
-Each vote transaction locks its segment row with `FOR UPDATE`, rereads the segment and previous vote from the primary, then writes through the same connection. This serializes votes on a segment even if the Redis lock expires. Ordinary vote details, public score changes and VIP approval, visibility and duration updates commit together. Category totals, private category votes, the submitter baseline and the segment category also commit together.
+`POST /api/cidReplacement` 用于同一 BV 的单 P 视频更换 CID 后迁移已验证的用户提交片段。服务端从 B 站核实当前 CID，并检查两版预览图；通过后只修改已验证 UUID 的 CID，保留投票、播放次数和提交者；同一旧 CID 可以只迁移部分片段。日常片段查询使用原有 SQL、分组和缓存，不查询迁移日志或解析 CID 关联。
 
-Permission prechecks and remote video lookups run before the transaction. Cache invalidation and the background duration check run after commit. A cache invalidation failure is logged and does not turn a committed write into an HTTP failure. Caches retain eventual consistency.
+### 客户端触发条件
 
-`withTransaction` supplies a small query executor to participating repository functions. Those functions use explicitly qualified schema names. Every database operation inside the callback must use that executor; calling the default database adapters would use another connection. Individual statements are not retried inside a transaction. Errors propagate to roll back the whole transaction.
+客户端只负责发现候选，不能凭时长认定两个 CID 等价。自动上报同时满足以下条件：
 
-This requires the existing single-database schema layout, with no new schema migration. Production and tests both use PostgreSQL with the public and private schemas in the same database. Existing historical discrepancies are not repaired by enabling transactions.
+1. 当前用户有正式 VIP 标识且持有私有 `userID`。服务端仍会独立验证权限。
+2. 页面当前 `pages` 属于正在播放的 BV，只有一个 P，其 CID 等于播放器当前 CID。
+3. 原有片段查询返回同一 BV 下其他 CID 的用户片段，旧 CID 已不在当前 `pages` 中。不要求用户曾访问过旧版视频。
+4. 旧片段的 `videoDuration` 与当前 P 的官方时长相差小于 1 秒；播放器时长也须与当前 P 相差小于 1 秒。这个容差用于兼容整数秒和播放器小数秒，不沿用旧客户端的 5 秒规则。
+5. 元数据完整，视频时长为 60–7200 秒。读取页面信息后再次检查播放上下文；多 P、BV/CID 不一致、时长未知或页面已经切换时跳过。
 
-## Port submission
+后台按 `videoID + oldCid + newCid` 去重，多个旧片段共用一次上报。客户端继续播放当前 CID 的片段，异步等待验证。收到 `migrated` 后，通过原有片段查询接口重新拉取数据，只使用返回的当前 CID 记录。不要修改旧片段的 CID，不要把整个旧 CID 的片段合并进播放器，也不要用迁移日志中的区间替代片段查询。
 
-`postPortVideo.ts` rejects an unavailable or non-array upstream segment response before writing a binding. A valid empty array still permits a binding without segments. New public/private bindings and their imported public/private segment records share one PostgreSQL transaction; any insert failure rolls back the four groups and returns an error.
+扩展具体实现及本地冷却策略见插件仓库的 `docs/cid-replacement.md`。页面数据缺失时不为本功能额外调用 B 站 API；验证由服务端执行。
 
-External lookups and row preparation happen before the transaction. Binding and segment caches are invalidated after commit; cache failure does not turn a committed submission into an HTTP failure. Video metadata and confirmed outdated-binding cleanup remain independent. Duplicate-binding votes retain their behavior after a successful upstream lookup; upstream failure now rejects even an exact duplicate before it can vote. Existing incomplete bindings are not automatically repaired. Port voting and port refresh transactions remain separate work.
+### 请求与权限
 
-## Video duration
+POST 请求示例，私有 ID 仅放请求头或 JSON，不放 URL：
 
-Only the official video API can confirm that a video duration changed. A client duration may determine the stored precision or request a fresh lookup, but it cannot by itself hide old segments.
+```http
+POST /api/cidReplacement
+Authorization: Bearer <privateUserID>
+Content-Type: application/json
+```
 
-A confirmed duration change is independent of the new submission result: old segments and category locks stay invalidated even if the submitted segment later receives a 4xx response.
+```json
+{
+  "videoID": "BV1xx411c7mD",
+  "oldCid": "1001001",
+  "newCid": "1001002"
+}
+```
 
-Segment shift accepts an optional cid. If stored segments contain multiple cids, the caller must specify one; writes and cache invalidation then affect the requested page. A zero start time is valid. Purge-all and category locks retain their existing video-wide meaning.
+三个字段必填，CID 使用十进制字符串。POST 和 GET/HEAD 均仅允许正式 VIP。客户端使用 `Authorization: Bearer <privateUserID>`；POST 也支持在 JSON 中增加 `userID` 字段，含义与现有提交接口一致，是私有 ID。GET 不接受 URL 中的凭证。缺少、格式错误、非 VIP 或将公开用户哈希当作凭证均返回 403；临时 VIP 不授予迁移权限。两个位置同时提供不同凭证也返回 403。权限查询故障返回 503，不执行迁移。客户端不能提交图片地址、相似度或验证结论。每个 IP 每小时最多上报 20 次，Redis 全局租约限制同时只执行一次验证。`GET /api/capabilities` 的 `cidReplacement.reporting` 表示该节点是否提供迁移，`requiresVIP: true` 表示需要 VIP 权限。
 
-Port refresh compares the official duration for its bound cid and does not hide segments on other pages. Binding lookup accepts an optional cid; the legacy lookup without cid still returns one binding. New port UUIDs include cid. The legacy cid repair job assigns multi-page rows only when their stored duration matches one page uniquely; ambiguous rows stay unassigned. Full-video labels and rows with unknown duration are not hidden merely because their duration differs.
+服务端复用 `internal/server/cache.go` 中的 `identity` 与 `vip` 方法，每次访问都重新查询正式 VIP 表，包括读取缓存结果；撤销 VIP 后下一次访问即拒绝。凭证不进入迁移结果、缓存键或迁移日志。VIP 仍受每 IP 的上报次数及 B 站出站限速约束。
 
-Shadow ownership lookups include cid for records that have it. Private rows with an empty or missing cid retain the legacy video/time lookup for compatibility.
+### 响应与后续处理
 
-Category locks remain video-wide, so a confirmed page duration change still clears the video-level locks. Changing that requires a separate schema and API decision.
+接口同步返回，网络验证预算为 60 秒，包含出站限速等待；提交前还会检查数据库中的片段是否发生变化。Go 服务为 CID 迁移请求设置 90 秒上下文超时，普通请求为 15 秒。客户端可设置 90 秒超时。HTTP 200 表示取得了处理结果，需检查 `status`。`status: migrated` 且 `reason: segments_partially_migrated` 表示只有 `migratedSegments` 列出的 UUID 完成迁移，其余记录仍留在旧 CID，不会自动隐藏。
 
-## Testing
+```json
+{
+  "videoID": "BV1xx411c7mD",
+  "oldCid": "1001001",
+  "newCid": "1001002",
+  "status": "migrated",
+  "reason": "segments_migrated",
+  "migrationId": "迁移日志的 UUID",
+  "algorithm": "bili-cid-migration-v5-semantic-skip",
+  "retryAfter": 0,
+  "migratedSegments": [
+    {
+      "UUID": "实际迁移的原片段 UUID",
+      "originCid": "1001001",
+      "startTime": 100,
+      "endTime": 120,
+      "category": "selfpromo",
+      "actionType": "skip",
+      "videoDuration": 600,
+      "timeSubmitted": 1700000000000
+    }
+  ]
+}
+```
 
-API tests cover transport contracts and complete workflows. Pure policy modules should be tested without Express or database setup. Tests that simulate data-source failures mock repository or cache boundaries instead of matching SQL strings.
+实际响应还包含 `duration`、`checkedAt` 和 `evidence`，记录整体匹配比例、实际预览配对、片段内部比例与边界结果、差异范围，以及多次迁移时的原始来源复核。`segmentChecks` 逐条记录 UUID、通过/拒绝/证据不足、`global`/`local30`/`local60`/`semantic` 验证范围及原因；局部证明不会升级为整对 CID 的等价关系。`comparedFrames` 是实际比较的预览对数，常规匹配率以它为分母。语义补充规则的 `semantic.core` 和 `semantic.window` 使用时间加权比例，另记录分段锚点、连续差异、边界和全部未达标原因。未配对采样点单独记入 `unpairedOldTimes`、`unpairedNewTimes` 和 `uncomparedRanges`，不计为画面不匹配；`mismatchTimes` 和 `excludedRanges` 记录已比较的画面差异。系统时间戳使用 Unix 毫秒，视频时间使用秒。
 
-`segmentTransactions.ts` runs only on PostgreSQL. It injects SQL failures after real writes to check rollback, retries, VIP approval, category baselines and batch submissions. It also verifies row-lock waits without Redis locking, concurrent votes, CID isolation and cache invalidation after commit.
+| 状态 | 含义 | 保存位置 |
+| --- | --- | --- |
+| `migrated` | 指定 UUID 的 CID 更新及迁移日志已共同提交 | SQL 永久日志 |
+| `rejected` | 时长、分 P、画面或片段区域不符合要求，片段未修改 | 本地文件，24 小时 |
+| `inconclusive` | 快照缺失、采样不足或上游不可用，片段未修改 | 本地文件，10 分钟 |
 
-`portSubmissionTransactions.ts` covers upstream failure, valid empty lists, initial vote/VIP defaults, CID isolation and cache failure after commit. PostgreSQL triggers inject failures into each of the four insert groups to verify rollback and a successful retry.
+`migrated` 表示发生过的迁移事件，不表示新 CID 永远是当前版本。没有 `active` 关联状态。重复上报且旧 CID 已没有符合条件的待迁移记录时，返回已有日志；如果后来有旧片段恢复可见，则重新验证该批记录并追加日志。
+
+HTTP 400 表示参数错误；422 表示缺少历史归属、历史上有多 P、没有可迁移的用户提交，或候选超过 500 条；409 表示验证期间片段被修改，应重新获取数据再上报；429 表示限流或任务繁忙；503 表示功能关闭、Redis 不可用、租约失效，或存储无法保证原子迁移。事务写入失败返回 500，客户端可先查询状态确认结果。
+
+`GET /api/cidReplacement?videoID=...&oldCid=...&newCid=...` 优先返回该 CID 对的最近一次成功迁移日志，否则读取本地文件中的临时判定；均不存在时返回 404。不触发外部请求。临时缓存清空后，历史成功记录仍然可查，不会据此重复复制片段。
+
+#### 超时、幂等和重试
+
+POST 是同步验证接口，没有创建任务的 `202` 响应或轮询任务 ID。客户端使用 90 秒请求超时；超时、断线或 HTTP 500 不能证明事务失败。可以用相同的三个参数发起一次 GET 查询，凭证仅放请求头：
+
+```http
+GET /api/cidReplacement?videoID=BV1xx411c7mD&oldCid=1001001&newCid=1001002
+Authorization: Bearer <privateUserID>
+```
+
+GET 返回 404 只表示此时没有可读结果，不能据此立即重复 POST。GET 不调用 B 站；它也不是任务进度接口。查询到的成功日志可能只覆盖部分片段，不表示剩余片段已验证。
+
+| 结果 | 客户端处理 |
+| --- | --- |
+| 200 / `migrated` | 包括部分成功。重新获取片段，保留服务端返回的真实 CID；不立即为剩余片段重复上报 |
+| 200 / `rejected` | 保留旧片段归属，等待 `retryAfter`；服务端结果通常缓存 24 小时 |
+| 200 / `inconclusive` | 不迁移，等待 `retryAfter`；服务端结果通常缓存 10 分钟 |
+| 400 | 修正参数，不自动重试 |
+| 403 | 缺少有效正式 VIP 凭证，停止自动上报；本地 VIP 标识不能绕过服务端权限 |
+| 404 / GET | 无可读结果，不持续轮询或马上重复 POST |
+| 405 | 当前入口未提供迁移写入，检查主站配置 |
+| 409 | 验证期间候选发生变化；后续重新获取片段再判断，不重放旧快照 |
+| 422 | 历史归属、单 P 或候选条件不满足，不自动重试 |
+| 429 / 503 | 遵守 `Retry-After`，停止连续尝试；必要时检查功能、存储或权限服务状态 |
+| 500 / 超时 / 断线 | 最多查一次状态；未确认成功时保持当前片段，不乐观迁移 |
+
+响应 JSON 的 `retryAfter` 是 Unix **毫秒时间戳**，HTTP `Retry-After` 是等待**秒数**，不能混用。客户端可以采用更长的冷却。页面刷新、切换视频和多个标签页不能绕过冷却；上报失败不影响播放。
+
+同一 BV、旧 CID、新 CID 的重复请求不会复制片段。已完成且旧 CID 没有待迁移记录时返回已有成功日志；仍有候选或后续恢复可见的记录时，需要逐 UUID 重新验证。一次成功不是整对 CID 的永久等价授权。
+
+### 验证和迁移范围
+
+- 当前和保存的历史分 P 信息都必须支持单 P 场景；旧 CID 属于本 BV，新 CID 是 B 站当前 CID。
+- 支持 60 秒至 2 小时的视频。待迁移记录的时长与官方时长相差小于 1 秒，兼容整数与播放器小数时长。预览只在 ±3 秒内做保持顺序、不可复用的配对，不调整片段时间。优先保留相同时间点，其次最大化配对数、最小化时间距离；配对选择不依赖画面是否相似，已有差异不能被另一个更像的画面替代。全片或待验证局部的连续锚点显示超过 1.5 秒的中位偏移时，该范围不能通过；整数预览标签不能证明亚秒级同步。
+- 预览用 Lanczos 平滑缩小为 16×9 RGB，比较有限的居中裁切、灰度结构及颜色分布。结构匹配要求相关系数至少 0.75、RGB 平均绝对差不超过 28/255；较弱的颜色与布局证据只补充覆盖，不能单独证明内容一致。全片通道要求至少 85% 的实际配对有匹配支持，其中至少 60% 必须结构匹配；每个四分之一时段分别至少 70% 和 40%。至少 24 个有效结构采样点、8 种不同画面，覆盖至少 90% 时间轴；连续差异窗口不超过全片时长的 5% 且最多 30 秒。两版原始采样及可比较采样的相邻间隔均不超过 `max(15 秒, 全片时长 × 2.5%)`；没有配对的时段返回证据不足。
+- 常规通道要求每条待迁移 UUID 在旧、新预览对应时间区间内的实际配对至少 85% 有匹配支持、65% 结构匹配，不允许连续两个已比较但无支持的画面。未配对点不计为差异，原始采样和可比较采样的间隔仍分别检查。两个边界分别检查两版最近的前后采样点，要求结构相关系数至少 0.82，并有附近至少两个有效锚点；不以颜色分布替代边界证据。相同低信息边界图可通过，但要求像素差不超过 3/255、标签相差最多 1 秒，且两版各自在该图前后 15 秒内都有结构锚点；低信息图本身不计为锚点。局部采样间隔及边界距离均不超过 10 秒。短片段无内部快照返回 `insufficient_segment_coverage`，边界未确认返回 `segment_boundary_unverified`。整段动作 `full` 使用整体检查。符合语义补充规则的分类要求的跳过区间还可尝试语义补充规则。
+- 全片通过后仍逐 UUID 检查内部和边界；全片画面或时间轴证据未通过时，定时片段可进入局部通道，身份、时长、无效预览、共用图片来源等硬性问题不允许绕过。先查前后各 30 秒，仅当边界、近邻和时间轴检查没有发现不匹配、但有效采样/多样性/覆盖不足时扩展到各 60 秒。
+- 局部窗口以实际配对为分母，支持率至少 85%、结构匹配率至少 60%，连续已比较但无支持的区间最多 15 秒；至少 6 个有效结构采样、3 种画面、80% 时间覆盖。可比较采样的相邻间隔及窗口两端到最近配对的距离不超过 15 秒，缺少覆盖记为证据不足。长于 20 秒的前后上下文分别要求 70% 支持率、50% 结构匹配率和至少 2 个有效采样。边界附近仍使用上一条规则。单次最多计算 100 个不同局部窗口；不足的 UUID 留在原 CID。`full` 动作标记不使用局部通道。
+- 首次候选检查包含当前可见记录，实际迁移名单只包含经过验证的普通用户提交。隐藏、仅提交者可见、已下架评分的记录留在旧 CID。搬运片段及 `portVideo` 绑定也保留原状，避免自动改变跨平台同步关系。
+- 多次换 CID 时，日志保留每条 UUID 的 `originCid`。例如 A→B 后再迁移 B→C，来自 A 的记录还要复核 A 与 C；原始预览及缓存均不可用时暂不迁移。每条 UUID 都按原始来源复核；某条失败不会放行该条，也不阻止其他已验证 UUID。后续新增、修改、恢复可见的旧片段需要重新验证，不凭关系传递推断相同。
+- 快照不能证明未采样画面和音频完全一致。身份和重点区域证据不足时不会自动修改片段。
+
+失败结果只复用于相同的候选快照；候选 UUID、区间或其他验证字段改变后不会沿用旧的失败缓存。
+
+单次验证响应体预算 12 MiB；每张图最多 4 MiB / 2000 万像素，每个 CID 最多 12 张拼图、1200 个采样点；每次最多额外复核 5 个原始 CID。只获取 API 元数据和预览图，不下载视频或音频。
+
+#### B 站出站限速
+
+CID 迁移的出站请求通过 Redis TTL 协调，相邻 API 请求的发起时间至少间隔 8 秒，预览图片及二进制索引请求至少间隔 500 毫秒。不同 BV、不同任务、共享 Redis 的进程以及首选/备用 API 入口共用这些间隔。普通网络故障仍可尝试备用入口，该请求同样必须等待限速许可。
+
+HTTP `401/403/412/429`，或 API 返回 `-101/-352/-401/-403/-412/-509/-799` 时，立即停止当前任务的出站请求并进入至少 10 分钟的共享冷却，不再尝试备用入口。有效的、更长的 `Retry-After` 会延长冷却；已有冷却不会被缩短。冷却期间，需要请求 B 站的任务直接返回 `inconclusive`，原因是 `bilibili_rate_limited`，不等待冷却结束。
+
+限速器访问 Redis 失败时停止出站请求，返回 `inconclusive / bilibili_rate_limit_unavailable`；获取全局任务租约失败仍按接口约定返回 503。等待普通请求间隔期间若验证预算耗尽，也停止请求；不设置任务队列、不自动重试风控失败。限速用于降低风控风险。这里的共享限制覆盖 CID 迁移请求，其余业务的 B 站请求仍沿用原实现。
+
+### 语义跳过补充规则
+
+这是对已有标记可迁移性的判断，没有广告语义识别模型。时长相同只是前提，不能单独证明两个视频相同。每条 UUID 独立验证，重叠标记不相互授权，起止时间不变。多次迁移仍须直接复核最初来源。
+
+#### 适用范围和阈值
+
+先运行原有全局及局部规则；已通过的结果保持有效。补充规则只接受 `actionType=skip` 且分类为 `sponsor`、`selfpromo`、`intro`、`outro` 的区间。缺少分类、其他分类、`mute`、`poi`、`full` 均不进入。预览有效性、来源检查和两版时长相差小于 1 秒的前提保持不变。
+
+| 检查 | 语义补充标准 |
+|---|---|
+| 区间 | 位于视频内，长度 20–300 秒 |
+| 核心采样 | 至少 6 对，至少 4 个有效结构匹配，至少 3 种画面 |
+| 分布 | 区间前三分之一、中段、后三分之一各有有效结构匹配 |
+| 核心相似度 | 时间加权支持率 ≥70%，有效结构匹配率 ≥50% |
+| 连续差异 | 核心连续不同画面的估计跨度 ≤12 秒 |
+| 核心覆盖 | 两侧时间轴的相邻配对及区间端点到配对的间隔均 ≤12 秒 |
+| 上下文 | 原区间前后各加 30 秒，支持率 ≥70%，有效结构率 ≥60%，严格锚点 ≥6 |
+| 上下文覆盖 | 相邻配对及窗口端点到配对的间隔 ≤15 秒 |
+| 边界衔接 | 前后 15 秒内有严格锚点，锚点跨度 ≤20 秒。新预览时间允许额外 1 秒取整误差 |
+| 区间外证据 | 每侧至少 2 个严格锚点；边界恰好是视频起点或终点时免除相应外侧要求 |
+| 时间偏移 | 窗口、两侧外部锚点以及每 15 秒步进的 30 秒小窗，中位偏移绝对值 ≤1.5 秒；小窗至少 3 个锚点 |
+| 边界移动疑点 | 边界附近弱配对若在另一版边界对侧找到强匹配，暂不放行 |
+
+有效结构匹配沿用现有整图或小幅中心裁剪比较。严格锚点另要求灰度相关系数 ≥0.82。支持包含结构匹配和已有的外观匹配；外观匹配不能代替分布锚点或画面多样性。不同画面的判定不变，算法没有为获得高分而重新挑选时间配对。
+
+每对预览代表相邻时间中点之间的时长，单对权重最多 10 秒。分别在旧、新时间轴计算支持率和结构率，取较低值；连续差异和覆盖间隔取较大值。缺失采样不算不同画面，也不能用单张图片证明长时间没有采样的区间。比例是证据指标，不是相同视频的概率。
+
+实现位于 `internal/server/semantic.go`。`segmentChecks[].semantic` 保存各项实测值及全部失败原因，成功时 `scope=semantic`、`reason=matching_semantic_skip_context`。此前常规规则失败的诊断继续保留，便于比较。候选判定缓存随算法版本隔离；预览特征格式没有变化，仍为 `bili-preview-v2-lanczos`。
+
+
+### SQL 与临时缓存
+
+Schema 45 只新增一张 `cidMigrationLog`：每次成功迁移一行，保存 BV、旧新 CID、时间、算法、验证证据，以及实际迁移的 UUID、原始来源和片段位置。查询日志用于上报幂等、审计和后续来源复核，不参与播放时的片段查询。
+
+事务只修改明确验证过的 UUID，保留原投票、播放次数和隐藏状态，同时更新必要的私有提交索引。一个提交批次还有未迁移片段时，私有索引保留在旧 CID 下，并为新 CID 增加对应索引；这不是复制公开片段。任一写入或日志写入失败，整次迁移回滚。
+
+| 临时数据 | 存放位置 | 生命周期 |
+| --- | --- | --- |
+| 预览特征 | 本地文件 | 最多 7 天 |
+| 拒绝 / 证据不足结果 | 本地文件 | 最多 24 小时 / 10 分钟 |
+| 全局并发租约 | Redis | 最多 90 秒，正常结束主动释放 |
+
+文件缓存丢失后可以重新获取特征；旧资源已不可用则返回证据不足。缓存读取失败、文件损坏或过期均视为未命中；磁盘写入失败不影响已有验证结果或 SQL 迁移日志。Redis 不可用时拒绝新的迁移，不降级为无锁写入。默认公开导出包含迁移日志。
+
+文件缓存默认目录为 `./databases/cache/cid`。`cidReplacement.cacheMaxBytes` 默认为 268435456，即 256 MiB 文件内容，`cacheMaxEntries` 默认为 4096，单文件最多 1 MiB。达到任一上限时先删除过期文件，再淘汰最早到期的缓存；容量上限可能使缓存提前失效。写入使用临时文件和原子重命名，预留空间计入容量检查；启动及每小时清理一次，即使没有新请求也会回收过期文件。缓存不将全部特征载入进程内存。
+
+主站 Compose 为默认缓存目录挂载独立 Docker volume，容器更新后仍可复用缓存；自定义 `cacheDirectory` 时需同步修改挂载目标。每个目录由一个主站进程管理，多进程或多主机使用各自目录；容量限制按目录计算。文件系统元数据和块对齐会占用少量额外空间，4096 个文件的数量限制同时约束这部分开销。
+
+### 配置和接入
+
+迁移验证、状态查询、限速及冷却由主站处理。主站 API 代理的读取超时配置为 90 秒，见主站 Nginx 示例。
+
+`cidReplacement.enabled` 默认为 `true`，关闭后停止新的迁移；已有记录保留迁移后的 CID。迁移验证只读取当前分 P、CID 和时长，不需要详情接口中的推荐等数据。
+
+| 请求 | 必要参数或来源 | 配置专属代理后的出口 |
+| --- | --- | --- |
+| `/x/player/pagelist` | `bvid` | CID 专属 API 代理 |
+| `/x/player/videoshot` | `bvid`、`cid`；`index=1` 请求内联时间索引 | CID 专属 API 代理 |
+| 预览拼图 | videoshot 返回的图片 URL | 原有 CDN 下载路径，不使用专属 API 代理 |
+| 二进制时间索引 | videoshot 返回的 `pvdata`，仅在缺少内联索引时下载 | 原有 CDN 下载路径，不使用专属 API 代理 |
+
+这两个 API 采用匿名请求，不携带用户登录信息。pagelist 返回完整分 P 列表，客户端校验 CID、页码和时长，迁移流程继续排除多 P。pagelist 不提供作者和标题，写入新 CID 的视频信息时沿用该 BV 历史 CID 的已知作者、标题和发布时间，分 P 名称使用本次响应；已有目标 CID 信息不覆盖。
+
+未配置专属代理时，API 请求复用 `bilibiliApiURL` / `bilibiliFallbackApiURL`，中继需放行 `/x/player/pagelist` 和 `/x/player/videoshot`。预览 CDN 只允许 HTTPS 的 `*.hdslb.com`，不跟随重定向。`bilibiliApiURL` 可配置为中继或官方地址。备用为空时不会隐式回退至官方接口。配置示例见 [B 站 API 出口](Production-Deployment.md#b-站-api-出口)。
+
+生产和开发测试均使用 PostgreSQL 的跨 schema 事务，`public` 和 `private` schema 位于同一个数据库中。
+
+客户端发现片段 CID 与页面当前 CID 不同时，可上报候选；`migrated` 后重新拉取片段。响应片段使用实际存储的当前 CID，UUID 不变，不再附带查询时生成的 `sourceCid`。客户端不得仅凭时长接纳其他 CID 的片段。服务端提交后清理片段、分类、CID 列表及私有索引缓存，并请求 CDN 刷新。
+
+
+### 验证与本地研究资料
+
+当前 Go 原生测试中，`internal/server/server_test.go` 的 `TestPreviewBoundaries` 使用合成 RGB 预览检查匹配、相同来源拒绝和时长不符；`internal/server/integration_test.go` 的 `TestCIDReport` 使用本机元数据响应和临时预览缓存，检查权限、迁移记录、幂等查询及公私 schema 的 CID 更新。完整检查执行 `make check-go`，需按[隔离测试](Go-Server.md#隔离测试)配置回环 PostgreSQL、Redis 和 `BSB_GO_TEST=1`。
+
+旧 TypeScript 测试已移除，不能将其全部裁剪、边界位移、部分迁移、候选并发修改、租约失效和逐写入回滚断言视为已经逐项移植。覆盖范围以 [TEST_BASELINE](../test/TEST_BASELINE.md) 和当前 Go 测试为准；标准测试不访问真实 B 站或 CDN。
+
+真实实验视频的截图、录制响应、特征、人工标注和历次结果仅保存在被 Git 忽略的 `doc/internal/cid-migration-study/`，不随仓库提交。该目录的 `index.html` 是唯一保留的当前实验报告。标准测试不依赖这些本地资料。
+
+预览只能证明已采样画面的相似性，不能确认采样间隙或音频。明显内容替换可以保留不迁移，即使人工认为广告语义仍成立；同位置的新 CID 用户标记目前只作研究证据，不自动覆盖视觉检查。
+
+主站须在提交推送至 `master`、正常 CI/CD 检查与镜像构建成功后，部署该提交对应的产物；上线前核对提交与镜像 digest，保留回滚产物。
+
+
+#### CID 迁移专用代理与下载重试
+
+`cidReplacement.apiProxyURL` 默认为空。填入 HTTP(S) 代理地址后，只有 CID 迁移验证的 pagelist 与 videoshot 请求通过该代理访问 `https://api.bilibili.com`。代理模式不使用共享 API 基础地址或备用入口，连接失败不会转为直连。其他业务继续使用原来的 `bilibiliApiURL` / `bilibiliFallbackApiURL`。Go 下载实现位于 `internal/server/upstream.go`，保留证书校验，但不强制 CDN 使用 HTTP/1.1 或每次新建连接。旧 TypeScript 配置项 `cidReplacement.cdnTLSMaxVersion` 尚未在 Go 中实现，不能依赖该字段限制 TLS 版本。
+
+`cidReplacement.cdnFallbackProxyURL` 也默认为空。配置后，CID 的 CDN 下载在首轮失败后的最多两次重试中使用该 HTTP(S) 代理。HTTP 风控响应直接冷却，不切换出口。该配置不影响其他业务的下载，也不修改系统代理或其他 HTTP 客户端设置。
+
+```json
+{
+  "cidReplacement": {
+    "apiProxyURL": "http://127.0.0.1:7890",
+    "cdnFallbackProxyURL": "http://127.0.0.1:7890"
+  }
+}
+```
+
+这是配置片段，合并进现有配置即可。地址须从应用容器内可达：host 网络可用宿主机回环地址，桥接网络需使用宿主机网关并在代理白名单中允许对应来源。不要设置系统、Compose 或进程的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`，也不要修改其他 HTTP 客户端的默认配置。
+
+两个配置可以复用已有 Mihomo 的 HTTP/mixed 入口，也可以使用单独入口。在 Rule 模式将 API 和 CDN 域名交给已验证的出口，规则放在对应的 DIRECT 规则之前。仅给出代理地址不足以证明换了出口，应核对规则实际命中：
+
+```yaml
+rules:
+  - DOMAIN,api.bilibili.com,节点选择
+  - DOMAIN-SUFFIX,hdslb.com,节点选择
+  # 保留其余现有规则
+```
+
+策略组名称按实际配置填写，并确认所选出口不是 DIRECT。若 Mihomo 设置了来源白名单，允许应用的实际来源；host 网络部署使用回环地址。无需新增代理进程，也无需改变服务端其他 HTTP 客户端的配置。只有 CID 迁移客户端显式连接代理，服务端其他请求继续沿用原有出口。
+
+API 请求继续遵守 Redis 的 8 秒间隔和至少 10 分钟风控冷却。单次 HTTP 客户端超时为 10 秒，整次验证仍限 60 秒，包含限速等待和重试。下载循环最多三次尝试，重试前等待 800 毫秒并重新申请限速许可。总时间或下载额度不足时提前停止，不保证执行满三次。失败请求保留其下载额度，重试不能绕过总下载大小限制。HTTP 风控响应及 JSON 风控码立即冷却。
+
+API 请求耗尽可用入口后返回 `inconclusive / bilibili_api_unavailable`，风控返回 `inconclusive / bilibili_rate_limited`。CDN 下载失败通常返回 `preview_unavailable`；代理解析失败使用 `invalid_bilibili_proxy`。Go 不提供旧 Node 实现的独立 CDN TLS 版本校验及其错误码，接入方不要依赖这些旧错误细分。
+
+部署仍按提交、CI/CD、对应产物的顺序执行；回滚时恢复原产物及配置。
+
+## 业务测试
+
+`internal/server/` 下的 `service_test.go` 覆盖读取、投稿、投票和分类锁；`server_test.go` 覆盖可见性、缓存行为和统计回滚；`selection_test.go` 检查选择策略和信誉查询次数。外部适配器使用受控响应。`test/` 包含黑盒 HTTP 与进程测试。
+
+默认运行 `make test-go`。完整检查按[隔离测试](Go-Server.md#隔离测试)配置回环 PostgreSQL、Redis 和 `BSB_GO_TEST=1`，再运行 `make check-go`。旧 TypeScript 套件中的故障注入和并发断言并未全部移植，具体见 [TEST_BASELINE](../test/TEST_BASELINE.md)。

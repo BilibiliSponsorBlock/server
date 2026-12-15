@@ -1,6 +1,6 @@
 # 参与贡献
 
-感谢你愿意改进 Bilibili SponsorBlock 服务端。提交 Issue 或 Pull Request 前，请先阅读本指南和 [安全政策](SECURITY.md)。
+感谢你愿意改进 Bilibili SponsorBlock 服务端。提交 Issue 或 Pull Request 前，请先阅读本指南。
 
 ## 开始之前
 
@@ -11,19 +11,21 @@
 
 ## 本地开发
 
-- 服务端使用 Node.js 22；所有 npm 命令从仓库根目录运行。
+- 服务端使用 Go 1.25 或更高版本；TypeScript 仅用于 `web/` 前端，前端构建需要 Node.js 22.12.0 或更高版本。下列命令从仓库根目录运行。
 - 按 [README](README.MD) 配置本地 `config.json5`、PostgreSQL 和 Redis。不要使用或复制生产数据与凭据。
 - 常用检查：
 
   ```sh
-  npm run lint
-  npm test
-  npm run web:build
+  make test-go
+  make web
+  # 配好隔离依赖及 BSB_GO_TEST=1 后运行完整检查
+  make check-go
   ```
 
-- `npm test` 会重置专用测试数据库中的数据。请确认测试配置指向可丢弃的本地测试库，切勿指向生产库或含有重要数据的数据库。
+- `make test-go` 对 `cmd/`、`internal/` 和 `test/` 运行带竞态检测的 Go 测试。依赖 PostgreSQL、Redis 或完整服务进程的用例需要 `BSB_GO_TEST=1`；连接方式见[隔离测试](doc/Go-Server.md#隔离测试)。只使用可丢弃的回环测试服务和 `bsb_test_*` 数据库，测试会写入、清理测试数据。
+- `make web` 安装并构建前端。已有依赖时可用 `npm --prefix web run build`；开发服务器使用 `npm --prefix web run dev`。根目录没有 npm 工程。
 - 修改 API、数据库结构、部署方式或用户可见行为时，同步更新相应文档和迁移说明。
-- 新逻辑优先放在 `src/service/`，SQL 和数据库操作放在 `src/dao/`；路由负责解析 HTTP 输入并转换响应。更详细的边界见 [片段架构说明](doc/Segment-Architecture.md)。
+- Go 入口位于 `cmd/bsb/`，业务逻辑及原生测试位于 `internal/server/`，跨进程 HTTP 测试位于 `test/`。SQL 使用 `internal/server/sql/` 的嵌入查询及业务模块中的参数化语句，事务内始终复用同一执行器。更详细的边界见[片段架构说明](doc/Segment-Architecture.md)。
 
 ## 提交格式
 

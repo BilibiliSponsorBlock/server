@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   checks:
-    name: Go, TypeScript and PostgreSQL tests
+    name: Go, frontend and PostgreSQL tests
     # Tag releases only build images, including when a check is manually requested on a tag.
     if: ${{ !github.event.deleted && !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
@@ -67,11 +67,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            web/package-lock.json
-      - name: Install dependencies
-        run: npm ci
+          cache-dependency-path: web/package-lock.json
       - name: Install PostgreSQL 18 backup client
         run: |
           sudo apt-get update
@@ -92,15 +88,8 @@ jobs:
       - name: Install web dependencies
         run: npm ci --prefix web
       - name: Build web
-        run: npm run web:build
-      - name: Lint
-        run: npm run lint
-      - name: Compile and run tests
-        run: npm test
-      - name: Two database mirror recovery and promotion
-        run: npm run test:mirror
-
-      - name: Go server, isolated PostgreSQL and Redis, and HTTP contracts
+        run: npm --prefix web run build
+      - name: Go server, isolated PostgreSQL and Redis, and HTTP tests
         env:
           BSB_GO_TEST: "1"
         run: make check-go

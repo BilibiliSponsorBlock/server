@@ -1,15 +1,12 @@
-# SponsorTimesDB
+# 数据库结构与每日跳过统计
 
-[vipUsers](#vipUsers)
-[sponsorTimes](#sponsorTimes)
-[userNames](#userNames)
-[categoryVotes](#categoryVotes)
-[lockCategories](#lockCategories)
-[warnings](#warnings)
-[shadowBannedUsers](#shadowBannedUsers)
-[unlistedVideos](#unlistedVideos)
-[config](#config)
-[archivedSponsorTimes](#archivedSponsorTimes)
+[公共表](#公共表) · [私有表](#私有表) · [每日跳过统计](#每日跳过统计) · [历史压测](#附录历史压测)
+
+`public` 和 `private` 是同一 PostgreSQL 数据库中的两个 schema。以下按用途列出主要表和字段，实际结构以 [SQL 初始化与迁移脚本](../databases/) 为准。镜像同步范围以[业务表白名单](../internal/server/tables.go)为准，不能仅凭 schema 判断是否分发。
+
+## 公共表
+
+[vipUsers](#vipusers) · [sponsorTimes](#sponsortimes) · [userNames](#usernames) · [categoryVotes](#categoryvotes) · [lockCategories](#lockcategories) · [warnings](#warnings) · [shadowBannedUsers](#shadowbannedusers) · [videoInfo](#videoinfo) · [cidMigrationLog](#cidmigrationlog) · [unlistedVideos](#unlistedvideos) · [config](#config) · [archivedSponsorTimes](#archivedsponsortimes)
 
 ### vipUsers
 | Name | Type | |
@@ -132,7 +129,7 @@
 | videoInfo_videoID | timeSubmitted |
 | videoInfo_channelID | userID |
 
-### CID migration log (schema 45)
+### cidMigrationLog
 
 Schema 45 adds one public table, `cidMigrationLog`. A successful transaction updates the verified `sponsorTimes.cid` values and their private submission indexes, and inserts this log together. UUIDs, votes, views and hidden flags remain unchanged.
 
@@ -146,7 +143,7 @@ Schema 45 adds one public table, `cidMigrationLog`. A successful transaction upd
 | `evidence` | TEXT NOT NULL | JSON comparison evidence, including original-source checks |
 | `segments` | TEXT NOT NULL | JSON list of migrated UUIDs, original CIDs, ranges, categories, actions, durations and submission times |
 
-Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed checks and fingerprints use bounded local files with expiration; worker leases use expiring Redis keys. Playback queries do not read this table. See [the API contract](doc/CID-Migration.md).
+Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed checks and fingerprints use bounded local files with expiration; worker leases use expiring Redis keys. Playback queries do not read this table. See [the API contract](Segment-Architecture.md#cid-替换与片段迁移).
 
 ### unlistedVideos
 
@@ -190,11 +187,13 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 | hashedVideoID | TEXT | not null, default '', sha256 |
 | userAgent | TEXT | not null, default '' |
 
-# Private
+## 私有表
 
-### Mirror replication (schema 18)
+[镜像复制表](#镜像复制表) · [segment_daily_stats](#segment_daily_stats) · [votes](#votes) · [private.categoryVotes](#privatecategoryvotes) · [private.sponsorTimes](#privatesponsortimes) · [private.config](#privateconfig) · [tempVipLog](#tempviplog) · [userNameLogs](#usernamelogs)
 
-`private.mirror` stores `id`, `name`, token digest, `created_at`, enablement, public key,
+### 镜像复制表
+
+Private schema 18: `private.mirror` stores `id`, `name`, token digest, `created_at`, enablement, public key,
 public HTTPS URL, verification/heartbeat timestamps, service state and acknowledged cursor.
 `mirror_capture`, `mirror_log`, `mirror_state` and `mirror_outbox` are local replication state.
 `mirror_operation_receipts` is replicated with business data so retries remain idempotent after promotion.
@@ -204,19 +203,10 @@ queue key from `identity.json`; node signing keys are retained. Finished records
 Credentials, node registration and outbox contents are excluded from mirror downloads.
 See [Mirror protocol and operations](Mirror.md).
 
-[segment_daily_stats](#segment_daily_stats)
-[votes](#votes)
-[categoryVotes](#categoryVotes)
-[sponsorTimes](#sponsorTimes)
-[config](#config)
-[ratings](#ratings)
-[tempVipLog](#tempVipLog)
-[userNameLogs](#userNameLogs)
-
 ### segment_daily_stats
 
 Private schema version 16 adds daily skip collection. This table is not part of
-public exports. See [Daily skip collection](doc/Daily-Skip-Stats.md)
+public exports. See [每日跳过统计](#每日跳过统计)
 for counting, transaction and retention rules.
 
 | Name | Type | Description |
@@ -249,7 +239,7 @@ from the live segment table, and collection does not automatically expire rows.
 | -- | :--: |
 | votes_userID | UUID |
 
-### categoryVotes
+### private.categoryVotes
 
 | Name | Type | |
 | -- | :--: | -- |
@@ -263,7 +253,7 @@ from the live segment table, and collection does not automatically expire rows.
 | -- | :--: |
 | categoryVotes_UUID | UUID, userID, hasedIP, category |
 
-### sponsorTimes
+### private.sponsorTimes
 
 | Name | Type | |
 | -- | :--: | -- |
@@ -277,7 +267,7 @@ from the live segment table, and collection does not automatically expire rows.
 | sponsorTimes_hashedIP | hashedIP |
 | privateDB_sponsorTimes_videoID_v2 | videoID, service |
 
-### config
+### private.config
 
 | Name | Type | |
 | -- | :--: | -- |
@@ -301,3 +291,86 @@ from the live segment table, and collection does not automatically expire rows.
 | oldUserName | TEXT | not null |
 | updatedByAdmin | BOOLEAN | not null |
 | updatedAt | INTEGER | not null |
+
+## 每日跳过统计
+
+`GET` 和 `POST /api/viewedVideoSponsorTime` 沿用片段 UUID 上报格式，分别从查询参数或请求体读取。主站同时维护 `public.sponsorTimes.views` 和 [private.segment_daily_stats](#segment_daily_stats)。镜像只同步累计值的变化，不同步每日明细。队列容量、批处理频率和面板汇总见 [Go 服务端：计数与汇总](Go-Server.md#计数与汇总)。
+
+### 计数规则
+
+- 每次接受对已知片段的上报时，累计 `views` 加一。只有 `actionType=skip` 同时增加每日跳过次数和节省时间。`mute`、`full`、`poi` 只增加累计值。
+- 按服务端收到请求时的上海日期分组。午夜前收到、午夜后提交的请求仍计入前一天。投稿者、分类、动作和时长取自数据库处理时的片段，不接受客户端提供的日期、投稿者或节省时间。
+- 同一主键的上报累加到一行。`updated_at` 取组内最大的接收时间，不代表提交顺序。分类改变后新上报进入新分组，时长修改只影响后续上报。默认同一 UUID 的归属不变；若将来允许更换投稿者，必须单独处理历史归属。
+- 隐藏或被点踩的片段沿用原有上报规则，不额外过滤或撤销历史贡献。删除片段不级联删除统计，按现有可见片段计算的合计可能不同。
+- UUID 缺失、为空或非字符串时返回 400；未知 UUID 返回 200，不写入任何计数。接口没有唯一事件 ID，重复 HTTP 上报会重复计数。
+
+每次跳过按存储的片段长度估算节省毫秒数。时长或奖励上限不是有限数时，计为零。
+
+```text
+round(max(0, min(endTime - startTime, maxRewardTimePerSegmentInSeconds)) * 1000)
+```
+
+### 事务与保留
+
+主站批量处理上报。PostgreSQL 按 UUID 顺序锁定命中行，用 `UPDATE ... RETURNING` 更新累计值，并在同一事务、同一连接上合并写入每日分组。行锁和原子 upsert 防止并发丢计数。任一写入失败则两者回滚，计数成功须等待提交。队列已满时返回 503 和 `Retry-After`，进程崩溃可能丢失尚未提交的上报。
+
+`private` 从版本 15 升到 16 时自动创建空表。不能用已有累计值倒推每日历史，也不把累计值记在升级当天。日期是主键首列，便于按日汇总。汇总应能按完整日期幂等重算，并考虑跨午夜的在途请求，不能只凭 `updated_at` 判断数据已经落齐。
+
+每日表不记录观看者 ID、IP、客户端事件时间或逐次浏览日志，不得加入公开导出。应纳入私有备份并监控表大小。采集层不自动分区或过期，曾提出的 30 天保留期不是现行清理策略；清理前必须确认汇总已持久化。
+
+按[隔离测试](Go-Server.md#隔离测试)运行 `make check-go`。`internal/server/server_test.go` 的 `TestMidnightRollback` 和 `internal/server/service_test.go` 的 `TestViewRollups` 覆盖跨日、每日写入失败回滚、并发计数与汇总一致性。
+
+## 附录：历史压测
+
+> 2026-10-29 的评审和数据来自已移除的 TypeScript 后端，仅供历史对照，不代表当前 Go 服务端的性能或生产容量。
+
+### 评审结果
+
+One issue was found and fixed: the new collector uses `Postgres.transaction`, which previously bypassed `activePostgresRequests` and query timing. Moving view reports from `prepare` to this path would undercount load and weaken the existing `highLoad()` signal. Transactions now count from pool acquisition through commit/rollback, record successful or failed elapsed time, and release the active count even when acquiring a connection fails. SQLite connection code was unchanged at the time of this review; SQLite support has since been removed.
+
+Regression tests at that time covered commit, rollback, and pool-acquisition failure. The historical PostgreSQL suite passed with 1,136 tests; TypeScript and ESLint passed. No further blocking issue was found in that local review. These are results for the former TypeScript backend, whose tests have since been removed.
+
+The review checked migration v15 → v16 and restart behavior, primary-connection atomicity, conflict-safe increments, Beijing date boundaries, metadata snapshots, preserved unknown-ID responses, and exclusion from the repository's explicit replication/export lists. This does not verify production publication settings.
+
+Known boundaries remain: repeated HTTP reports count repeatedly; hidden/downvoted segments retain the existing acceptance policy; a delayed transaction can finish on a later day; `updated_at` is not a commit cursor; and there is no expiry or rollup job yet. The shared transaction helper still relies on database-configured timeouts rather than the `prepare` promise timeout, so stalled database connections were not validated by this throughput test.
+
+### 实验条件
+
+Run completed: 2026-10-29T13:23:53.022Z. PostgreSQL 16.15 container limited to 2 CPU and 1 GiB; fsync and synchronous_commit enabled; shared_buffers 128 MiB; primary pool size 10. Node v22.23.1 and the load generator ran in one host process, outside the database resource quota.
+
+Used 450,000 synthetic segment rows and 600,000 historical daily rows. A minimal Express HTTP harness calls the actual compiled daily handler. The baseline uses the original SQL UPDATE through the actual adapter. Both use JSON requests and HTTP keep-alive. Tests exclude production proxies, network distance, Redis, replication and unrelated middleware/API contention. The active distributed working set is 1,000 segments; the hot set is one segment. Results mainly measure warm updates, not mass first-time daily inserts or a whole-table random workload.
+
+Each closed-loop case sends 2,000 requests at concurrency 1, 10, 50 or 100. Baseline and daily modes alternate across three repetitions. Reported throughput and percentiles are medians of the three run-level measurements, not percentiles pooled across runs. The sustained case targets 100 requests/second for 60 seconds; its latency includes send-scheduling delay.
+
+### 测试结果
+
+| Workload | Concurrency | Baseline req/s | Daily req/s | Baseline P95 ms | Daily P95 ms | Daily P99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| spread | 1 | 359.3 | 300.6 | 3.22 | 3.83 | 4.84 |
+| spread | 10 | 2232.3 | 1790.8 | 5.41 | 7.76 | 8.99 |
+| spread | 50 | 2176.7 | 2105.8 | 25.27 | 28.81 | 33.94 |
+| spread | 100 | 2251.9 | 2082.3 | 48.02 | 55.85 | 60.59 |
+| hot | 1 | 351.2 | 283.1 | 3.74 | 4.43 | 6.23 |
+| hot | 10 | 436.9 | 347.9 | 61.72 | 74.08 | 105.69 |
+| hot | 50 | 437.2 | 335.4 | 152.82 | 197.14 | 225.11 |
+| hot | 100 | 447.8 | 344.1 | 262.31 | 337.61 | 369.43 |
+
+Formal cases sent 102,000 requests, excluding 1,000 warm-up requests. HTTP errors: 0; per-segment view/daily-count/saved-time mismatches: 0. Checks compare each participating segment before and after each run; daily savings must equal the accepted skip increment × 60,000 ms. Historical days are outside the update key.
+
+Sustained hot case: 6,000 successes in 59.99 seconds, 100.0 req/s, P95 4.38 ms and P99 5.42 ms.
+
+At concurrency 100, daily collection reduced distributed throughput by 7.5% and hot throughput by 23.2% in this environment. Same-segment updates serialize on the source row, so higher client concurrency increases queueing without proportional throughput gains.
+
+This demonstrates correct operation at 100 concurrent clients and the tested sustained rate on this local harness. It does not establish maximum supported concurrency or production capacity. Before release, confirm live connection-pool sizes, database timeouts, replication/WAL headroom, and endpoint latency under representative mixed traffic.
+
+WAL deltas and relation sizes are retained in the raw JSON. WAL measurements include background database activity and should not be treated as fixed bytes per skip or as an annual storage estimate.
+
+### 历史测试工具与产物
+
+The original harness used the compiled TypeScript backend and an isolated PostgreSQL container on loopback port 55436. It created a fresh `bsb_test_daily_bench_*` database and allowed the request count and repetition count to vary. That backend and its test tooling have been removed, so the old Node benchmark commands do not run against this checkout.
+
+Current correctness checks use Go tests with isolated PostgreSQL and Redis; follow [Go test setup](Go-Server.md#隔离测试). The native tests verify concurrent view collection, midnight boundaries, rollback and rollup recovery. They do not reproduce the throughput measurements above. A new load harness and a recorded environment are required before comparing the current Go implementation's performance.
+
+Local artifacts are under `working/load-review/`: `results.json` contains every formal run and environment settings; `summary.json` aggregates them; `report.html` displays charts; `benchmark.log`, `postgres-regression.log`, `build.log` and `lint.log` retain verification output. `preliminary-results.json` belongs to an interrupted pre-fix run and is excluded from this report.
+
+No application deployment or production load test was performed.

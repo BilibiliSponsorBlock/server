@@ -5,19 +5,17 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"math"
-	"os"
-	osexec "os/exec"
 	"testing"
 	"time"
 )
 
-func TestLZ4Compatibility(t *testing.T) {
-	// Raw lz4-napi output for the fixture below, including its size prefix.
+func TestLZ4CacheCodec(t *testing.T) {
+	// Fixed raw LZ4 block with a little-endian uncompressed-size prefix.
 	expected := []byte("一个测试" + string(bytes.Repeat([]byte("abc"), 15)))
 	block, _ := hex.DecodeString("39000000ff00e4b880e4b8aae6b58be8af9561626303001160616263616263")
 	got, err := decompressCache([]byte(base64.StdEncoding.EncodeToString(block)))
 	if err != nil || !bytes.Equal(got, expected) {
-		t.Fatal("Node block", err)
+		t.Fatal("fixed block", err)
 	}
 	for _, sample := range [][]byte{expected, {}, []byte("abc"), bytes.Repeat(expected, 3000)} {
 		b, err := compressCache(sample)
@@ -32,18 +30,6 @@ func TestLZ4Compatibility(t *testing.T) {
 	for _, bad := range []string{"broken", "/////wA=", "BgAAADB4eXo="} {
 		if _, err := decompressCache([]byte(bad)); err == nil {
 			t.Fatal("bad entry accepted")
-		}
-	}
-	if os.Getenv("BSB_GO_NODE") == "1" {
-		b, err := compressCache(expected)
-		if err != nil {
-			t.Fatal(err)
-		}
-		cmd := osexec.Command("node", "-e", `require('lz4-napi').uncompress(Buffer.from(process.argv[1],'base64')).then(b=>process.stdout.write(b))`, string(b))
-		cmd.Dir = "../.."
-		v, err := cmd.Output()
-		if err != nil || !bytes.Equal(v, expected) {
-			t.Fatal("Go to Node LZ4", err)
 		}
 	}
 }
