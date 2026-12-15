@@ -4,6 +4,12 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 生产部署使用 Docker。
 
+## Web 管理端
+
+主站和镜像站均从 `/admin/` 进入，需要启用 Redis。主站使用 `adminUserID`，镜像站使用独立的 `mirror.adminUserID`。已有管理员可沿用原 ID。新建身份时运行 `bsb admin-id`，将 `Configuration hash` 写入该站配置，私密保存 `Login ID`。首次访问输入原始 ID 并设置密码，之后用 ID 和密码登录。
+
+主站可搜索和管理视频片段、管理用户、查看镜像版本和测活时间，并在 `/admin/nodes` 签发或撤销镜像邀请。镜像站可查看同步进度、游标和待确认写入，手动请求同步和查询公开片段。详见[管理端使用说明](doc/Admin.md)。
+
 # Docker 一键部署
 
 需要 Linux x86_64、Docker Engine 和 Docker Compose **2.24.0 或更新版本**。在已检出目标提交的仓库根目录执行下列命令。公网访问通过 HTTPS 反向代理转发到本机 `127.0.0.1:9876`，镜像节点必须能被主站通过其 HTTPS 域名访问。
@@ -34,7 +40,7 @@ test -f .deploy/mirror.config.json5 || cp config/mirror.json5.example .deploy/mi
 | `MIRROR_PRIMARY_URL` | 上游主站的 HTTPS 地址，例如 `https://primary.example.com`，不带 `/api` |
 | `MIRROR_PUBLIC_URL` | 本节点的公网 HTTPS 地址，例如 `https://mirror.example.com` |
 | `MIRROR_NAME` | 节点名称 |
-| `MIRROR_TOKEN` | 主站签发的 token；首次获取身份时可以暂时留空 |
+| `MIRROR_TOKEN` | 首次启动前填入主站签发的token |
 
 **镜像节点无需配置 `globalSalt` 或 `adminUserID`。** 请勿向镜像分发主站配置。升级已有镜像时，请从镜像的配置文件和环境变量中移除这两项。镜像模式会忽略旧值。[镜像配置示例](config/mirror.json5.example) 已关闭独立数据库备份，运行模式、端口、镜像开关及数据库和 Redis 地址由 Compose 设置。
 
@@ -45,21 +51,7 @@ docker compose --project-directory . --env-file .deploy/mirror.env \
   -f docker/compose.mirror.yml up -d --pull always --no-build
 ```
 
-默认开启 token 鉴权。首次部署没有 token 时，先在镜像机器读取持久化的节点 ID：
-
-```sh
-docker compose --project-directory . --env-file .deploy/mirror.env \
-  -f docker/compose.mirror.yml exec server bsb identity
-```
-
-再在主站机器签发 token（将 `NODE_UUID` 替换为上一步的 `id`）：
-
-```sh
-docker compose --project-directory . --env-file .deploy/prod.env \
-  -f docker/compose.prod.yml exec server bsb issue NODE_UUID '镜像节点名称'
-```
-
-把返回的 token 填入镜像的 `.deploy/mirror.env` 中的 `MIRROR_TOKEN`，再次执行镜像启动命令，Compose 会按新的环境配置重建应用容器。主站需已开启镜像同步并生成快照；公网 HTTPS 代理应在初始化期间也转发状态和挑战接口。首次下载、恢复和追赶增量期间 `/api/ready` 返回 503，完成后返回 200。完整说明见[镜像节点部署](doc/Mirror.md#docker-快速配置)。
+首次启动会自动生成节点身份。主站验证签名和公网 HTTPS 回源后，即绑定该节点的 UUID 和公钥。请保留 `node-state` 卷和原 token，重启或升级无需重新申请。其他可见 [镜像鉴权说明](doc/Mirror.md#配置与-token)。
 
 ## 主服务端
 

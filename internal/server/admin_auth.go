@@ -1,0 +1,185 @@
+package server
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/redis/go-redis/v9"
+	"golang.org/x/crypto/argon2"
+)
+
+const (
+	adminLifetime = 8 * time.Hour
+	setupLifetime = 5 * time.Minute
+)
+
+// Bound Argon2 memory independently of the network rate limits.
+var adminHashSlots = make(chan struct{}, 2)
+
+type adminIdentity struct {
+	role, id, prefix string
+}
+
+func (q *request) adminIdentity() adminIdentity {
+	role, id := "primary", q.C.AdminUserID
+	if q.C.Mode == "mirror" {
+		role, id = "mirror", q.C.Mirror.AdminUserID
+	}
+	scope := strings.Join([]string{role, id, q.C.Postgres.Host, text(q.C.Postgres.Port), q.C.Postgres.DB, q.C.Mirror.PublicURL}, "\x00")
+	return adminIdentity{role, id, "bsb:admin:" + sha(scope) + ":"}
+}
+
+func (a adminIdentity) configured() bool {
+	_, err := hex.DecodeString(a.id)
+	return len(a.id) == 64 && err == nil && a.id == strings.ToLower(a.id)
+}
+
+// IDs use the existing public user ID format. Never accept that public digest
+// as a login credential and do not cache the raw ID or its intermediate hashes.
+func (a adminIdentity) matches(raw string) bool {
+	return raw != "" && len(raw) <= 1024 && subtle.ConstantTimeCompare([]byte(hash(raw, 5000)), []byte(a.id)) == 1
+}
+
+func adminSecret() string {
+	var secret [32]byte
+	_, _ = rand.Read(secret[:])
+	return base64.RawURLEncoding.EncodeToString(secret[:])
+}
+
+// NewAdminID generates a bootstrap credential locally; only digest belongs in configuration.
+func NewAdminID() (raw, digest string) {
+	raw = adminSecret()
+	return raw, hash(raw, 5000)
+}
+
+func adminPassword(password string, salt []byte) []byte {
+	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 1, 32)
+}
+
+func (a adminIdentity) cookie(kind string) string { return "bsb_" + a.role + "_" + kind }
+
+func (q *request) adminCookie(a adminIdentity, kind, value string, lifetime time.Duration) {
+	http.SetCookie(q.w, &http.Cookie{Name: a.cookie(kind), Value: value, Path: "/admin/", MaxAge: int(lifetime.Seconds()),
+		HttpOnly: true, Secure: adminHTTPS(q.r), SameSite: http.SameSiteStrictMode})
+}
+
+func (q *request) adminKey(a adminIdentity, kind string) string {
+	cookie, err := q.r.Cookie(a.cookie(kind))
+	if err != nil || len(cookie.Value) != 43 {
+		return ""
+	}
+	return a.prefix + kind + ":" + sha(cookie.Value)
+}
+
+func (q *request) adminSession(a adminIdentity) (bool, error) {
+	key := q.adminKey(a, "session")
+	if key == "" {
+		return false, nil
+	}
+	n, err := q.redis.Exists(q.ctx, key).Result()
+	return n == 1, err
+}
+
+func (q *request) adminGrant(a adminIdentity, kind string, lifetime time.Duration) result {
+	secret := adminSecret()
+	if err := q.redis.Set(q.ctx, a.prefix+kind+":"+sha(secret), "1", lifetime).Err(); err != nil {
+		return problem(503, "无法创建管理会话，请检查 Redis 后重试")
+	}
+	q.adminCookie(a, kind, secret, lifetime)
+	return ok(M{"ok": true})
+}
+
+func (q *request) adminLogout(a adminIdentity) result {
+	for _, kind := range []string{"session", "setup"} {
+		if key := q.adminKey(a, kind); key != "" {
+			if err := q.redis.Del(q.ctx, key).Err(); err != nil {
+				return problem(503, "退出失败，请重试")
+			}
+		}
+		q.adminCookie(a, kind, "", -time.Second)
+	}
+	return ok(M{"ok": true})
+}
+
+func (q *request) adminAuthenticate(a adminIdentity) result {
+	// The shared ceiling also applies when a forwarding header is not trustworthy.
+	for key, max := range map[string]int{"total": 100, "ip:" + sha(q.ip): 15} {
+		n, err := limitScript.Run(q.ctx, q.redis, []string{a.prefix + "attempts:" + key}, 300000).Int()
+		if err != nil {
+			return problem(503, "登录服务不可用，请检查 Redis")
+		}
+		if n > max {
+			return problem(429, "尝试次数过多，请 5 分钟后重试")
+		}
+	}
+	invalid := problem(401, "管理员 ID 或密码不正确")
+	conflict := problem(409, "此管理员已设置密码，请直接登录")
+	if q.name != "setup" {
+		raw, _ := q.body["adminUserID"].(string)
+		if !a.matches(raw) {
+			return invalid
+		}
+	}
+	if q.name == "verify" {
+		if q.one(`SELECT 1 FROM private.admin_credentials WHERE role=$1 AND id_hash=$2`, a.role, a.id) != nil {
+			return conflict
+		}
+		return q.adminGrant(a, "setup", setupLifetime)
+	}
+	password, _ := q.body["password"].(string)
+	if len(password) > 512 || utf8.RuneCountInString(password) < 12 || strings.TrimSpace(password) == "" {
+		if q.name == "login" {
+			return invalid
+		}
+		return problem(400, "密码至少 12 个字符且不超过 512 字节")
+	}
+	select {
+	case adminHashSlots <- struct{}{}:
+		defer func() { <-adminHashSlots }()
+	default:
+		return problem(429, "登录服务繁忙，请稍后重试")
+	}
+	if q.name == "setup" {
+		key := q.adminKey(a, "setup")
+		if key == "" {
+			return problem(401, "请重新验证管理员 ID")
+		}
+		err := q.redis.GetDel(q.ctx, key).Err()
+		if errors.Is(err, redis.Nil) {
+			return problem(401, "验证已过期，请重新验证管理员 ID")
+		}
+		if err != nil {
+			return problem(503, "管理会话服务不可用")
+		}
+		q.adminCookie(a, "setup", "", -time.Second)
+		salt := make([]byte, 16)
+		_, _ = rand.Read(salt)
+		if q.exec(`INSERT INTO private.admin_credentials(role,id_hash,salt,password_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, a.role, a.id, salt, adminPassword(password, salt)) != 1 {
+			return conflict
+		}
+	} else {
+		var salt, digest []byte
+		err := q.d.QueryRowContext(q.ctx, `SELECT salt,password_hash FROM private.admin_credentials WHERE role=$1 AND id_hash=$2`, a.role, a.id).Scan(&salt, &digest)
+		if errors.Is(err, sql.ErrNoRows) {
+			return invalid
+		}
+		must(err)
+		if len(salt) != 16 || subtle.ConstantTimeCompare(digest, adminPassword(password, salt)) != 1 {
+			return invalid
+		}
+	}
+	if old := q.adminKey(a, "session"); old != "" {
+		if err := q.redis.Del(q.ctx, old).Err(); err != nil {
+			return problem(503, "管理会话服务不可用")
+		}
+	}
+	return q.adminGrant(a, "session", adminLifetime)
+}

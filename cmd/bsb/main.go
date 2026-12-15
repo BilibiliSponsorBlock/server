@@ -18,6 +18,11 @@ func main() {
 	path := flag.String("config", server.DefaultConfigPath(), "JSON5 configuration file (also accepts JSON)")
 	health := flag.Bool("healthcheck", false, "check local readiness")
 	flag.Parse()
+	if flag.NArg() == 1 && flag.Arg(0) == "admin-id" {
+		raw, digest := server.NewAdminID()
+		fmt.Printf("Login ID (keep secret): %s\nConfiguration hash: %s\n", raw, digest)
+		return
+	}
 	c, e := server.Load(*path)
 	if e != nil {
 		log.Fatal(e)

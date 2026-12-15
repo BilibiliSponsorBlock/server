@@ -11,7 +11,8 @@
     // 镜像节点请使用 mirror.json5.example，以下两项仅用于主站，勿分发给镜像。
     // IP 哈希使用的固定秘密盐值。首次部署生成随机值，后续升级保持不变。
     globalSalt: 'REPLACE_WITH_A_STABLE_RANDOM_SECRET',
-    // 拥有管理权限的用户 ID 的哈希值，不是原始用户 ID。
+    // 主站管理员 ID 的哈希。已有管理员保留原值，新建可填 bsb admin-id 输出的 Configuration hash。
+    // 访问 /admin/ 时输入原始 ID，首次验证后设置密码。留空关闭管理登录。
     adminUserID: 'REPLACE_WITH_HASHED_ADMIN_USER_ID',
     // 是否开放 /api/ota 更新查询接口。
     ota: { enabled: false },

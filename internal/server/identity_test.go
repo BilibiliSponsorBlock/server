@@ -129,12 +129,13 @@ func TestMirrorAuthorization(t *testing.T) {
 	s := &Server{C: Defaults()}
 	s.C.Mirror.RequireAuth = true
 	m := mirrorService{s: s}
-	record := M{"token": sha("test-mirror-token")}
+	token := uuid() + "." + base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	record := M{"token": sha(token)}
 	newRequest := func() *request {
 		r := httptest.NewRequest("POST", route, bytes.NewBufferString(body))
 		r.Header.Set("X-Mirror-Time", strconv.FormatInt(now, 10))
 		r.Header.Set("X-Mirror-Signature", base64.StdEncoding.EncodeToString(ed25519.Sign(n.key, []byte(message))))
-		r.Header.Set("Authorization", "Bearer test-mirror-token")
+		r.Header.Set("Authorization", "Bearer "+token)
 		return &request{Server: s, r: r, raw: []byte(body), now: now}
 	}
 	if !m.authorized(newRequest(), n.Public, record) {
@@ -177,6 +178,12 @@ func TestMirrorAuthorization(t *testing.T) {
 				t.Fatalf("authorized = %v, want %v", got, want)
 			}
 		})
+	}
+	legacy := newRequest()
+	legacyToken := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	legacy.r.Header.Set("Authorization", "Bearer "+legacyToken)
+	if m.authorized(legacy, n.Public, M{"token": sha(legacyToken)}) {
+		t.Fatal("accepted UUID-preissued credential with matching digest")
 	}
 	q := newRequest()
 	q.r.Header.Del("Authorization")

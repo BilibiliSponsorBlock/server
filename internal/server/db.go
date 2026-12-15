@@ -134,7 +134,11 @@ func migrate(ctx context.Context, db *sql.DB, c Config) error {
 			return e
 		}
 	}
-	return nil
+	// Local credentials are not part of the replicated schema or snapshot protocol.
+	return do(`CREATE TABLE IF NOT EXISTS private.admin_credentials (
+		role text NOT NULL, id_hash text NOT NULL, salt bytea NOT NULL,
+		password_hash bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+		PRIMARY KEY (role, id_hash))`)
 }
 
 // Only raise database errors at the handler boundary. Any open transaction rolls back first.

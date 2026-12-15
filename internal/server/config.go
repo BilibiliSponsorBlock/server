@@ -48,6 +48,7 @@ type Category struct {
 	FullVideoPriority                          int
 }
 type MirrorConfig struct {
+	AdminUserID                                                                         string // Local WebUI identity, never the upstream administrator.
 	CleanupManagedBackups                                                               bool
 	Enabled, BackupOnStartup, RequireAuth, DirectoryEnabled                             bool
 	PrimaryURL, PublicURL, Name, Token, StateDirectory, BackupDirectory, BackupSchedule string

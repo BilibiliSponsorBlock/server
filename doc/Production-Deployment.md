@@ -64,6 +64,8 @@ verify SOURCE_DB SOURCE_SCHEMA TARGET_DB TARGET_SCHEMA
 
 数据库连接使用 `PGHOST`、`PGPORT`、`PGUSER` 和 `PGSSLMODE`，密码使用 `.pgpass`、`PGPASSFILE` 或 `PGPASSWORD`；可选 `PGMAINTENANCE_DB` 指定维护库。`pg_dump`、`pg_restore` 和 `psql` 必须在 PATH 中。`STAGE_DB` 名称须以 `bsb_cutover_` 开头，工具不会替换已有目标库或 schema，并保留暂存库供检查。先在隔离环境演练并核对可信备份、目标库和暂存库，再在停止写入后按内部操作清单执行生产切换。迁移后设置 `createDatabaseIfNotExist=false`。
 
+启用 [Web 管理端](Admin.md) 时，将 `/admin` 和整个 `/admin/` 路径原样转发至 Go 服务，保留 `Host`，由可信代理覆盖 `X-Forwarded-Proto` 与 `X-Forwarded-For`。外部访问使用 HTTPS。勿缓存管理响应或记录请求正文和 Cookie。
+
 ## 升级旧版镜像节点配置
 
 本版本新增 `mode=mirror`，使用业务快照和 HTTP 增量同步。旧 `community-mirror` 角色仍不支持；旧节点必须按[镜像部署和接管说明](Mirror.md)初始化，不能复用已经删除的旧协议。镜像使用本机数据库，切主沿用原库。

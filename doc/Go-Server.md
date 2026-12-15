@@ -61,15 +61,15 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 `docker/compose.mirror.yml` 自带的 PostgreSQL 镜像默认没有开启 TLS。需要 TLS 时，在实际使用的这份 Compose 中为数据库配置 `ssl=on`、`ssl_cert_file`、`ssl_key_file`，并只读挂载服务器证书与密钥；证书需包含 DNS 名 `database`，密钥遵守 PostgreSQL 的属主与权限要求。Go 容器只挂载签发证书的 CA，将 `postgres_sslmode` 设为 `verify-full`，并用 `PGSSLROOTCERT` 指向容器内的 CA 文件。参考[镜像配置](Mirror.md)。
 
 ```sh
-# 镜像节点读取或创建身份，输出节点 ID 与公钥
+# 主站创建邀请，将完整输出私下交给一个新节点，首次启动前填入 MIRROR_TOKEN
+./dist/bsb -config config.json5 invite 'Mirror'
+# 镜像节点查询已有身份，首次部署无需手动获取 UUID
 ./dist/bsb -config config.json5 identity
-# 主站签发或轮换 token，输出仅通过可信渠道交给对应节点
-./dist/bsb -config config.json5 issue NODE_UUID 'Mirror'
-# 主站撤销指定节点
+# 主站撤销指定节点。旧版 token 已失效，撤销后用 invite 创建新邀请。
 ./dist/bsb -config config.json5 revoke NODE_UUID
 ```
 
-镜像需配置 `mirror.enabled=true`、`primaryURL`、`publicURL` 和 `token`。两个地址应为可验证的公网 HTTPS origin。启动时经签名上报和回源验证，首次恢复白名单快照，再按序回放增量。快照仅解析允许的 COPY 数据，恢复失败时数据库事务回滚。节点恢复前会生成临时保护备份，恢复成功后移除该临时文件。
+镜像需启用 `mirror.enabled` 并配置本节点的 `mirror.publicURL`，上游启用鉴权时还需配置 `mirror.token`。请同时配置上游 `mirror.primaryURL`。两个地址应为可验证的公网 HTTPS origin。启动时经签名上报和回源验证，主站将邀请原子绑定至节点 UUID 和公钥，然后镜像恢复白名单快照并回放增量。重启时保留原 token 和身份卷。详见[镜像邀请与撤销](Mirror.md#配置与-token)。快照仅解析允许的 COPY 数据，恢复失败时数据库事务回滚。节点恢复前会生成临时保护备份，恢复成功后移除该临时文件。
 
 `internal/server/tables.go` 中的 25 张表包含分段和原有用户、投票、权限等业务信息。`public.sponsorTimes` 仅 `views` 改变时传递增量。`private.segment_daily_stats`、面板及贡献汇总、统计队列和在线使用量回执留在主站。镜像的 `overview`、`leaderboard`、`communityStats`、`contributionStats` 通过主站公开接口获取。接管前须隔离原主站。接管后统计接口继续开放，但无法从累计值还原缺失的每日历史。
 

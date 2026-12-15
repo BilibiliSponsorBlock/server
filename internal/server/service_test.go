@@ -243,6 +243,10 @@ func TestSnapshots(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	// A distributed snapshot must neither copy the primary login nor erase the local one.
+	for role, s := range map[string]*Server{"primary": source, "mirror": target} {
+		exec(ctx, s.db, `INSERT INTO private.admin_credentials(role,id_hash,salt,password_hash) VALUES($1,$2,$3,$4)`, role, sha(role), make([]byte, 16), make([]byte, 32))
+	}
 	key := seed(t, source, "snapshot")
 	exec(ctx, source.db, `INSERT INTO "userNames" VALUES('test',$1,0)`, "测试\n\\\t")
 	if e := source.mirror.backup(ctx); e != nil {
@@ -274,6 +278,9 @@ func TestSnapshots(t *testing.T) {
 	v := one(ctx, target.db, `SELECT views,votes FROM "sponsorTimes" WHERE "UUID"=$1`, key)
 	if num(v["views"]) != 12 || num(v["votes"]) != 2 {
 		t.Fatal(v)
+	}
+	if local := rows(ctx, target.db, `SELECT role,id_hash FROM private.admin_credentials`); len(local) != 1 || local[0]["role"] != "mirror" || local[0]["id_hash"] != sha("mirror") {
+		t.Fatal("snapshot restore or replication changed local admin credentials")
 	}
 	if num(one(ctx, target.db, "select count(*) n from private.mirror_capture")["n"]) != 0 {
 		t.Fatal("recapture")

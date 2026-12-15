@@ -126,35 +126,33 @@ func Manage(c Config, args []string) error {
 		fmt.Println(string(encode(M{"id": n.ID, "publicKey": n.Public})))
 		return nil
 	}
-	if len(args) < 2 || !uuidPattern.MatchString(args[1]) || c.Mode == "mirror" {
-		return errors.New("usage: bsb backup | identity | issue NODE_ID NAME | revoke NODE_ID")
+	invite := len(args) > 0 && args[0] == "invite"
+	revoke := len(args) == 2 && args[0] == "revoke" && uuidPattern.MatchString(args[1])
+	if c.Mode == "mirror" || !(invite || revoke) {
+		return errors.New("usage: bsb backup | identity | invite [NAME] | revoke NODE_OR_INVITATION_ID")
 	}
 	db, e := connect(context.Background(), c)
 	if e != nil {
 		return e
 	}
 	defer db.Close()
-	switch args[0] {
-	case "issue":
-		token := make([]byte, 32)
-		if _, e = rand.Read(token); e != nil {
-			return e
-		}
-		name := strings.Join(args[2:], " ")
-		if name == "" {
-			name = "Mirror"
-		}
-		secret := base64.RawURLEncoding.EncodeToString(token)
-		_, e = db.Exec(`INSERT INTO private.mirror(id,name,token) VALUES($1,$2,$3) ON CONFLICT(id) DO UPDATE SET token=excluded.token,enabled=true`, args[1], name, sha(secret))
-		if e == nil {
+	if invite {
+		secret, err := createMirrorInvitation(db, strings.Join(args[1:], " "))
+		if err == nil {
 			fmt.Println(secret)
 		}
-		return e
-	case "revoke":
-		_, e = db.Exec(`UPDATE private.mirror SET enabled=false,token=NULL,verified_at=NULL WHERE id=$1`, args[1])
-		return e
+		return err
 	}
-	return errors.New("unknown command")
+	res, err := db.Exec(`UPDATE private.mirror SET enabled=false,token=NULL,verified_at=NULL,url=NULL WHERE id=$1`, args[1])
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return errors.New("unknown mirror or invitation ID")
+	}
+	return nil
 }
 
 type mirrorService struct {
@@ -162,6 +160,7 @@ type mirrorService struct {
 	node                                         nodeIdentity
 	keys                                         map[string][]string
 	ready, syncing, backingUp                    atomic.Bool
+	downloaded, downloadSize                     atomic.Int64
 	mu                                           sync.Mutex
 	phase, lastError, lastSuccess, cursor, water string
 	client                                       *http.Client
@@ -330,21 +329,37 @@ func (m *mirrorService) primary(ctx context.Context, path string, body any, out 
 	}
 	return json.Unmarshal(b, out)
 }
-func (m *mirrorService) authorized(q *request, pub string, r M) bool {
+func signedMirrorRequest(q *request, pub string) bool {
 	ts := q.r.Header.Get("X-Mirror-Time")
 	t, e := strconv.ParseInt(ts, 10, 64)
 	if e != nil || len(ts) != 13 || t < q.now-300000 || t > q.now+300000 {
 		return false
 	}
 	sig, e := base64.StdEncoding.DecodeString(q.r.Header.Get("X-Mirror-Signature"))
-	if e != nil || !verify(pub, signature(q.r.Method, q.r.URL.RequestURI(), ts, q.raw), sig) {
+	return e == nil && verify(pub, signature(q.r.Method, q.r.URL.RequestURI(), ts, q.raw), sig)
+}
+
+func mirrorTokenHash(q *request) string {
+	token, ok := strings.CutPrefix(q.r.Header.Get("Authorization"), "Bearer ")
+	id, secret, found := strings.Cut(token, ".")
+	if !ok || !found || !uuidPattern.MatchString(id) || len(secret) != base64.RawURLEncoding.EncodedLen(32) {
+		return ""
+	}
+	if _, err := base64.RawURLEncoding.Strict().DecodeString(secret); err != nil {
+		return ""
+	}
+	return sha(token)
+}
+
+func (m *mirrorService) authorized(q *request, pub string, r M) bool {
+	if !signedMirrorRequest(q, pub) {
 		return false
 	}
-	if !m.s.C.Mirror.RequireAuth {
+	if !m.s.C.Mirror.RequireAuth && q.r.Header.Get("Authorization") == "" {
 		return true
 	}
-	token, ok := strings.CutPrefix(q.r.Header.Get("Authorization"), "Bearer ")
-	return ok && subtle.ConstantTimeCompare([]byte(str(r, "token")), []byte(sha(token))) == 1
+	digest := mirrorTokenHash(q)
+	return digest != "" && subtle.ConstantTimeCompare([]byte(str(r, "token")), []byte(digest)) == 1
 }
 func (m *mirrorService) serve(q *request) {
 	if !q.allow(Limit{Max: 600, WindowMs: 60000}) {
@@ -389,13 +404,13 @@ func (m *mirrorService) handle(q *request) result {
 	if !uuidPattern.MatchString(id) {
 		return status(401)
 	}
-	r := q.one(`SELECT enabled,token,public_key,verified_at>now()-interval '10 minutes' AS fresh FROM private.mirror WHERE id=$1`, id)
 	if route == "POST report" {
 		pub, name, origin := str(q.body, "publicKey"), strings.TrimSpace(str(q.body, "name")), str(q.body, "url")
 		if id != nodeID(pub) || q.body["id"] != id || len(pub) > 1024 || len(name) > 100 || name == "" || len(origin) > 2048 {
 			return status(400)
 		}
-		if r != nil && (r["enabled"] != true || r["public_key"] != nil && r["public_key"] != pub) || !m.authorized(q, pub, r) {
+		digest := mirrorTokenHash(q)
+		if !canReport(q, id, pub, digest) {
 			return status(401)
 		}
 		nonce := sha(uuid())
@@ -417,9 +432,9 @@ func (m *mirrorService) handle(q *request) result {
 		}
 		reported, _ := q.body["status"].(M)
 		st := M{"ready": health["ready"] == true, "commit": str(reported, "commit"), "phase": str(reported, "phase")}
-		q.exec(`INSERT INTO private.mirror(id,name,public_key,url,verified_at,last_seen,status) VALUES($1,$2,$3,$4,now(),now(),$5) ON CONFLICT(id) DO UPDATE SET name=excluded.name,public_key=excluded.public_key,url=excluded.url,verified_at=now(),last_seen=now(),status=excluded.status`, id, name, pub, strings.TrimRight(origin, "/"), string(encode(st)))
-		return ok(M{"protocol": 3, "epoch": state(q.ctx, q.d, "epoch"), "versions": versions()})
+		return saveMirrorReport(q, id, pub, digest, name, origin, st)
 	}
+	r := q.one(`SELECT enabled,token,public_key,verified_at>now()-interval '10 minutes' AS fresh FROM private.mirror WHERE id=$1`, id)
 	if r["enabled"] != true || !m.authorized(q, str(r, "public_key"), r) {
 		return status(401)
 	}

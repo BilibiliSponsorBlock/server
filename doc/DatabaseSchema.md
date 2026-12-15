@@ -191,10 +191,16 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 
 [镜像复制表](#镜像复制表) · [segment_daily_stats](#segment_daily_stats) · [votes](#votes) · [private.categoryVotes](#privatecategoryvotes) · [private.sponsorTimes](#privatesponsortimes) · [private.config](#privateconfig) · [tempVipLog](#tempviplog) · [userNameLogs](#usernamelogs)
 
+### private.admin_credentials
+
+[管理端](Admin.md)按节点角色 `role` 与管理员 ID 哈希 `id_hash` 的联合主键保存随机盐 `salt`、Argon2id 密码哈希 `password_hash` 和创建时间 `created_at`。服务启动时检查并创建本地表。该表不参与镜像快照和增量复制，镜像恢复时保留本地记录。首次验证凭据和登录会话只存入 Redis。
+
 ### 镜像复制表
 
 Private schema 18: `private.mirror` stores `id`, `name`, token digest, `created_at`, enablement, public key,
 public HTTPS URL, verification/heartbeat timestamps, service state and acknowledged cursor.
+A pending invitation uses a temporary UUID, `enabled=false`, a unique token digest, a null public key and `status.invited=true`.
+The first verified report atomically replaces the temporary UUID with the node UUID, stores the public key, enables the node and replaces the pending status. Only invitation tokens are accepted. The primary must revoke old credentials before enrolling the same node with a new invitation.
 `mirror_capture`, `mirror_log`, `mirror_state` and `mirror_outbox` are local replication state.
 `mirror_operation_receipts` is replicated with business data so retries remain idempotent after promotion.
 Private schema 19 renames `mirror_outbox.encrypted` to `payload` (TEXT). Pending operations are stored as plain JSON,

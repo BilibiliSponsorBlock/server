@@ -47,7 +47,6 @@ func TestMirrorTLS(t *testing.T) {
 		s.C.Mirror.RequireAuth = true
 		s.C.Mirror.RequestMaxBytes = 16384
 		s.C.Mirror.Name = "test"
-		s.C.Mirror.Token = "test-only"
 		s.C.Mirror.PrimaryURL = mainAPI.URL
 		s.C.Mirror.PublicURL = edgeAPI.URL
 		if e := s.mirror.init(); e != nil {
@@ -59,7 +58,11 @@ func TestMirrorTLS(t *testing.T) {
 	mirror.mirror.client = mainAPI.Client()
 	mirror.run(mirror.mirror.forwardLoop)
 	id := mirror.mirror.node.ID
-	exec(ctx, primary.db, `INSERT INTO private.mirror(id,name,token) VALUES($1,'edge',$2)`, id, sha("test-only"))
+	secret, err := createMirrorInvitation(primary.db, "edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror.C.Mirror.Token = secret
 	k := seed(t, primary, "BV9999999999")
 	if e := primary.mirror.backup(ctx); e != nil {
 		t.Fatal(e)

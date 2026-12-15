@@ -1,5 +1,6 @@
 {
   "mirror": {
+    "adminUserID": "",
     "enabled": true,
     "backupOnStartup": true,
     "primaryURL": "",

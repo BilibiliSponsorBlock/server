@@ -290,6 +290,11 @@ func (q *request) write(r result) {
 	}
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Never apply public API CORS, write forwarding or the mirror readiness gate to admin.
+	if r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
+		s.serveAdmin(w, r)
+		return
+	}
 	start := time.Now()
 	s.count.Add(1)
 	defer s.count.Add(-1)

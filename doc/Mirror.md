@@ -17,6 +17,8 @@
 
 **默认开启 token 鉴权（`mirror_requireAuth=true`），仅允许已由主站签发 token 的可信镜像拉取上述业务表并上报普通操作**（包括 IP 哈希、投票明细、权限及封禁记录）。如需允许公开匿名镜像加入，须显式设置 `mirror_requireAuth=false`；业务表仍包含 IP 哈希等私密明细。开放匿名访问前应评估数据披露风险。所有节点均必须提供可验证的公网 HTTPS 服务，使用本机持久化签名身份。
 
+要使用本机[管理端](Admin.md)，请为该镜像单独生成身份，将哈希填入 `mirror.adminUserID` 或 `mirror_adminUserID`。管理员可在 `/admin/` 查看快照下载进度、增量游标和待确认写入。管理请求留在本机，首次同步期间也能访问概览。
+
 ## Docker 快速配置
 
 环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。反向代理由部署环境管理，将本节点 HTTPS 域名转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto` 并覆盖客户端传入的 `X-Forwarded-For`。为快照同步预留足够的读取超时并关闭响应缓冲，使节点在初始化阶段也能被主站访问。
@@ -45,7 +47,7 @@ Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节�
 | `mirror_primaryURL` | 镜像必填，上游 HTTPS origin，不包含 `/api` 路径 |
 | `mirror_publicURL` | 镜像必填，本机公网 HTTPS origin |
 | `mirror_name` | `Mirror` |
-| `mirror_token` | 空；鉴权开启时必填主站签发 token |
+| `mirror_token` | 默认空。启用鉴权时，首次启动前填入主站签发的完整邀请 token，绑定后继续使用 |
 | `mirror_requireAuth` | `true`；主站拉取和上报鉴权开关（默认开启，设为 `false` 才允许匿名节点） |
 | `mirror_directoryEnabled` | `true`；主站镜像目录开关 |
 | `mirror_intervalMs` | `300000`；五分钟同步一次，启动时立即尝试 |
@@ -59,18 +61,26 @@ Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节�
 
 镜像节点需要本地数据库写权限，用于保存复制数据和本地队列。镜像通过路由禁止管理写入。
 
-先在镜像容器内读取节点 ID，再在主站签发 token：
+主站管理员在部署镜像之前签发邀请，名称用于标记待领取的邀请。通过私密渠道将命令输出的完整 token 交给镜像运营者。每个新节点单独签发一次。
 
 ```sh
-# 镜像容器：只输出 ID 和公钥
+# 主站签发新邀请，无需节点 UUID，名称可省略
+bsb invite '镜像名称'
+# 主站取消尚未使用的邀请，参数是 token 中第一个点之前的邀请 ID
+bsb revoke INVITATION_UUID
+# 镜像查询已有节点的 UUID 和公钥，首次部署无需此步骤
 bsb identity
-# 主站容器：签发或轮换，token 仅此次输出，数据库只存 SHA-256 摘要
-bsb issue NODE_UUID '镜像名称'
-# 主站容器：禁用节点，包括匿名模式下的已知身份
+# 主站撤销已绑定节点，使用真实节点 UUID
 bsb revoke NODE_UUID
 ```
 
-token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id、name、token 摘要、created_at、启用状态、公钥、地址、健康验证时间、服务状态及确认游标。同步请求使用 Bearer token 与节点签名，token 和本机私钥均不进入公开日志。
+首次启动前将完整邀请填入镜像的 `MIRROR_TOKEN`，只需启动一次。镜像会自动生成并持久化签名身份，随后携带 token 上报。主站验证节点 UUID 与公钥的对应关系、请求签名和 HTTPS 回源挑战。验证失败不消耗邀请。首次验证成功时，主站在一个数据库更新中将邀请绑定到该 UUID 和公钥，名称改为节点上报的名称。若两个节点同时使用同一邀请，仅首个成功绑定的节点获准接入，另一个收到 HTTP 401。
+
+绑定发生在下载快照之前。即使下载失败或应用重启，原节点仍可用同一个 token 和原私钥重试。请保留 `MIRROR_TOKEN` 和 `node-state` 卷。丢失节点私钥时，应撤销旧 UUID 以释放原公网地址，再用新邀请部署。不要在多台机器间复制身份卷。主站只保存 token 的 SHA-256 摘要，待绑定邀请不会出现在公开目录。
+
+**升级后，主站只接受邀请格式的 token。**旧版按 UUID 签发的 token 无法继续上报、下载快照、拉取增量或转发写入。迁移旧节点或轮换凭据时，先在主站执行 `bsb revoke NODE_UUID`，再用 `bsb invite '镜像名称'` 创建新邀请。镜像保留原 `node-state` 卷，更新 `MIRROR_TOKEN` 后重建应用容器，使用原 UUID 完成新绑定。撤销和重新邀请之间，节点无法同步。
+
+主站应先升级到支持 `bsb invite` 的版本。此变更沿用协议 v3 与现有数据库结构。
 
 ## 快照与增量实现
 

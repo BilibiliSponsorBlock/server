@@ -75,6 +75,9 @@ func (m *mirrorService) pull(ctx context.Context, epoch, cursor string) (string,
 			return cursor, errors.New("invalid incremental page")
 		}
 		high = p.HighWater
+		m.mu.Lock()
+		m.water = high
+		m.mu.Unlock()
 		if v := p.Event; v != nil {
 			if len(p.Events) > 0 || v.Offset != offset || v.NextOffset <= offset || len(utf16.Encode([]rune(v.Chunk)))+offset != v.NextOffset || sequence(v.Sequence) != sequence(cursor)+1 {
 				return cursor, errors.New("invalid incremental chunk")
@@ -124,7 +127,6 @@ func (m *mirrorService) pull(ctx context.Context, epoch, cursor string) (string,
 			cursor = ev.Sequence
 		}
 		m.mu.Lock()
-		m.water = high
 		m.cursor = cursor
 		m.mu.Unlock()
 		if high == cursor {
@@ -132,6 +134,14 @@ func (m *mirrorService) pull(ctx context.Context, epoch, cursor string) (string,
 		}
 	}
 }
+
+type snapshotProgress struct{ m *mirrorService }
+
+func (p snapshotProgress) Write(b []byte) (int, error) {
+	p.m.downloaded.Add(int64(len(b)))
+	return len(b), nil
+}
+
 func (m *mirrorService) sync(ctx context.Context) error {
 	if !m.syncing.CompareAndSwap(false, true) {
 		return nil
@@ -156,6 +166,7 @@ func (m *mirrorService) sync(ctx context.Context) error {
 			m.ready.Store(false)
 			m.mu.Lock()
 			m.phase = "restoring"
+			m.cursor, m.water = "", ""
 			m.mu.Unlock()
 			var snap manifest
 			if e := m.primary(ctx, "snapshot", nil, &snap); e != nil {
@@ -170,7 +181,10 @@ func (m *mirrorService) sync(ctx context.Context) error {
 				return e
 			}
 			defer os.Remove(file.Name())
-			_, e = m.call(ctx, m.s.C.Mirror.PrimaryURL, "/api/mirror/snapshot/"+snap.ID+"/download", nil, file, snap.Bytes)
+			m.downloaded.Store(0)
+			m.downloadSize.Store(snap.Bytes)
+			_, e = m.call(ctx, m.s.C.Mirror.PrimaryURL, "/api/mirror/snapshot/"+snap.ID+"/download", nil, io.MultiWriter(file, snapshotProgress{m}), snap.Bytes)
+			m.downloadSize.Store(0)
 			file.Close()
 			if e != nil {
 				return e
