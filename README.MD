@@ -12,7 +12,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 # Docker 一键部署
 
-需要 Linux x86_64、Docker Engine 和 Docker Compose **2.24.0 或更新版本**。在已检出目标提交的仓库根目录执行下列命令。公网访问通过 HTTPS 反向代理转发到本机 `127.0.0.1:9876`，镜像节点必须能被主站通过其 HTTPS 域名访问。
+需要 Linux x86_64、Docker Engine 和 Docker Compose **2.24.0 或更新版本**。主站在仓库根目录执行下列命令，镜像节点也可以在空目录中用 `wget` 下载部署文件。公网访问通过 HTTPS 反向代理转发到本机 `127.0.0.1:9876`，主站必须能通过镜像节点的公网 HTTPS 地址访问该节点。
 
 主站和镜像节点默认使用 [GHCR 发布的镜像](https://github.com/BilibiliSponsorBlock/server/pkgs/container/server-go) `ghcr.io/bilibilisponsorblock/server-go:latest`，需要固定版本时，可用 `BSB_IMAGE` 指定完整镜像标签或 digest。部署前请按 [CI 产物部署](doc/Production-Deployment.md#ci-产物部署)核对目标提交、检查结果和镜像 digest。
 
@@ -22,16 +22,103 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 这套 Compose 会一起启动 **PostgreSQL 18、Redis 7 和 mirror 服务**，数据库、节点身份和镜像文件保存在 Docker 持久卷中。
 
-首次准备配置（已有文件不会被覆盖）：
+**启动前请先配置 [Nginx HTTPS 反向代理](config/nginx.conf)。** 主站和镜像节点均可使用该示例。将 `mirror.example.com` 替换为本站域名，填写对应的证书和私钥路径。示例适用于 Nginx 与服务运行在同一台主机、后端端口为 `9876` 的部署。
+
+如果 Nginx 已在 `http` 块中包含 `/etc/nginx/conf.d/*.conf`，可将修改后的示例保存为 `/etc/nginx/conf.d/bsb.conf`，执行 `sudo nginx -t && sudo nginx -s reload`。首次同步期间 `/api/ready` 可能返回 503，仍需允许主站访问 `/api/mirror/challenge`。
+
+**可以拉取 Docker Compose 文件后，自行修改，使用自己本地的 PostgreSQL 和 Redis。**
+
+### 方式一：交互式部署
+
+首次部署需要 Bash 和 OpenSSL。先在主站获取邀请 Token，再在空目录执行以下命令。
+
+1. clone 完整仓库
+
+```sh
+git clone --branch golang https://github.com/BilibiliSponsorBlock/server . &&
+bash docker/setup-mirror.sh
+```
+
+2. 只下载部署文件，在空目录执行以下命令。
+
+```sh
+ref=golang
+base="https://raw.githubusercontent.com/BilibiliSponsorBlock/server/$ref"
+mkdir docker &&
+  wget -P docker "$base/docker/setup-mirror.sh" "$base/docker/compose.mirror.yml" &&
+  bash docker/setup-mirror.sh
+```
+
+1. 输入本节点的公网 HTTPS 地址，例如 `https://mirror.example.com`，可带端口。使用公网 IP 时，可信证书的 SAN 必须包含该 IP。
+2. 输入节点名称，直接回车使用 `Mirror`。
+3. 粘贴完整 Token，输入时不会回显。
+
+[脚本](docker/setup-mirror.sh) 自动生成 PostgreSQL 密码，校验配置后保存到 `docker/` 上一级的 `.env`（权限 `0600`），再拉取镜像并启动全部三个服务。首次同步完成后，访问本节点的 `/api/ready` 应返回 HTTP 200。
+
+**请保密备份 `.env` 和 `bsb-mirror_node-state` 卷。** 再次执行同一脚本会复用配置并拉取镜像，启动失败后也可直接重试。需要调整配置时编辑 `.env`，保留首行标记和数据库密码。
+
+### 方式二：一键部署（本机已有 PG 和 Redis 的情况下）
+
+使用包含可选配置文件功能的镜像时，可以直接用 `-e` 注入变量，无需创建或挂载 `config.json5`。以下示例假设已有 `bsb-mirror` 网络，容器在该网络中可访问 PostgreSQL 和 Redis。按实际情况修改网络、地址和用户名。
+
+```sh
+read -rsp "请输入 Mirror Token: " mirror_token; echo
+read -rsp "请输入 PostgreSQL 密码: " postgres_password; echo
+read -rsp "请输入 Redis 密码（没有则直接回车）: " redis_password; echo
+
+export mirror_token postgres_password redis_password
+
+docker run -d --name bsb-mirror-server \
+  --pull always \
+  --network bsb-mirror --network-alias server \
+  --restart unless-stopped --stop-timeout 30 \
+  -p 127.0.0.1:9876:9876 \
+  -e TZ=Asia/Shanghai \
+  -e mode=mirror \
+  -e port=9876 \
+  -e mirror_publicURL=https://mirror.example.com \
+  -e mirror_name='Example mirror' \
+  -e mirror_token \
+  -e mirror_enabled=true \
+  -e mirror_backupOnStartup=true \
+  -e mirror_directoryEnabled=true \
+  -e mirror_stateDirectory=/var/lib/bsb/node \
+  -e mirror_backupDirectory=/var/lib/bsb/backups \
+  -e postgres_host=database \
+  -e postgres_user=bsb \
+  -e postgres_password \
+  -e postgres_db=sponsorTimes \
+  -e redis_enabled=true \
+  -e redis_socket_host=redis \
+  -e redis_socket_port=6379 \
+  -e redis_password \
+  -v bsb-mirror_node-state:/var/lib/bsb/node \
+  -v bsb-mirror_backups:/var/lib/bsb/backups \
+  -v bsb-mirror_cid-cache:/usr/src/app/databases/cache/cid \
+  ghcr.io/bilibilisponsorblock/server-go:latest
+```
+
+### 方式三：手动配置后启动
+
+在空目录中执行以下命令，下载 Compose 文件和环境变量模板。已检出仓库的用户可跳过下载步骤。示例使用 `golang` 分支，固定版本部署时请将 `ref` 改为与应用镜像对应的提交号。
+
+```sh
+ref=golang
+base="https://raw.githubusercontent.com/BilibiliSponsorBlock/server/$ref"
+mkdir -p docker
+wget -nc -P docker "$base/docker/compose.mirror.yml"
+wget -nc -P docker "$base/docker/mirror.env.example"
+```
+
+在同一目录中执行以下命令，保留已有配置。
 
 ```sh
 umask 077
 mkdir -p .deploy
 test -f .deploy/mirror.env || cp docker/mirror.env.example .deploy/mirror.env
-test -f .deploy/mirror.config.json5 || cp config/mirror.json5.example .deploy/mirror.config.json5
 ```
 
-编辑 `.deploy/mirror.env`：
+首次部署只需编辑 `.deploy/mirror.env`，填写下表中的值。
 
 | 字段 | 填写内容 |
 | --- | --- |
@@ -40,7 +127,7 @@ test -f .deploy/mirror.config.json5 || cp config/mirror.json5.example .deploy/mi
 | `MIRROR_NAME` | 节点名称 |
 | `MIRROR_TOKEN` | 首次启动前填入主站管理员在 `/admin/nodes` 签发的完整邀请 token |
 
-**镜像节点无需配置 `globalSalt` 或 `adminUserID`。** 请勿向镜像分发主站配置。升级已有镜像时，请从镜像的配置文件和环境变量中移除这两项。镜像模式会忽略旧值。[镜像配置示例](config/mirror.json5.example) 已关闭独立数据库备份，运行模式、端口、镜像开关及数据库和 Redis 地址由 Compose 设置。
+Compose 设置运行模式、端口、镜像开关及数据库和 Redis 地址。默认关闭独立数据库备份。如需使用[镜像 JSON5 示例](config/mirror.json5.example)或保留已有配置，请按[可选配置文件挂载](#可选配置文件挂载)操作。
 
 **一键拉取并启动：**
 
@@ -61,10 +148,9 @@ docker compose --project-directory . --env-file .deploy/mirror.env \
 umask 077
 mkdir -p .deploy
 test -f .deploy/prod.env || cp docker/prod.env.example .deploy/prod.env
-test -f .deploy/prod.config.json5 || cp config/config.json5.example .deploy/prod.config.json5
 ```
 
-主站端口在 `.deploy/prod.env` 中预设为 `9876`。编辑 `.deploy/prod.config.json5` 的 `postgres`、`redis` 连接信息，启用 Redis，并将 `globalSalt` 和 `adminUserID` 替换为实际值；无管理员时将 `adminUserID` 留空。新主站的盐值可用 `openssl rand -hex 32` 生成，后续升级保持不变。S3 备份默认关闭，需要时按[配置说明](doc/Go-Server.md#配置)启用。
+主站端口在 `.deploy/prod.env` 中预设为 `9876`。取消注释并填写 `globalSalt` 和 `postgres_*` 连接参数。需要管理后台时，按 [环境变量示例](.env.example) 设置 `redis_enabled=true`、`redis_socket_host`、`redis_socket_port` 和 `adminUserID`。已有 JSON5 配置请按[可选配置文件挂载](#可选配置文件挂载)操作。新主站的盐值可用 `openssl rand -hex 32` 生成，后续升级保持不变。S3 备份默认关闭，需要时按[配置说明](doc/Go-Server.md#配置)启用。
 
 如果这台主站需要接入 mirror 节点，在 `.deploy/prod.env` 中设置：
 
@@ -80,24 +166,34 @@ docker compose --project-directory . --env-file .deploy/prod.env \
   -f docker/compose.prod.yml up -d --pull always --no-build
 ```
 
-启动后检查就绪状态与版本：
+## 可选配置文件挂载
+
+主站和镜像默认均可仅使用环境变量。**原先通过 `BSB_CONFIG_PATH` 挂载文件的部署升级时，也需追加 `-f docker/compose.config.yml`**。在对应的环境文件中设置 `BSB_CONFIG_PATH`，例如 `./.deploy/mirror.config.json5` 或 `./.deploy/prod.config.json5`，并确保文件已存在。未设置路径时，附加的 Compose 文件使用 `./config.json5`。
+
+仅下载了镜像部署文件时，可在上面的 `base` 已设置后执行以下命令。已有配置不会被覆盖。
 
 ```sh
-curl --fail http://127.0.0.1:9876/api/ready
-curl --fail http://127.0.0.1:9876/api/status
-docker compose --project-directory . --env-file .deploy/prod.env \
-  -f docker/compose.prod.yml logs --tail 100 server
+wget -nc -P docker "$base/docker/compose.config.yml"
+wget -nc -P config "$base/config/mirror.json5.example"
+test -f .deploy/mirror.config.json5 || cp config/mirror.json5.example .deploy/mirror.config.json5
 ```
 
-mirror 也可使用相同的就绪接口，并将日志命令里的环境文件和 Compose 文件换为 mirror 对应路径。`.deploy/` 中的配置、密码和 token 仅保存在部署机器上。
+镜像节点启动示例（主站将 `mirror.env` 和 `compose.mirror.yml` 分别替换为 `prod.env` 和 `compose.prod.yml`）。
+
+```sh
+docker compose --project-directory . --env-file .deploy/mirror.env \
+  -f docker/compose.mirror.yml -f docker/compose.config.yml up -d --pull always --no-build
+```
+
+直接使用 `docker run` 时，可在镜像名之前添加 `--mount "type=bind,src=$PWD/.deploy/mirror.config.json5,dst=/usr/src/app/config.json5,readonly"`。
 
 # Go 服务端
 
 服务端使用 Go 1.27.5 或更高版本构建。运行时需要 PostgreSQL，启用缓存、临时 VIP 或 CID 迁移等功能时还需要 Redis。TypeScript 仅用于 `web/` 前端，构建前端需要 Node.js 26 或更高版本和 npm；后端开发和测试无需安装根目录 npm 依赖。详细配置、数据库 TLS、开发验证与迁移说明见 [Go 服务端说明](doc/Go-Server.md)。
 
-1. 在项目根目录准备 `config.json5`，可复制 `config/config.json5.example` 并替换占位值。需要覆盖配置时，可将 [`.env.example`](.env.example) 复制为同目录的 `.env`，只取消需要的变量注释。详见[配置优先级](doc/Go-Server.md#配置)。
+1. 可直接设置进程环境变量，或将 [`.env.example`](.env.example) 复制为项目根目录的 `.env` 并取消所需变量的注释。也可复制 `config/config.json5.example` 为 `config.json5` 并替换占位值。详见[配置优先级](doc/Go-Server.md#配置)。
 2. 执行 `make build-go` 构建 `dist/bsb`。需要托管网页时执行 `make web`。
-3. 启动本地依赖后执行 `./dist/bsb -config config.json5`。另一个终端可执行 `./dist/bsb -config config.json5 -healthcheck` 检查服务。
+3. 启动本地依赖后执行 `./dist/bsb`。另一个终端可执行 `./dist/bsb -healthcheck` 检查服务。显式指定 `-config FILE` 时文件必须存在。
 
 # 目录结构
 

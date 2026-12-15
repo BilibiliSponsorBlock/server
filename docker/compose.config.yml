@@ -1,0 +1,10 @@
+# Optional JSON5 bind mount for either compose.prod.yml or compose.mirror.yml.
+services:
+  server:
+    volumes:
+      - type: bind
+        source: ${BSB_CONFIG_PATH:-./config.json5}
+        target: /usr/src/app/config.json5
+        read_only: true
+        bind:
+          create_host_path: false

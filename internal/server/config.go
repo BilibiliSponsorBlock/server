@@ -127,10 +127,18 @@ func (env dotEnv) overlay(dst, src map[string]any, prefix string) error {
 	return nil
 }
 
+// Load uses the optional config.json5 in the working directory when path is empty.
+// An explicit path must exist, even when it names the default file.
 func Load(path string) (Config, error) {
 	var c Config
+	optional := path == ""
+	if optional {
+		path = "config.json5"
+	}
 	data, err := os.ReadFile(path)
-	if err != nil {
+	if optional && errors.Is(err, os.ErrNotExist) {
+		data = []byte("{}")
+	} else if err != nil {
 		return c, err
 	}
 	var raw, base map[string]any
@@ -216,6 +224,9 @@ func (c Config) Validate() error {
 	if !slices.Contains([]string{"", "production", "mirror", "development", "test", "init-db-and-exit"}, c.Mode) {
 		return errors.New("invalid mode")
 	}
+	if c.Mode == "production" && strings.TrimSpace(c.GlobalSalt) == "" {
+		return errors.New("globalSalt is required in production mode")
+	}
 	if !c.Postgres.Enabled || c.Postgres.DB == "" || c.Postgres.Max < 1 {
 		return errors.New("invalid PostgreSQL configuration")
 	}
@@ -247,15 +258,15 @@ func (c Config) Validate() error {
 	}
 	if c.Mode == "mirror" {
 		if !c.Mirror.Enabled {
-			return errors.New("invalid mirror mode")
+			return errors.New("mirror.enabled must be true in mirror mode")
 		}
 		if !validMirrorToken(c.Mirror.Token) {
 			return errors.New("mirror.token requires a valid invitation from the primary")
 		}
-		for _, addr := range []string{c.Mirror.PrimaryURL, c.Mirror.PublicURL} {
-			u, e := url.Parse(addr)
-			if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
-				return errors.New("mirror URLs require HTTPS origins")
+		for _, field := range []struct{ name, value string }{{"primaryURL", c.Mirror.PrimaryURL}, {"publicURL", c.Mirror.PublicURL}} {
+			u, e := url.Parse(field.value)
+			if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+				return fmt.Errorf("mirror.%s requires an HTTPS origin", field.name)
 			}
 		}
 	}

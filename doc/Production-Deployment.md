@@ -33,12 +33,16 @@ GRANT CONNECT ON DATABASE postgres TO bsb_app;
 git clone https://github.com/BilibiliSponsorBlock/server.git SponsorBlockServer
 cd SponsorBlockServer
 umask 077
+mkdir -p .deploy
+cp docker/prod.env.example .deploy/prod.env
 cp config/config.json5.example config.json5
 chmod 600 config.json5
 openssl rand -hex 32
 ```
 
-编辑 `config.json5`：
+上面的示例使用 JSON5。使用该文件时，在 `-f docker/compose.prod.yml` 后追加 `-f docker/compose.config.yml`。也可只在 `.deploy/prod.env` 中使用[环境变量](../.env.example)，此时跳过创建 `config.json5` 和设置其权限的步骤。
+
+使用 JSON5 时请编辑以下字段。
 
 | 配置项 | 说明 |
 | --- | --- |
@@ -52,7 +56,7 @@ openssl rand -hex 32
 | `dumpDatabase.enabled` | 默认关闭；启用时必须同时启用并配置 `dumpDatabase.s3Upload`，上传成功后清理本地临时归档 |
 | `mirror` | 无镜像节点时保留 `enabled=false`；需要镜像时再配置地址、鉴权和备份策略 |
 
-主站使用[主站配置示例](../config/config.json5.example)，镜像节点使用[镜像配置示例](../config/mirror.json5.example)。不要向镜像分发主站的 `globalSalt` 或 `adminUserID`。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。主站 Compose 默认挂载根目录的 `config.json5`，可用 `BSB_CONFIG_PATH` 指定宿主机文件，容器内统一挂载为 `config.json5`。
+主站使用[主站配置示例](../config/config.json5.example)，镜像节点使用[镜像配置示例](../config/mirror.json5.example)。不要向镜像分发主站的 `globalSalt` 或 `adminUserID`。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。主站 Compose 默认仅注入环境变量。已有文件部署需使用[附加 Compose 配置](../README.MD#可选配置文件挂载)，它将 `BSB_CONFIG_PATH` 指向的宿主机文件（默认 `./config.json5`）只读挂载为 `/usr/src/app/config.json5`。
 
 空库首次启动直接初始化 `public 48` 和 `private 22`。已有单库在升级前先备份，核对两个 schema 的版本。`public 47` 与 `private 22` 可以直接升级，应用会在同一事务中将 `videoInfo` 的分 P 标题列改名为 `partTitle`，保留已有值。更早的数据库需先用包含原迁移链的版本升到 `47/22`。旧双库部署需先用原版本完成合库和校验。本版本不提供拆库和合库工具。初始化完成后可设置 `createDatabaseIfNotExist=false`。
 

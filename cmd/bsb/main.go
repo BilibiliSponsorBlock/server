@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	path := flag.String("config", "config.json5", "JSON5 configuration file (also accepts JSON)")
+	path := flag.String("config", "", "JSON5 or JSON file (default: use config.json5 if present)")
 	health := flag.Bool("healthcheck", false, "check local readiness")
 	flag.Parse()
 	if flag.NArg() == 1 && flag.Arg(0) == "admin-id" {

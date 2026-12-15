@@ -137,7 +137,7 @@ func TestDotEnvExample(t *testing.T) {
 	}
 	check("", base, reflect.TypeOf(Config{}))
 	variable := regexp.MustCompile(`\$\{(\w+)`)
-	for _, role := range []string{"prod", "mirror"} {
+	for _, role := range []string{"prod", "mirror", "config"} {
 		yml, err := os.ReadFile("../../docker/compose." + role + ".yml")
 		if err != nil {
 			t.Fatal(err)

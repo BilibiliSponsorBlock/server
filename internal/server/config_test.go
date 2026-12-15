@@ -8,6 +8,36 @@ import (
 	"testing"
 )
 
+func TestOptionalDefaultConfig(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("mode", "mirror")
+	t.Setenv("mirror_enabled", "true")
+	t.Setenv("mirror_token", "")
+	t.Setenv("mirror_primaryURL", "")
+	t.Setenv("mirror_publicURL", "")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "mirror.token") {
+		t.Fatalf("missing invitation: %v", err)
+	}
+	t.Setenv("mirror_token", uuid()+"."+strings.Repeat("A", 43))
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "mirror.publicURL") {
+		t.Fatalf("missing public URL: %v", err)
+	}
+	t.Setenv("mirror_publicURL", "https://mirror.example.org")
+	c, err := Load("")
+	if err != nil || c.Mirror.PrimaryURL != Defaults().Mirror.PrimaryURL || c.GlobalSalt != "" || c.Mode != "mirror" {
+		t.Fatalf("environment-only mirror: %v", err)
+	}
+	if _, err := os.Stat("config.json5"); !os.IsNotExist(err) {
+		t.Fatal("loading defaults must not create a config file")
+	}
+	if err := os.Mkdir("config.json5", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(""); err == nil {
+		t.Fatal("directory at the config path was ignored")
+	}
+}
+
 func TestConfigurationJSON5(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("postgres_max", "8")

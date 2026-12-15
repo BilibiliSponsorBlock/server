@@ -21,11 +21,10 @@ services:
       mirror_backupDirectory: /var/lib/bsb/backups
       # Dedicated Actions publishing credential; empty disables publication.
       UPDATE_PUBLISH_KEY: ${UPDATE_PUBLISH_KEY:-}
-      # Empty environment overrides leave the mounted config.json5 value in effect.
+      # Empty overrides preserve JSON5 settings or built-in defaults.
       bilibiliApiURL: ${BILIBILI_API_URL:-${bilibiliApiURL:-}}
       bilibiliFallbackApiURL: ${BILIBILI_FALLBACK_API_URL:-${bilibiliFallbackApiURL:-}}
     volumes:
-      - ${BSB_CONFIG_PATH:-./config.json5}:/usr/src/app/config.json5:ro
       - cid-verification-cache:/usr/src/app/databases/cache/cid
       - mirror-node-state:/var/lib/bsb/node
       - mirror-backups:/var/lib/bsb/backups

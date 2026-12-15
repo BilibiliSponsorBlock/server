@@ -2,9 +2,9 @@
 set -e
 cd /usr/src/app
 
-if [ ! -f config.json5 ]; then
-    echo "Missing /usr/src/app/config.json5; mount the production config file into the container." >&2
-    exit 1
+# A configured host path means the operator expects an explicit bind mount.
+if [ -n "${BSB_CONFIG_PATH:-}" ]; then
+    exec bsb -config config.json5
 fi
 
 exec bsb

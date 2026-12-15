@@ -45,7 +45,7 @@ services:
       redis_socket_port: "6379"
       # Leave empty to preserve a custom JSON5 upstream or use the server default https://bsb.prts.cc.
       mirror_primaryURL: ${MIRROR_PRIMARY_URL:-${mirror_primaryURL:-}}
-      mirror_publicURL: ${MIRROR_PUBLIC_URL:-${mirror_publicURL:?set MIRROR_PUBLIC_URL}}
+      mirror_publicURL: ${MIRROR_PUBLIC_URL:-${mirror_publicURL:-}}
       mirror_name: ${MIRROR_NAME:-${mirror_name:-Mirror}}
       mirror_token: ${MIRROR_TOKEN:-${mirror_token:-}}
       mirror_directoryEnabled: ${MIRROR_DIRECTORY_ENABLED:-${mirror_directoryEnabled:-true}}
@@ -54,7 +54,6 @@ services:
     ports:
       - "127.0.0.1:${BSB_PORT:-9876}:9876"
     volumes:
-      - ${BSB_CONFIG_PATH:?set BSB_CONFIG_PATH to the local mirror config}:/usr/src/app/config.json5:ro
       - node-state:/var/lib/bsb/node
       - backups:/var/lib/bsb/backups
       - cid-cache:/usr/src/app/databases/cache/cid

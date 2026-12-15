@@ -8,7 +8,7 @@ Go 服务端保留公开 API v1 和镜像协议 v3。`cmd/bsb` 构建一个 Go �
 
 需要 Go 1.27.5 或更新版本、PostgreSQL 18、启用 Redis 时可用的 Redis 实例。镜像和备份还需 PATH 中的 `pg_dump`、`pg_restore` 与 PostgreSQL 服务器版本兼容。只有构建网页需要 Node.js 26 或更高版本和 npm；Go 后端与测试不依赖 Node.js 或根目录 `node_modules`。
 
-从仓库根目录运行。将 `config/config.json5.example` 复制为本地 `config.json5` 并替换占位符，注释可直接保留。只在专用的本地回环数据库上使用下面的无 TLS 示例。不要使用测试盐值处理真实流量。
+从仓库根目录运行。可直接通过环境变量配置，也可按下面的文件示例将 `config/config.json5.example` 复制为本地 `config.json5` 并替换占位符，注释可直接保留。只在专用的本地回环数据库上使用下面的无 TLS 示例。不要使用测试盐值处理真实流量。
 
 ```json
 {
@@ -36,13 +36,13 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 ### 配置
 
-`internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时只读取当前目录的 `config.json5`，缺失或语法错误时直接退出。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。Redis 地址使用 `redis.socket` 和 `redisRead.socket`，分类覆盖使用 `categories`。主库和只读库各自使用单个数据库，配置 `privateDB` 会阻止启动。`UPDATE_PUBLISH_KEY` 单独由环境提供。
+`internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时，若工作目录有 `config.json5` 则加载它，缺失时使用内置默认值、`.env` 和进程环境变量。不会回退到 `config.json`。显式指定的文件缺失、文件不可读或格式错误都会阻止启动。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。Redis 地址使用 `redis.socket` 和 `redisRead.socket`，分类覆盖使用 `categories`。主库和只读库各自使用单个数据库，配置 `privateDB` 会阻止启动。`UPDATE_PUBLISH_KEY` 单独由环境提供。
 
-服务每次加载配置时都会读取**配置文件所在目录**的可选 `.env`。例如 `-config ./local/config.json5` 对应 `./local/.env`。复制 [`.env.example`](../.env.example) 为 `.env` 并按需取消注释。配置文件仍须存在，只使用变量时可写 `{}`。非空标量的优先级为进程环境变量、`.env`、配置文件、内置默认值。进程已定义的空值会屏蔽 `.env` 的同名项，保留配置文件值。内置分类单独合并，`categories` 中显式指定的属性优先于环境变量，数组仍在 JSON5 中设置。
+服务每次加载配置时都会读取**配置文件所在目录**的可选 `.env`。例如 `-config ./local/config.json5` 对应 `./local/.env`。复制 [`.env.example`](../.env.example) 为 `.env` 并按需取消注释。没有指定配置文件时，`.env` 从工作目录读取。非空标量的优先级为进程环境变量、`.env`、配置文件、内置默认值。进程已定义的空值会屏蔽 `.env` 的同名项，保留配置文件值。内置分类单独合并，`categories` 中显式指定的属性优先于环境变量，数组仍在 JSON5 中设置。
 
 原生运行支持单行 `KEY=value`、可选的 `export`、单引号原文、双引号转义和空白后的 `#` 注释。相同键最后一行生效，不展开变量或执行命令。含 `$`、`#`、空格或反斜杠的密码建议用单引号。缺少 `.env` 时正常启动，读取失败或格式错误会阻止启动。修改后重启服务。仅把本服务的变量放入该文件，限制文件权限并避免提交。
 
-主站和镜像的 Compose 配置需要 Docker Compose 2.24.0 或更高版本。两个 `server` 服务默认通过 `env_file` 读取项目根目录的 `.env`。独立环境文件可用 `BSB_ENV_PATH` 指定，同时使用 `--env-file` 指向同一文件以提供 Compose 插值。Compose 中显式配置的 `environment` 优先于 `env_file`，包括运行模式、持久化目录和镜像节点的数据库、Redis、端口等。宿主机变量仅在 Compose 引用或传递时生效。变更环境文件后需重建容器才能生效。
+主站和镜像的 Compose 配置需要 Docker Compose 2.24.0 或更高版本。两个 `server` 服务默认通过 `env_file` 读取项目根目录的 `.env`。独立环境文件可用 `BSB_ENV_PATH` 指定，同时使用 `--env-file` 指向同一文件以提供 Compose 插值。Compose 中显式配置的 `environment` 优先于 `env_file`，包括运行模式、持久化目录和镜像节点的数据库、Redis、端口等。宿主机变量仅在 Compose 引用或传递时生效。变更环境文件后需重建容器才能生效。JSON5 文件可通过[附加 Compose 配置](../README.MD#可选配置文件挂载)只读挂载。
 
 | 模式 | 用途 |
 | --- | --- |
@@ -52,7 +52,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 | `production` | 主站，按开关执行统计、镜像发布和备份 |
 | `mirror` | 可信镜像，独立数据库、节点身份和缓存 |
 
-通过 `mode` 显式指定角色。`GET /api/capabilities` 返回的 `writePolicy` 表示写入由主站本地处理（`local`）或经镜像转发（`forwarded`）。反向代理应覆盖外部传入的 `X-Forwarded-For`，避免污染限流和可见性判断。
+通过 `mode` 显式指定角色。`production` 要求非空 `globalSalt`。`mirror` 要求 `mirror_enabled=true`、`mirror_publicURL` 和有效的 `mirror_token`，无需主站盐值。`GET /api/capabilities` 返回的 `writePolicy` 表示写入由主站本地处理（`local`）或经镜像转发（`forwarded`）。反向代理应覆盖外部传入的 `X-Forwarded-For`，避免污染限流和可见性判断。
 
 ## 数据库与镜像
 

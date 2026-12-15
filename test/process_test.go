@@ -163,11 +163,38 @@ func TestCLIConfiguration(t *testing.T) {
 	t.Run("default_json5_only", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "config.json"), []byte(`{"port":-1}`))
-		if out := runCLI(t, binary, dir, nil, false, "-healthcheck"); !strings.Contains(out, "config.json5") {
-			t.Fatalf("expected missing config.json5: %s", out)
+		if out := runCLI(t, binary, dir, map[string]string{"mode": "production"}, false, "-healthcheck"); !strings.Contains(out, "globalSalt") {
+			t.Fatalf("missing production setting should fail validation: %s", out)
+		}
+		if out := runCLI(t, binary, dir, nil, false, "-config", "config.json5", "-healthcheck"); !strings.Contains(out, "config.json5") {
+			t.Fatalf("explicit missing path should fail: %s", out)
+		}
+		writeFile(t, filepath.Join(dir, "config.json5"), []byte(`{broken:`))
+		if out := runCLI(t, binary, dir, nil, false, "-healthcheck"); !strings.Contains(out, "parse config") {
+			t.Fatalf("invalid default config was ignored: %s", out)
 		}
 		if out := runCLI(t, binary, dir, nil, false, "-config", "config.json", "-healthcheck"); !strings.Contains(out, "invalid port") {
 			t.Fatalf("explicit path was ignored: %s", out)
+		}
+	})
+	t.Run("optional_default_config", func(t *testing.T) {
+		dir := t.TempDir()
+		probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer probe.Close()
+		_, port, _ := net.SplitHostPort(strings.TrimPrefix(probe.URL, "http://"))
+		writeFile(t, filepath.Join(dir, "config.json"), []byte(`{broken:`))
+		runCLI(t, binary, dir, map[string]string{"port": port}, true, "-healthcheck")
+		writeFile(t, filepath.Join(dir, ".env"), []byte("mode=production\nglobalSalt=test-salt\nport="+port+"\n"))
+		runCLI(t, binary, dir, nil, true, "-healthcheck")
+		writeFile(t, filepath.Join(dir, "config.json5"), []byte(`{port: -1}`))
+		runCLI(t, binary, dir, nil, true, "-healthcheck")
+		writeFile(t, filepath.Join(dir, ".env"), []byte("port=-1\n"))
+		runCLI(t, binary, dir, map[string]string{"port": port}, true, "-healthcheck")
+		writeFile(t, filepath.Join(dir, ".env"), []byte("invalid dotenv"))
+		if out := runCLI(t, binary, dir, nil, false, "-healthcheck"); !strings.Contains(out, ".env:1") {
+			t.Fatalf("invalid dotenv was ignored: %s", out)
 		}
 	})
 	t.Run("invalid_config", func(t *testing.T) {

@@ -21,10 +21,14 @@
 
 ## Docker 快速配置
 
-环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。反向代理由部署环境管理，将本节点 HTTPS 域名转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto` 并覆盖客户端传入的 `X-Forwarded-For`。为快照同步预留足够的读取超时并关闭响应缓冲，使节点在初始化阶段也能被主站访问。
+需要 Linux、Docker Compose 2.24.0 或更高版本，以及与公网域名或 IP 匹配的可信 TLS 证书。反向代理由部署环境管理，将本节点 HTTPS 请求转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto` 并覆盖客户端传入的 `X-Forwarded-For`。为快照同步预留足够的读取超时并关闭响应缓冲，使节点在初始化阶段也能被主站访问。
+
+新节点可按 [README 的交互式部署步骤](../README.MD#方式一交互式部署)核对 CI 产物后运行 `bash docker/setup-mirror.sh`。脚本在部署目录生成 `.env` 并启动 Compose。后续管理该节点时使用 `--env-file .env`，保留配置和 `node-state` 卷。首次注册成功后，邀请 Token 只能与该节点身份配合使用。
+
+### 手动配置
 
 1. 按[生产发布流程](Production-Deployment.md)核对目标提交、检查和 CI 产物。创建本地 `.deploy/` 目录，复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`。默认使用 `ghcr.io/bilibilisponsorblock/server-go:latest`，需要固定版本时可用 `BSB_IMAGE` 指定完整镜像标签或 digest。首次配置和启动命令见 [README](../README.MD#mirror-镜像节点)。
-2. 复制 `config/mirror.json5.example` 为 `.deploy/mirror.config.json5`，将 `BSB_CONFIG_PATH` 指向该文件。模板已启用镜像与 Redis，关闭独立数据库备份。只使用镜像自己的配置和环境文件。
+2. 默认只需 `.deploy/mirror.env`。如需加载 JSON5，按[可选配置文件挂载](../README.MD#可选配置文件挂载)准备文件，并在检查和启动命令中追加 `-f docker/compose.config.yml`。只使用镜像自己的配置和环境文件。
 3. 在 `.deploy/mirror.env` 中配置 `POSTGRES_PASSWORD`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。镜像默认连接 `https://bsb.prts.cc`，接入其他主站时才需指定 `MIRROR_PRIMARY_URL`。Compose 会将数据库与 Redis 地址设置为内部服务名，并将镜像地址与令牌传入应用。Go 默认关闭 PostgreSQL TLS；需要 TLS 时，在实际使用的 `compose.mirror.yml` 中配置数据库证书和应用 CA 挂载，要求见 [Go 服务端说明](Go-Server.md#数据库与镜像)。
 4. 使用已有 CI 产物。以下命令只检查 Compose 配置：
 
