@@ -1,4 +1,4 @@
-ARG NODE_IMAGE=node:22.23.2-bookworm-slim
+ARG NODE_IMAGE=node:26.15.0-bookworm-slim
 
 FROM postgres:18-bookworm AS pg-tools
 

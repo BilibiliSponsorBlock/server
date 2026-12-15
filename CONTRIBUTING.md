@@ -11,7 +11,7 @@
 
 ## 本地开发
 
-- 服务端使用 Go 1.25 或更高版本；TypeScript 仅用于 `web/` 前端，前端构建需要 Node.js 22.12.0 或更高版本。下列命令从仓库根目录运行。
+- 服务端使用 Go 1.25 或更高版本；TypeScript 仅用于 `web/` 前端，前端构建需要 Node.js 26 或更高版本。下列命令从仓库根目录运行。
 - 按 [README](README.MD) 配置本地 `config.json5`、PostgreSQL 和 Redis。不要使用或复制生产数据与凭据。
 - 常用检查：
 

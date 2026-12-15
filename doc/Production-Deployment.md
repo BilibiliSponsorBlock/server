@@ -12,7 +12,7 @@
 - PostgreSQL 18，使用一个 `sponsorTimes` 数据库，分别在 `public` 和 `private` schema 保存数据。应用镜像内的备份工具也使用 PostgreSQL 18。
 - Redis 7.x，用于缓存和限流。
 
-Compose 使用 host 网络，应用连接宿主机上的 PostgreSQL 和 Redis。数据库与 Redis 由部署环境提供，Compose 管理应用容器及 CID 验证缓存卷。Dockerfile 分别使用 Go 编译后端、Node.js 22 构建前端，运行镜像启动 Go 二进制；宿主机无需安装 Node.js。
+Compose 使用 host 网络，应用连接宿主机上的 PostgreSQL 和 Redis。数据库与 Redis 由部署环境提供，Compose 管理应用容器及 CID 验证缓存卷。Dockerfile 分别使用 Go 编译后端、Node.js 26 构建前端，运行镜像启动 Go 二进制；宿主机无需安装 Node.js。
 
 应用镜像和 Compose 应用容器统一使用 `TZ=Asia/Hong_Kong`，镜像的 `/etc/localtime` 与 `/etc/timezone` 使用同一时区。每日导出在香港时间 06:00 执行，周日 CID 刷新在香港时间 05:00 执行。已有 Unix 毫秒时间戳与 UTC ISO 日志不受时区设置影响；导出目录的日期仍按 UTC 生成，因此香港时间 06:00 的目录日期是前一个 UTC 日期。数据库和宿主机定时器使用各自的时区配置。
 

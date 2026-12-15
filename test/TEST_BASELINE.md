@@ -25,7 +25,7 @@ make check-go
 
 The ports above are examples for dedicated test services. `config/ci.json5` supplies annotated defaults; `postgres_user` and `postgres_password` can override its test credentials. Configuration must point to loopback IPs and a `bsb_test_*` database. PostgreSQL credentials need database creation permission. Native fixtures create separate test databases and use Redis DB 9 when needed. The black-box fixture creates a unique `bsb_test_http_*` database and drops it during cleanup. It requires an empty, reserved Redis DB 11, configurable with `BSB_TEST_REDIS_DB`, and cleans up its reserved test data. Use a dedicated Redis instance.
 
-`make check-go` builds the server, verifies Go modules, runs `go vet`, and runs the Go suite with race detection. Black-box HTTP integration requires a real prebuilt `web/dist`, copies it into a temporary working directory, and never invokes npm itself. `make web` installs only `web/` dependencies and builds the frontend; Node.js 22.12.0 or newer is needed for that step. There is no root npm project.
+`make check-go` builds the server, verifies Go modules, runs `go vet`, and runs the Go suite with race detection. Black-box HTTP integration requires a real prebuilt `web/dist`, copies it into a temporary working directory, and never invokes npm itself. `make web` installs only `web/` dependencies and builds the frontend; Node.js 26 or newer is needed for that step. There is no root npm project.
 
 Use Go's `-run` for focused tests, for example:
 

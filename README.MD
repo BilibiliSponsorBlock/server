@@ -8,7 +8,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 # Go 服务端
 
-服务端使用 Go 1.25 或更高版本构建。运行时需要 PostgreSQL，启用缓存、临时 VIP 或 CID 迁移等功能时还需要 Redis。TypeScript 仅用于 `web/` 前端，构建前端需要 Node.js 22.12.0 或更高版本和 npm；后端开发和测试无需安装根目录 npm 依赖。详细配置、数据库 TLS、开发验证与迁移说明见 [Go 服务端说明](doc/Go-Server.md)。
+服务端使用 Go 1.25 或更高版本构建。运行时需要 PostgreSQL，启用缓存、临时 VIP 或 CID 迁移等功能时还需要 Redis。TypeScript 仅用于 `web/` 前端，构建前端需要 Node.js 26 或更高版本和 npm；后端开发和测试无需安装根目录 npm 依赖。详细配置、数据库 TLS、开发验证与迁移说明见 [Go 服务端说明](doc/Go-Server.md)。
 
 1. 在项目根目录准备 `config.json5`，可复制 `config/config.json5.example` 并替换占位值，保留其中的注释。配置支持 JSON5，兼容普通 JSON。`public` 和 `private` 使用同一数据库。Go 默认关闭 PostgreSQL TLS。跨主机连接建议设置 `postgres.sslmode=verify-full` 并核对证书。
 2. 执行 `make build-go` 构建 `dist/bsb`。需要托管网页时执行 `make web`。
