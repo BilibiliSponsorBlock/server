@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { ArrowUpRight, CheckCircle2, CircleAlert, Clock3, RefreshCw, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -77,7 +78,7 @@ function PrimaryOverview({ data }: { data: Status }) {
     <div className="grid gap-3 sm:grid-cols-3">
       {[["videos", "搜索与管理视频片段"], ["users", "管理用户权限"], ["nodes", "查看节点与签发邀请"]].map(([path, label]) =>
         <Button key={path} variant="outline" className="h-12 justify-between" asChild>
-          <a href={`/admin/${path}`}>{label}<ArrowUpRight /></a>
+          <Link to={`/${path}`}>{label}<ArrowUpRight /></Link>
         </Button>)}
     </div>
   </>;

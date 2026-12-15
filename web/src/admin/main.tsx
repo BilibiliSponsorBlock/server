@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { BrowserRouter, Link, useMatch } from "react-router-dom";
 import { ArrowUpRight, Clapperboard, KeyRound, LayoutDashboard, LogOut, Network, ShieldCheck, UsersRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,11 +12,12 @@ import { Sidebar, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/comp
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "./api";
 import { Videos, Users } from "./Content";
-import { Nodes } from "./Nodes";
 import { Overview } from "./Overview";
 import { Feedback, Loading } from "./shared";
 import { ThemeToggle } from "./ThemeToggle";
 import "./admin.css";
+
+const Nodes = lazy(() => import("./Nodes"));
 
 type Session = { authenticated: boolean; setup: boolean; role: "primary" | "mirror" };
 const pages = [
@@ -101,6 +103,8 @@ function Login({ session, refresh }: { session: Session; refresh: () => void }) 
 }
 
 function App() {
+  const section = useMatch("/:section")?.params.section ?? "";
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, [section]);
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const [logoutError, setLogoutError] = useState("");
@@ -126,7 +130,7 @@ function App() {
   if (!session.authenticated) return <Login session={session} refresh={refresh} />;
   const mirror = session.role === "mirror";
   const links = mirror ? pages.slice(0, 2) : pages;
-  const page = links.find(item => item.path === location.pathname.slice(7).replace(/\/$/, "")) ?? pages[0];
+  const page = links.find(item => item.path === section) ?? pages[0];
   const title = mirror && page.path === "videos" ? "视频查询" : page.title;
   async function logout() {
     try { await api("logout", {}); location.replace("/admin/"); }
@@ -140,7 +144,7 @@ function App() {
         <SidebarMenu>
           {links.map(({ path, title, icon: Icon }) => <SidebarMenuItem key={path}>
             <SidebarMenuButton asChild isActive={page.path === path}>
-              <a href={`/admin/${path}`}><Icon />{mirror && path === "videos" ? "视频查询" : title}</a>
+              <Link to={`/${path}`}><Icon />{mirror && path === "videos" ? "视频查询" : title}</Link>
             </SidebarMenuButton>
           </SidebarMenuItem>)}
         </SidebarMenu>
@@ -159,9 +163,15 @@ function App() {
         </div>
       </header>
       {logoutError && <Feedback kind="error">{logoutError}</Feedback>}
-      {page.path === "videos" ? <Videos mirror={mirror} /> : page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
+      <div key={page.path} className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 motion-safe:ease-out">
+        <Suspense fallback={<Loading>正在加载页面…</Loading>}>
+          {page.path === "videos" ? <Videos mirror={mirror} /> : page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
+        </Suspense>
+      </div>
     </main>
   </div>;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <BrowserRouter basename="/admin/"><App /></BrowserRouter>,
+);

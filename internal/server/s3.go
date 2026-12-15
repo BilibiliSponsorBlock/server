@@ -14,6 +14,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 )
 
+var errBackupCleanup = errors.New("S3 backup uploaded but local archive cleanup failed")
+
 // Keep the bucket in the path so the SDK uses the exact configured origin.
 // The ZIP password stays local and only the encrypted ZIP is uploaded.
 // Remove the staging archive only after S3 confirms the upload succeeded.
@@ -33,7 +35,7 @@ func (c S3Config) uploadBackup(ctx context.Context, archive string) error {
 		return err
 	}
 	if err := os.Remove(archive); err != nil {
-		return fmt.Errorf("S3 backup uploaded but local archive cleanup failed: %w", err)
+		return fmt.Errorf("%w: %w", errBackupCleanup, err)
 	}
 	return nil
 }

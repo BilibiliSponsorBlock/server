@@ -121,6 +121,7 @@ type mirrorService struct {
 	ready, syncing, backingUp                    atomic.Bool
 	downloaded, downloadSize                     atomic.Int64
 	mu                                           sync.Mutex
+	backupJob                                    backupJob
 	phase, lastError, lastSuccess, cursor, water string
 	client                                       *http.Client
 	syncNow, publishNow                          chan struct{}

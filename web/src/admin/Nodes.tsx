@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ConfirmDialog, Feedback, Loading, Pager, StatusBadge, type Confirmation } from "./shared";
 import { api } from "./api";
+import { MirrorBackups } from "./MirrorBackups";
 
 type MirrorNode = {
   id: string;
@@ -72,7 +73,7 @@ function NodeStatus({ node }: { node: MirrorNode }) {
   </div>;
 }
 
-export function Nodes() {
+export default function Nodes() {
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [name, setName] = useState("");
   const [search, setSearch] = useState("");
@@ -148,6 +149,7 @@ export function Nodes() {
   const pages = data ? Math.max(1, Math.ceil(data.total / data.limit)) : 1;
   return <div className="space-y-4">
     <ConfirmDialog request={confirmation} close={() => setConfirmation(null)} />
+    <MirrorBackups />
     <Card>
       <CardHeader>
         <CardTitle>签发镜像邀请</CardTitle>

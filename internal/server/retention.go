@@ -16,7 +16,12 @@ const managedPrefix = "go.snapshot."
 // Only track complete artifacts created by this node. Never discover removal
 // candidates by scanning backup directories or by their modification times.
 func (m *mirrorService) recordSnapshot(ctx context.Context, db executor, snap manifest, dumpHash string) {
-	store(ctx, db, managedPrefix+snap.ID, M{"id": snap.ID, "owner": m.node.ID, "created": snap.CreatedAt,
+	s3 := "disabled"
+	if m.s.C.DumpDatabase.Enabled {
+		// An interrupted upload must not be reported as successful after restart.
+		s3 = "unknown"
+	}
+	store(ctx, db, managedPrefix+snap.ID, M{"id": snap.ID, "owner": m.node.ID, "created": snap.CreatedAt, "cursor": snap.Cursor, "s3": s3,
 		"internal.dump": dumpHash, "manifest.json": sha(string(encode(snap))), "business.sql.gz": snap.SHA})
 }
 

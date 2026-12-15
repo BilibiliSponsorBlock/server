@@ -161,6 +161,10 @@ func (q *request) adminAPI() result {
 		return q.adminUser()
 	case "POST segment":
 		return q.adminSegment()
+	case "GET backups":
+		return q.adminBackups()
+	case "POST backup":
+		return q.adminBackup()
 	case "GET nodes":
 		return q.adminNodes()
 	case "POST node":

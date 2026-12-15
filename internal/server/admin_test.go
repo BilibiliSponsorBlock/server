@@ -207,10 +207,10 @@ func TestAdminMirror(t *testing.T) {
 	}
 	m.ready.Store(true)
 	adminCall(t, control, "videos", nil, cookie, 200)
-	for _, path := range []string{"users", "nodes"} {
+	for _, path := range []string{"users", "nodes", "backups"} {
 		adminCall(t, control, path, nil, cookie, 403)
 	}
-	for _, path := range []string{"user", "node", "segment"} {
+	for _, path := range []string{"user", "node", "segment", "backup"} {
 		adminCall(t, control, path, M{}, cookie, 403)
 	}
 	primary.C.AdminUserID = digest

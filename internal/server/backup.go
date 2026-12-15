@@ -157,15 +157,45 @@ func ManualBackup(c Config) error {
 	return m.backup(ctx)
 }
 
-// Run scheduled and truncate-triggered backups outside the publication loop.
-// The database advisory lock serializes only the actual snapshot operation.
-func (m *mirrorService) scheduleBackup() {
+type backupJob struct {
+	State      string `json:"state"`
+	Started    string `json:"started,omitempty"`
+	Finished   string `json:"finished,omitempty"`
+	SnapshotID string `json:"snapshotID,omitempty"`
+}
+
+func (m *mirrorService) scheduleBackup() { m.startBackup(false) }
+
+// The job belongs to the server, not the HTTP request that started it.
+// Scheduled, startup, truncate and admin requests all share this gate.
+func (m *mirrorService) startBackup(manual bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if !m.backingUp.CompareAndSwap(false, true) {
-		return
+		return false
 	}
+	m.backupJob = backupJob{State: "running", Started: iso(time.Now().UnixMilli())}
 	m.s.run(func() {
 		defer m.backingUp.Store(false)
-		if err := m.backup(m.s.ctx); err != nil {
+		err := m.backup(m.s.ctx)
+		m.mu.Lock()
+		switch {
+		case err == nil:
+			m.backupJob.State = "done"
+		case errors.Is(err, errBackupCleanup):
+			m.backupJob.State = "cleanupFailed"
+		case m.backupJob.SnapshotID != "":
+			m.backupJob.State = "partial"
+		default:
+			m.backupJob.State = "failed"
+		}
+		m.backupJob.Finished = iso(time.Now().UnixMilli())
+		m.mu.Unlock()
+		if err != nil {
+			if manual {
+				slog.Error("admin backup failed", "error", err)
+				return
+			}
 			m.failed(err)
 			select {
 			case <-m.s.ctx.Done():
@@ -173,10 +203,11 @@ func (m *mirrorService) scheduleBackup() {
 			}
 		}
 	})
+	return true
 }
 
 func (m *mirrorService) backup(ctx context.Context) error {
-	var archive, archiveDir string
+	var archive, archiveDir, snapshotID string
 	err := guard(func() error {
 		d := m.s.C.DumpDatabase
 		c := m.s.C.Mirror
@@ -233,9 +264,22 @@ func (m *mirrorService) backup(ctx context.Context) error {
 			target := filepath.Join(root, snap.ID)
 			must(os.Rename(dir, target))
 			file = filepath.Join(target, "internal.dump")
-			store(ctx, conn, "snapshot", snap)
-			store(ctx, conn, "requiresSnapshot", false)
-			m.recordSnapshot(ctx, conn, snap, hex.EncodeToString(dumpHash.Sum(nil)))
+			publish, e := conn.BeginTx(ctx, nil)
+			must(e)
+			defer publish.Rollback()
+			store(ctx, publish, "snapshot", snap)
+			store(ctx, publish, "requiresSnapshot", false)
+			m.recordSnapshot(ctx, publish, snap, hex.EncodeToString(dumpHash.Sum(nil)))
+			must(publish.Commit())
+			snapshotID = snap.ID
+			if m.backingUp.Load() {
+				m.mu.Lock()
+				m.backupJob.SnapshotID = snap.ID
+				if d.Enabled {
+					m.backupJob.State = "uploading"
+				}
+				m.mu.Unlock()
+			}
 			if err := m.pruneSnapshots(ctx, conn, time.Now()); err != nil {
 				slog.Warn("snapshot retention skipped", "error", err)
 			}
@@ -261,6 +305,18 @@ func (m *mirrorService) backup(ctx context.Context) error {
 		}
 		return nil
 	})
+	// The upload runs outside both advisory locks. Update only this snapshot's
+	// private retention record, even if a newer snapshot has since been published.
+	uploadState := "failed"
+	if snapshotID != "" && m.s.C.DumpDatabase.Enabled {
+		defer func() {
+			_, e := m.s.db.ExecContext(ctx, `UPDATE private.mirror_state SET value=jsonb_set(value,'{s3}',to_jsonb($1::text))
+				WHERE key=$2 AND value->>'owner'=$3`, uploadState, managedPrefix+snapshotID, m.node.ID)
+			if e != nil {
+				slog.Warn("cannot record snapshot upload result", "id", snapshotID, "error", e)
+			}
+		}()
+	}
 	if err != nil {
 		if archiveDir != "" {
 			err = errors.Join(err, os.RemoveAll(archiveDir))
@@ -270,12 +326,18 @@ func (m *mirrorService) backup(ctx context.Context) error {
 	if archive == "" {
 		return nil
 	}
-	// No PostgreSQL advisory lock is held while encrypting and uploading.
-	// Only the separate temporary archive is removed; mirror snapshots stay intact.
-	if err := m.s.C.DumpDatabase.S3Upload.uploadBackup(ctx, archive); err != nil {
+	err = m.s.C.DumpDatabase.S3Upload.uploadBackup(ctx, archive)
+	if err != nil && !errors.Is(err, errBackupCleanup) {
 		return fmt.Errorf("%w; local backup path: %s", err, archive)
 	}
-	return os.RemoveAll(archiveDir)
+	uploadState = "uploaded"
+	if err != nil {
+		return err
+	}
+	if err := os.RemoveAll(archiveDir); err != nil {
+		return fmt.Errorf("%w: %w", errBackupCleanup, err)
+	}
+	return nil
 }
 func (s *Server) background() error {
 	c := s.C

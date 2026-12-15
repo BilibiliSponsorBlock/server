@@ -31,7 +31,7 @@
 }
 
 @layer base {
-  :root { color-scheme: light; }
+  :root { color-scheme: light; scrollbar-gutter: stable; }
   :root.dark {
     color-scheme: dark;
     --color-page: var(--color-zinc-950);
