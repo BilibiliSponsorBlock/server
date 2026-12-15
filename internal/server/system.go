@@ -260,9 +260,6 @@ func (s *Server) start() error {
 	if s.C.Mode == "init-db-and-exit" {
 		return nil
 	}
-	if err := s.startUserCounter(); err != nil {
-		return err
-	}
 	if e := s.mirror.init(); e != nil {
 		return fmt.Errorf("mirror initialization: %w", e)
 	}

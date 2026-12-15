@@ -74,7 +74,6 @@ func uuid() string {
 type Server struct {
 	selectingReputation     atomic.Bool
 	reputationRetryAt       atomic.Int64
-	samples                 chan string
 	telemetry               telemetry
 	apiMu, diskMu           sync.Mutex
 	nextAPI                 time.Time
@@ -391,7 +390,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		q.write(problem(503, "Mirror is initializing"))
 		return
 	}
-	s.sampleUser(ip)
 	q.write(q.dispatch())
 }
 func (s *Server) web(w http.ResponseWriter, r *http.Request) {

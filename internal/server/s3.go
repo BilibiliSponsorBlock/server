@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -15,9 +16,10 @@ import (
 
 // Keep the bucket in the path so the SDK uses the exact configured origin.
 // The ZIP password stays local and only the encrypted ZIP is uploaded.
+// Remove the staging archive only after S3 confirms the upload succeeded.
 func (c S3Config) uploadBackup(ctx context.Context, archive string) error {
 	if !c.Enabled {
-		return nil
+		return errors.New("S3 backup upload is disabled")
 	}
 	if err := c.validate(); err != nil {
 		return err
@@ -27,7 +29,13 @@ func (c S3Config) uploadBackup(ctx context.Context, archive string) error {
 		return err
 	}
 	defer transport.CloseIdleConnections()
-	return c.uploadEncrypted(ctx, archive, transport)
+	if err := c.uploadEncrypted(ctx, archive, transport); err != nil {
+		return err
+	}
+	if err := os.Remove(archive); err != nil {
+		return fmt.Errorf("S3 backup uploaded but local archive cleanup failed: %w", err)
+	}
+	return nil
 }
 
 func (c S3Config) uploadEncrypted(ctx context.Context, archive string, transport *http.Client) error {

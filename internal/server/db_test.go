@@ -32,7 +32,6 @@ func testConfig(t *testing.T) Config {
 	c.Mode = "test"
 	c.Mirror.Enabled = false
 	c.RedisRateLimit = false
-	c.UserCounterURL = ""
 	return c
 }
 func TestSchema(t *testing.T) {

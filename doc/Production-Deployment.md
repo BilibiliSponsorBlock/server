@@ -14,7 +14,7 @@
 
 Compose 使用 host 网络，应用连接宿主机上的 PostgreSQL 和 Redis。数据库与 Redis 由部署环境提供，Compose 管理应用容器及 CID 验证缓存卷。Dockerfile 分别使用 Go 编译后端、Node.js 26 构建前端，运行镜像启动 Go 二进制；宿主机无需安装 Node.js。
 
-应用镜像和 Compose 应用容器统一使用 `TZ=Asia/Hong_Kong`，镜像的 `/etc/localtime` 与 `/etc/timezone` 使用同一时区。每日导出在香港时间 06:00 执行，周日 CID 刷新在香港时间 05:00 执行。已有 Unix 毫秒时间戳与 UTC ISO 日志不受时区设置影响；导出目录的日期仍按 UTC 生成，因此香港时间 06:00 的目录日期是前一个 UTC 日期。数据库和宿主机定时器使用各自的时区配置。
+应用镜像和 Compose 应用容器统一使用 `TZ=Asia/Hong_Kong`，镜像的 `/etc/localtime` 与 `/etc/timezone` 使用同一时区。每日导出在香港时间 06:00 执行，周日 CID 刷新在香港时间 05:00 执行。已有 Unix 毫秒时间戳与 UTC ISO 日志不受时区设置影响；备份文件名的日期仍按 UTC 生成，因此香港时间 06:00 的备份使用前一个 UTC 日期。数据库和宿主机定时器使用各自的时区配置。
 
 数据库账号需要连接应用数据库并访问两个 schema，并具有建表、读写和执行结构升级的权限。`createDatabaseIfNotExist` 开启时还会连接 `postgres` 维护库；如需由应用创建数据库，账号须有 `CREATEDB` 权限。数据库可预先创建，示例如下：
 
@@ -49,7 +49,7 @@ openssl rand -hex 32
 | `globalSalt` | 使用生成的随机值；部署更新时保持不变 |
 | `adminUserID` | 管理员的哈希用户 ID；未配置时将占位值改为空字符串 |
 | `crons.enabled` | 主站业务定时任务设为 `true` |
-| `dumpDatabase.enabled` | 未配置自动备份时设为 `false`；通用示例默认开启，需按实际部署调整 |
+| `dumpDatabase.enabled` | 默认关闭；启用时必须同时启用并配置 `dumpDatabase.s3Upload`，上传成功后清理本地临时归档 |
 | `mirror` | 无镜像节点时保留 `enabled=false`；需要镜像时再配置地址、鉴权和备份策略 |
 
 主站和镜像节点共用[通用配置示例](../config/config.json5.example)，复制后按上表调整角色和依赖。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。Compose 默认挂载根目录的 `config.json5`；已有文件仍名为 `config.json` 时，可显式设置 `BSB_CONFIG_PATH=./config.json`，容器内统一挂载为 `config.json5`。
@@ -134,7 +134,7 @@ services:
     pull_policy: never
 ```
 
-复用当前部署的 project、环境文件和全部 Compose 文件，再追加本次 override。先执行 `config --quiet`，然后执行 `up -d --no-build --no-deps server`。保持现有 `EXPORT_PATH` 和挂载，不为更新版本切换到空导出目录。使用 host 网络的应用可通过回环地址连接主站 Mihomo。
+复用当前部署的 project、环境文件和全部 Compose 文件，再追加本次 override。先执行 `config --quiet`，然后执行 `up -d --no-build --no-deps server`。保留镜像节点状态和快照的持久卷挂载；普通 S3 备份使用容器临时目录暂存，上传成功后清理，失败时保留并报告路径。使用 host 网络的应用可通过回环地址连接主站 Mihomo。
 
 部署机器若无法直接拉取产物，可原样传输已核验的 CI 镜像；导入后再比较内容 ID、全部 RootFS 层和 OCI revision。传输不能用重新构建替代。CI 尚未成功或产物不可用时，不进入应用切换。
 
@@ -148,7 +148,7 @@ curl --fail http://127.0.0.1:9876/api/capabilities
 
 同时核对实际运行版本、重启计数和关键接口。主站保持可写；CID 迁移需验证 VIP 鉴权、真实上游请求及状态查询。失败时恢复旧配置和旧 CI 产物，不回退已产生的业务数据。
 
-旧版 `scripts/deploy-production.sh` 会自行构建镜像，不能直接用于上述生产发布。服务器上的配置、产物核验、切换及回滚记录保存在受限的 `.deploy/` 或内部发布目录，公开提交只保留通用说明。完整流程见 [服务迁移与升级](#服务迁移与升级流程)。
+服务器上的配置、产物核验、切换及回滚记录保存在受限的 `.deploy/` 或内部发布目录，公开提交只保留通用说明。完整流程见 [服务迁移与升级](#服务迁移与升级流程)。
 
 反向代理由部署环境管理：为实际域名配置 HTTPS 证书，将网页和 `/api/` 请求转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto`，并使用可信的客户端地址覆盖 `X-Forwarded-For`。CID 校验可能持续 60 秒，API 的读取超时应至少设为 90 秒；使用 CDN 时另行配置可信来源与真实 IP 规则。
 
@@ -157,11 +157,13 @@ CID 验证的预览特征和临时判定存入独立的 `cid-verification-cache`
 ## 查看运行状态
 
 ```sh
-LOG_WINDOW=24h sh scripts/check-production.sh
-docker logs --tail 100 bsb-server
+docker inspect bsb-server --format 'status={{.State.Status}} health={{.State.Health.Status}} restarts={{.RestartCount}}'
+curl --fail http://127.0.0.1:9876/api/ready
+curl --fail http://127.0.0.1:9876/api/status
+docker logs --since 24h --tail 100 bsb-server
 ```
 
-检查脚本输出容器状态、部署版本、数据库和 Redis 响应时间及日志摘要。应用日志写入标准输出，由 Docker 保留最多 5 个日志文件，每个文件上限为 50 MB。
+通过容器状态、就绪检查和状态接口核对服务是否正常，并结合日志排查问题。应用日志写入标准输出，由 Docker 保留最多 5 个日志文件，每个文件上限为 50 MB。
 
 ## 服务迁移与升级流程
 

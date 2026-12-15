@@ -13,29 +13,28 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestTrustedServiceConfig(t *testing.T) {
-	for _, v := range []string{"https://s3.us-west-2.amazonaws.com", "https://account.r2.cloudflarestorage.com", "https://counter.example.org:9443/base/", "http://127.0.0.1:9000"} {
+	for _, v := range []string{"https://s3.us-west-2.amazonaws.com", "https://account.r2.cloudflarestorage.com", "https://storage.example.org:9443/base/", "http://127.0.0.1:9000"} {
 		if !validServiceURL(v) {
 			t.Fatalf("valid service rejected: %q", v)
 		}
 	}
-	for _, v := range []string{"http://counter.example.org", "https://user@example.org", "https://example.org?token=abc", "https://example.org:0", "https://example.org:65536", "https://example.org#fragment", "https://example.org/a/%2e%2e/", "//example.org", "https://"} {
+	for _, v := range []string{"http://storage.example.org", "https://user@example.org", "https://example.org?token=abc", "https://example.org:0", "https://example.org:65536", "https://example.org#fragment", "https://example.org/a/%2e%2e/", "//example.org", "https://"} {
 		if validServiceURL(v) {
 			t.Fatalf("invalid service accepted: %q", v)
 		}
 	}
-	file := filepath.Join(t.TempDir(), "settings.json")
-	cfg := M{"globalSalt": uuid(), "userCounterURL": "https://counter.example.org/base", "dumpDatabase": M{"enabled": true, "s3Upload": M{"enabled": true, "endpoint": "https://s3.us-west-2.amazonaws.com", "bucket": "test-bucket", "path": "daily", "region": "us-west-2", "accessKeyId": "fixture", "secretAccessKey": uuid(), "zipPassword": uuid()}}}
+	file := filepath.Join(t.TempDir(), "settings.json5")
+	cfg := M{"dumpDatabase": M{"enabled": true, "s3Upload": M{"enabled": true, "endpoint": "https://s3.us-west-2.amazonaws.com", "bucket": "test-bucket", "path": "daily", "region": "us-west-2", "accessKeyId": "fixture", "secretAccessKey": uuid(), "zipPassword": uuid()}}}
 	if err := os.WriteFile(file, encode(cfg), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(file); err != nil {
 		t.Fatal(err)
 	}
-	for key, val := range map[string]string{"userCounterURL": "https://other.example.org", "dumpDatabase_s3Upload_endpoint": "https://other.example.org", "dumpDatabase_s3Upload_bucket": "another-bucket", "dumpDatabase_s3Upload_path": "other"} {
+	for key, val := range map[string]string{"dumpDatabase_s3Upload_endpoint": "https://other.example.org", "dumpDatabase_s3Upload_bucket": "another-bucket", "dumpDatabase_s3Upload_path": "other"} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, val)
 			if _, err := Load(file); err == nil {
@@ -66,14 +65,12 @@ func testTLSClient(t *testing.T, server *httptest.Server, endpoint string) *http
 
 func TestHTTPSIntegrations(t *testing.T) {
 	const endpoint = "https://example.com:9443"
-	const testIP = "192.0.2.18"
-	salt, password := uuid(), uuid()
+	password := uuid()
 	archive := filepath.Join(t.TempDir(), "database-test.dump")
 	source := bytes.Repeat([]byte("synthetic data"), 24000)
 	if err := os.WriteFile(archive, source, 0600); err != nil {
 		t.Fatal(err)
 	}
-	received := make(chan string, 1)
 	var puts, unexpected atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || r.Host != "example.com:9443" {
@@ -94,11 +91,6 @@ func TestHTTPSIntegrations(t *testing.T) {
 			if err != nil || !bytes.Equal(plain, source) {
 				t.Error("encrypted ZIP mismatch", err)
 			}
-		case "/counter/api/v1/addIP":
-			if r.Method != "POST" || r.ContentLength != 0 || r.Header.Get("Authorization") != "" || r.Header.Get("X-Forwarded-For") != "" {
-				t.Error("unexpected counter request")
-			}
-			received <- r.URL.RawQuery
 		case "/redirect":
 			http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
 		default:
@@ -114,19 +106,6 @@ func TestHTTPSIntegrations(t *testing.T) {
 	}
 	if err := cfg.uploadEncrypted(t.Context(), archive, client); err != nil {
 		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	s := &Server{ctx: ctx, samples: make(chan string, 1), C: Config{UserCounterURL: endpoint + "/counter", UserCounterRatio: 1, GlobalSalt: salt}}
-	s.run(func() { s.runUserCounter(client) })
-	defer func() { cancel(); s.wg.Wait() }()
-	s.sampleUser(testIP)
-	select {
-	case query := <-received:
-		if query != "hashedIP="+sha(testIP+salt) {
-			t.Fatal("wrong counter digest")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("missing counter request")
 	}
 	res, err := client.Get(endpoint + "/redirect")
 	if err != nil {

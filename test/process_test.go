@@ -288,7 +288,7 @@ func newFixture(t *testing.T) *fixture {
 		"postgresPrivateMax": 3, "postgresReadOnly": object{"enabled": false},
 		"redis":     object{"enabled": true, "socket": object{"host": c.Redis.Socket.Host, "port": c.Redis.Socket.Port}, "username": c.Redis.Username, "password": c.Redis.Password, "database": redisDB, "clientCacheSize": 0},
 		"redisRead": object{"enabled": false}, "redisRateLimit": false,
-		"userCounterURL": "", "bilibiliApiURL": upstream.URL, "bilibiliFallbackApiURL": "",
+		"bilibiliApiURL": upstream.URL, "bilibiliFallbackApiURL": "",
 		"hoursAfterWarningExpires": 24, "maxNumberOfActiveWarnings": 1,
 		"mirror":     object{"enabled": false, "stateDirectory": filepath.Join(f.dir, "mirror"), "backupDirectory": filepath.Join(f.dir, "backups")},
 		"statistics": object{"rollupEnabled": false}, "contributionStats": object{"enabled": false},

@@ -72,8 +72,6 @@
       "message": "OK"
     }
   },
-  "userCounterURL": null,
-  "userCounterRatio": 10,
   "maxRewardTimePerSegmentInSeconds": 600,
   "poiMinimumStartTime": 2,
   "postgres": {
@@ -114,7 +112,6 @@
   "dumpDatabase": {
     "enabled": false,
     "schedule": "0 6 * * *",
-    "appExportPath": "./docker/database-export",
     "s3Upload": {
       "enabled": false,
       "region": "",

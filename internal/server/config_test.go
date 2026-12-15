@@ -17,14 +17,14 @@ func TestConfigurationJSON5(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
 	}{
-		{"config.json", `{"mode":"development","port":9876,"globalSalt":"test // salt /* literal */","postgres":{"max":4},"userCounterURL":"https://counter.example.org/base","categories":{"sponsor":{"enabled":false},"custom":{"actions":["full"]}}}`},
+		{"config.json", `{"mode":"development","port":9876,"globalSalt":"test // salt /* literal */","postgres":{"max":4},"bilibiliApiURL":"https://api.example.org/base","categories":{"sponsor":{"enabled":false},"custom":{"actions":["full"]}}}`},
 		{"config.json5", `// 配置注释不应改变字符串里的 URL 或注释符号。
 		{
 			mode: 'development',
 			port: 0x2694,
 			globalSalt: 'test // salt /* literal */',
 			postgres: { max: +4, },
-			userCounterURL: 'https://counter.example.org/base',
+			bilibiliApiURL: 'https://api.example.org/base',
 			/* 分类与默认值合并，未设置的分类仍保留。 */
 			categories: {
 				sponsor: { enabled: false, },
@@ -49,11 +49,6 @@ func TestConfigurationJSON5(t *testing.T) {
 			} else if !reflect.DeepEqual(got, first) {
 				t.Fatal("JSON5 and JSON produced different configurations")
 			}
-			// Destination safeguards must still compare the file with the effective configuration.
-			t.Setenv("userCounterURL", "https://other.example.org")
-			if _, err := Load(path); err == nil {
-				t.Fatal("accepted a destination replacement from the environment")
-			}
 		})
 	}
 }
@@ -70,6 +65,7 @@ func TestConfigurationJSON5RejectsInvalidInput(t *testing.T) {
 		`{port: (() => 9876)()}`,
 		`{ /* unterminated comment`,
 		`{categories: {sponsor: {unknown: true}}}`,
+		`{dumpDatabase: {enabled: true, s3Upload: {enabled: false}}}`,
 		`[]`,
 		`null`,
 	} {

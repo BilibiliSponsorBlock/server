@@ -7,6 +7,4 @@ if [ ! -f config.json5 ] && [ ! -f config.json ]; then
     exit 1
 fi
 
-mkdir -p "${dumpDatabase_appExportPath:-/usr/src/export}"
-
 exec bsb

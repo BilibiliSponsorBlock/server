@@ -72,9 +72,9 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 ## 快照与增量实现
 
-主站启用镜像时使用 `mirror.backupSchedule` 统一调度，自动备份和镜像初始化共用一次完整 `pg_dump`。同时开启 `dumpDatabase.enabled` 时，将这份 `internal.dump` 保留为带 UTC 日期的归档。Go 可将完整日期归档打包成加密 ZIP，再上传到 `config.json5` 指定的受信任 HTTPS S3 兼容存储。`mirror.cleanupManagedBackups=true` 时按照 `mirror.backupDays` 清理已登记的镜像快照，跳过当前快照、未登记的历史目录和校验失败的目录。日期归档不参与清理。
+主站启用镜像时使用 `mirror.backupSchedule` 统一调度，自动备份和镜像初始化共用一次完整 `pg_dump`。同时开启 `dumpDatabase.enabled` 和 `dumpDatabase.s3Upload.enabled` 时，从这份 `internal.dump` 创建带 UTC 日期的临时归档，加密为 ZIP 后上传到 `config.json5` 指定的受信任 HTTPS S3 兼容存储。上传成功后删除临时归档和 ZIP；上传失败时保留完整归档，并在错误中报告路径。镜像使用的 `internal.dump`、`business.sql.gz` 和清单仍保留在镜像快照目录。`mirror.cleanupManagedBackups=true` 时按照 `mirror.backupDays` 清理已登记的镜像快照，跳过当前快照、未登记的历史目录和校验失败的目录。远端 S3 归档不参与清理。
 
-`mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到计划时间，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建也走同一导出入口。旧 CSV/ZIP 导出及独立定时器已经删除。关闭镜像且开启 `dumpDatabase.enabled`、`crons.enabled` 时，只按 `dumpDatabase.schedule` 生成完整备份。
+`mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到计划时间，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建也走同一导出入口。旧 CSV/ZIP 导出及独立定时器已经删除。关闭镜像且开启 `dumpDatabase.enabled`、`dumpDatabase.s3Upload.enabled`、`crons.enabled` 时，按 `dumpDatabase.schedule` 生成完整备份并上传 S3。
 
 没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像快照；若仍启用独立备份，则保留相应 PostgreSQL 工具检查和定时备份。普通业务读写继续工作。旧业务数据、回执及队列保留。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
 

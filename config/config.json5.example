@@ -52,10 +52,6 @@
         cacheMaxEntries: 4096, // 最多缓存的条目数。
     },
 
-    // 可选的受信任 HTTPS PrivacyUserCount 服务地址；null 表示不启用上报。
-    // 启用时需在配置文件中明确指定目标，不能仅通过环境变量替换目标地址。
-    userCounterURL: null,
-    userCounterRatio: 10, // 使用量抽样比例：平均每 10 次抽取 1 次。
     categories: {}, // 按分类覆盖默认字段，例如 sponsor: { enabled: false }。
     maxNumberOfActiveWarnings: 3, // 有效警告达到此数量时禁止提交。
     hoursAfterWarningExpires: 24, // 警告的有效时间，单位为小时。
@@ -97,14 +93,13 @@
     mirror: {
         enabled: false,
         cleanupManagedBackups: false, // 是否清理系统登记的旧镜像快照。
-        backupDays: 7, // 开启快照清理后的保留天数，不影响独立日期归档。
+        backupDays: 7, // 开启快照清理后的保留天数，仅适用于 mirror 快照。
     },
     dumpDatabase: {
-        enabled: true, // 独立自动备份，或保留主站镜像快照的日期归档。
+        enabled: false, // 启用 S3 备份；需同时启用并配置下方 s3Upload。
         schedule: '0 6 * * *', // 独立备份每天 06:00 执行；镜像主站使用 mirror.backupSchedule。
-        appExportPath: './docker/database-export', // 完整私有备份目录，不可通过网页公开。
         s3Upload: {
-            enabled: false, // 可选：加密后上传日期归档，不会自动删除远端归档。
+            enabled: false, // 上传成功后删除本地临时备份；失败时保留，mirror 快照不受影响。
             endpoint: 'https://s3.us-east-1.amazonaws.com', // 受信任的 S3 HTTPS 端点，不含桶名。
             bucket: 'your-bucket-name',
             zipPassword: '', // 启用上传时必填，使用独立随机生成的 AES ZIP 密码。

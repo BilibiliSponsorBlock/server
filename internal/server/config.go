@@ -53,21 +53,21 @@ type MirrorConfig struct {
 	IntervalMs, BackupDays, LogDays, RequestMaxBytes, QueueMaxBytes                     int
 }
 type Config struct {
-	PostgresPrivateMax                                                                                                                           int
-	RedisRead                                                                                                                                    RedisConfig
-	Otel                                                                                                                                         telemetryConfig
-	YoutubeDataAPIKey                                                                                                                            string
-	Mode, GlobalSalt, AdminUserID, SchemaFolder, BilibiliAPIURL, BilibiliFallbackAPIURL, UserCounterURL                                          string
-	Port, MinUserIDLength, MaximumPrefix, MaxNumberOfActiveWarnings, HoursAfterWarningExpires, MaxConnections, MaxResponseTime, UserCounterRatio int
-	MaxRewardTimePerSegmentInSeconds, PoiMinimumStartTime                                                                                        float64
-	CreateDatabaseIfNotExist, RedisRateLimit                                                                                                     bool
-	Postgres, PostgresReadOnly                                                                                                                   Database
-	Redis                                                                                                                                        RedisConfig
-	RateLimit                                                                                                                                    struct{ Vote, View Limit }
-	Categories                                                                                                                                   map[string]Category
-	CategoryList                                                                                                                                 []string
-	CategorySupport                                                                                                                              map[string][]string
-	ContributionStats                                                                                                                            struct {
+	PostgresPrivateMax                                                                                                         int
+	RedisRead                                                                                                                  RedisConfig
+	Otel                                                                                                                       telemetryConfig
+	YoutubeDataAPIKey                                                                                                          string
+	Mode, GlobalSalt, AdminUserID, SchemaFolder, BilibiliAPIURL, BilibiliFallbackAPIURL                                        string
+	Port, MinUserIDLength, MaximumPrefix, MaxNumberOfActiveWarnings, HoursAfterWarningExpires, MaxConnections, MaxResponseTime int
+	MaxRewardTimePerSegmentInSeconds, PoiMinimumStartTime                                                                      float64
+	CreateDatabaseIfNotExist, RedisRateLimit                                                                                   bool
+	Postgres, PostgresReadOnly                                                                                                 Database
+	Redis                                                                                                                      RedisConfig
+	RateLimit                                                                                                                  struct{ Vote, View Limit }
+	Categories                                                                                                                 map[string]Category
+	CategoryList                                                                                                               []string
+	CategorySupport                                                                                                            map[string][]string
+	ContributionStats                                                                                                          struct {
 		Enabled             bool
 		CollectionStartedAt string
 	}
@@ -83,9 +83,9 @@ type Config struct {
 		CacheMaxBytes, CacheMaxEntries                   int
 	}
 	DumpDatabase struct {
-		Enabled                 bool
-		Schedule, AppExportPath string
-		S3Upload                S3Config
+		Enabled  bool
+		Schedule string
+		S3Upload S3Config
 	}
 }
 
@@ -115,7 +115,7 @@ func overlay(dst, src map[string]any, prefix string) error {
 			}
 			continue
 		}
-		if s, present := os.LookupEnv(prefix + k); present && (s != "" || prefix+k == "userCounterURL") {
+		if s := os.Getenv(prefix + k); s != "" {
 			switch val.(type) {
 			case bool, float64:
 				var v any
@@ -276,10 +276,10 @@ func (c Config) Validate() error {
 			}
 		}
 	}
-	if c.UserCounterURL != "" && !validServiceURL(c.UserCounterURL) {
-		return errors.New("invalid userCounterURL, use HTTPS for external services")
-	}
-	if c.DumpDatabase.Enabled && c.DumpDatabase.S3Upload.Enabled {
+	if c.DumpDatabase.Enabled {
+		if !c.DumpDatabase.S3Upload.Enabled {
+			return errors.New("dumpDatabase.enabled requires dumpDatabase.s3Upload.enabled")
+		}
 		if err := c.DumpDatabase.S3Upload.validate(); err != nil {
 			return err
 		}

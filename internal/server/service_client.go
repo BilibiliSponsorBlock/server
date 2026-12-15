@@ -38,9 +38,6 @@ func validServiceURL(addr string) bool {
 // The file is the trust boundary. Environment overrides may supply credentials
 // or turn off a service, but cannot enable or redirect a remote integration.
 func (c Config) checkServiceDestinations(file Config) error {
-	if c.UserCounterURL != "" && c.UserCounterURL != file.UserCounterURL {
-		return errors.New("set the trusted userCounterURL in the JSON config")
-	}
 	dst, allowed := c.DumpDatabase.S3Upload, file.DumpDatabase.S3Upload
 	if dst.Enabled && (!allowed.Enabled || dst.Endpoint != allowed.Endpoint || dst.Bucket != allowed.Bucket || dst.Path != allowed.Path) {
 		return errors.New("enable S3 and set its trusted endpoint, bucket and path in the JSON config")

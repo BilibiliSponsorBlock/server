@@ -30,10 +30,8 @@ services:
       # Empty environment overrides leave the mounted config.json5 value in effect.
       bilibiliApiURL: ${BILIBILI_API_URL:-}
       bilibiliFallbackApiURL: ${BILIBILI_FALLBACK_API_URL:-}
-      dumpDatabase_appExportPath: /usr/src/export
     volumes:
       - ${BSB_CONFIG_PATH:-./config.json5}:/usr/src/app/config.json5:ro
-      - ${EXPORT_PATH:?set EXPORT_PATH to the host export directory}:/usr/src/export
       - cid-verification-cache:/usr/src/app/databases/cache/cid
       - mirror-node-state:/var/lib/bsb/node
       - mirror-backups:/var/lib/bsb/backups

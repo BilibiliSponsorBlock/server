@@ -7,7 +7,6 @@
     port: 8080, // 被测 HTTP 服务的默认端口；进程测试使用随机端口。
     globalSalt: 'testSalt', // 固定值用于让哈希断言可重复。
     adminUserID: '4bdfdc9cddf2c7d07a8a87b57bf6d25389fb75d1399674ee0e0938a6a60f4c3b',
-    userCounterURL: '', // 测试需要外部接口时使用本地 httptest 服务。
     postgres: {
         enabled: true,
         user: 'ci_db_user',

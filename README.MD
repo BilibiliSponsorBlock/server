@@ -25,7 +25,6 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | `databases/` | 数据库建表与升级 SQL |
 | `docker/` | 应用 Dockerfile、主站和镜像节点 Compose、容器入口脚本及镜像环境变量示例 |
 | `containers/` | 备份、错误页等辅助镜像 |
-| `scripts/` | 运维、数据库备份和 SQL 维护脚本 |
 | `doc/` | 接口、部署和[数据库结构](doc/DatabaseSchema.md) |
 
 # 开发验证

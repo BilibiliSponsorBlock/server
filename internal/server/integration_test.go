@@ -131,39 +131,6 @@ func TestRedisRanking(t *testing.T) {
 	}
 }
 
-func TestSampleUser(t *testing.T) {
-	seen := make(chan string, 4)
-	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen <- r.Method + " " + r.URL.RequestURI()
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(receiver.Close)
-	c := testConfig(t)
-	c.Postgres.DB += "_counter"
-	c.UserCounterURL = receiver.URL + "/counter/"
-	c.UserCounterRatio = 1
-	s, err := New(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	fetch(t, s, "OPTIONS", "/api/status", nil, 204)
-	fetch(t, s, "GET", "/api/status", nil, 200)
-	select {
-	case v := <-seen:
-		if v != "POST /counter/api/v1/addIP?hashedIP="+sha("127.0.0.1"+c.GlobalSalt) {
-			t.Fatal("unexpected counter payload")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("missing sample")
-	}
-	select {
-	case <-seen:
-		t.Fatal("extra sample")
-	case <-time.After(50 * time.Millisecond):
-	}
-}
-
 func TestLargeRankingPages(t *testing.T) {
 	s := fixture(t)
 	q := request{Server: s, ctx: s.ctx, d: s.db, now: time.Now().UnixMilli()}

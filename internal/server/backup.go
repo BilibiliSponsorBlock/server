@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/robfig/cron/v3"
 	"io"
 	"log/slog"
@@ -175,16 +176,16 @@ func (m *mirrorService) scheduleBackup() {
 }
 
 func (m *mirrorService) backup(ctx context.Context) error {
-	var archive string
+	var archive, archiveDir string
 	err := guard(func() error {
 		d := m.s.C.DumpDatabase
 		c := m.s.C.Mirror
-		root := c.BackupDirectory
-		if !c.Enabled {
-			root = d.AppExportPath
-		}
-		if e := os.MkdirAll(root, 0700); e != nil {
-			return e
+		root := ""
+		if c.Enabled {
+			root = c.BackupDirectory
+			if e := os.MkdirAll(root, 0700); e != nil {
+				return e
+			}
 		}
 		dir, e := os.MkdirTemp(root, ".building-")
 		must(e)
@@ -235,13 +236,14 @@ func (m *mirrorService) backup(ctx context.Context) error {
 			must(m.dump(ctx, file, ""))
 		}
 		if d.Enabled {
-			must(os.MkdirAll(d.AppExportPath, 0700))
-			out := filepath.Join(d.AppExportPath, "database-"+time.Now().UTC().Format("2006-01-02T15-04-05.000Z")+"-"+uuid()+".dump")
+			archiveDir, e = os.MkdirTemp("", "bsb-backup-")
+			must(e)
+			out := filepath.Join(archiveDir, "database-"+time.Now().UTC().Format("2006-01-02T15-04-05.000Z")+"-"+uuid()+".dump")
 			if e := os.Link(file, out); e != nil {
 				from, e := os.Open(file)
 				must(e)
 				defer from.Close()
-				to, e := os.CreateTemp(d.AppExportPath, ".export-")
+				to, e := os.CreateTemp(archiveDir, ".export-")
 				must(e)
 				defer os.Remove(to.Name())
 				_, e = io.Copy(to, from)
@@ -252,12 +254,21 @@ func (m *mirrorService) backup(ctx context.Context) error {
 		}
 		return nil
 	})
-	// No PostgreSQL advisory lock is held while encrypting.
-	cfg := m.s.C.DumpDatabase
-	if err == nil && archive != "" && cfg.Enabled && cfg.S3Upload.Enabled {
-		return cfg.S3Upload.uploadBackup(ctx, archive)
+	if err != nil {
+		if archiveDir != "" {
+			err = errors.Join(err, os.RemoveAll(archiveDir))
+		}
+		return err
 	}
-	return err
+	if archive == "" {
+		return nil
+	}
+	// No PostgreSQL advisory lock is held while encrypting and uploading.
+	// Only the separate temporary archive is removed; mirror snapshots stay intact.
+	if err := m.s.C.DumpDatabase.S3Upload.uploadBackup(ctx, archive); err != nil {
+		return fmt.Errorf("%w; local backup path: %s", err, archive)
+	}
+	return os.RemoveAll(archiveDir)
 }
 func (s *Server) background() error {
 	c := s.C

@@ -108,8 +108,7 @@ BSB_GO_SCALE=1 go test -race ./internal/server -run 'TestLargeBackfill|TestRollu
 
 ## 切换前核对
 
-- `dumpDatabase.s3Upload.zipPassword` 指定 AES-256 ZIP 密码。S3 自动上传和 `userCounterURL` 支持配置文件中明确指定的 HTTPS 目标，校验证书并固定协议、主机及端口。禁止重定向，只有本机 `127.0.0.1` 可用 HTTP。环境变量不得改写目标。本地归档保持 PostgreSQL 自定义格式。`mirror.cleanupManagedBackups` 默认关闭，打开后只清理本节点登记且哈希匹配的过期镜像快照。
-- `userCounterURL` 默认关闭。设置为可信计数服务的基础地址，例如 `https://counter.example.org`，并设置非空的 `globalSalt`。服务调用 `POST /api/v1/addIP?hashedIP=…`，按 `1 / userCounterRatio` 抽样，默认 1/10。只发送 SHA-256(IP + globalSalt) 十六进制摘要，队列已满时丢弃样本，发送超时 2 秒。插件使用量上报和每日统计独立运行。
+- `dumpDatabase.enabled` 启用时必须同时启用并配置 `dumpDatabase.s3Upload`，`zipPassword` 指定 AES-256 ZIP 密码。S3 自动上传支持配置文件中明确指定的 HTTPS 目标，校验证书并固定协议、主机及端口。禁止重定向，只有本机 `127.0.0.1` 可用 HTTP。环境变量不得改写目标。完整 PostgreSQL 自定义格式归档在系统临时目录中暂存，上传成功后清理；上传失败时保留归档并报告路径。镜像快照独立保留，`mirror.cleanupManagedBackups` 默认关闭，打开后只清理本节点登记且哈希匹配的过期镜像快照。
 - `postgresPrivateMax` 控制独立私有连接池。跨 schema 事务始终使用同一连接。可通过 `postgresReadOnly` 为公开分段及标签读取配置副本，`weight=1` 时约一半请求读副本。启用 `fallbackOnFail` 后，副本失败时回退主库，30 秒后再试。
 - `redisRead` 通过独立的 `socket.host`、`socket.port`、`database` 和 `weight` 配置缓存读取副本。限流、租约和写入使用主实例。`redis.useCompression` 为业务缓存启用 LZ4 块、Base64 与 `.c` 键后缀。`redis.dragonflyMode` 额外发布和消费 `__redis__:invalidate` 消息。失效协议已在 Redis 上测试，未使用真实 Dragonfly 进程。
 - Go 使用 `go:` 缓存键和状态指标。若需回滚到历史 TypeScript 产物，不能依赖两种实现之间的缓存失效互通；切换前应核对缓存与数据库兼容性。
