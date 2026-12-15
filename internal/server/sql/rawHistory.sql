@@ -6,6 +6,6 @@ FROM private."segment_daily_stats" d LEFT JOIN public."sponsorTimes" s
     AND s."service" = d."service" AND s."actionType" = 'skip'
     AND s."hidden" = 0 AND s."shadowHidden" = 0 AND s."votes" > -2 AND s."timeSubmitted" <= $1
 WHERE d."service" = 'YouTube' AND d."action_type" = 'skip'
-    AND d."stat_date" >= $2 AND d."stat_date" >= $3 AND d."stat_date" <= $4
-    AND d."updated_at" >= $5 AND d."updated_at" <= $6
+    AND d."stat_date" BETWEEN $2 AND $3
+    AND d."updated_at" <= $1
 GROUP BY d."stat_date"

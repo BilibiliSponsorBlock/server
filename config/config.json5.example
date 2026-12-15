@@ -84,10 +84,6 @@
         rollupBatchDelayMs: 500, // 历史初始化批间暂停时间（毫秒）。
         redisLeaderboardEnabled: true,
     },
-    contributionStats: {
-        enabled: false, // 启用贡献与社区统计时，还需填写下面的起始时间。
-        collectionStartedAt: null, // 包含时区的时间，例如 '2026-12-01T00:00:00+08:00'。
-    },
 
     // 镜像同步默认关闭；镜像节点的地址与身份配置参见 doc/Mirror.md。
     mirror: {

@@ -65,7 +65,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 镜像需配置 `mirror.enabled=true`、`primaryURL`、`publicURL` 和 `token`。两个地址应为可验证的公网 HTTPS origin。启动时经签名上报和回源验证，首次恢复白名单快照，再按序回放增量。快照仅解析允许的 COPY 数据，恢复失败时数据库事务回滚。节点恢复前会生成临时保护备份，恢复成功后移除该临时文件。
 
-`internal/server/tables.go` 中的 25 张表包含分段和原有用户、投票、权限等业务信息。`public.sponsorTimes` 仅 `views` 改变时传递增量。`private.segment_daily_stats`、面板及贡献汇总、统计队列和在线使用量回执留在主站。镜像的 `overview`、`leaderboard`、`communityStats`、`contributionStats` 通过主站公开接口获取。接管前须隔离原主站，镜像接管后无法从累计值还原每日历史，相应统计会被禁用。
+`internal/server/tables.go` 中的 25 张表包含分段和原有用户、投票、权限等业务信息。`public.sponsorTimes` 仅 `views` 改变时传递增量。`private.segment_daily_stats`、面板及贡献汇总、统计队列和在线使用量回执留在主站。镜像的 `overview`、`leaderboard`、`communityStats`、`contributionStats` 通过主站公开接口获取。接管前须隔离原主站。接管后统计接口继续开放，但无法从累计值还原缺失的每日历史。
 
 ## 计数与汇总
 
@@ -73,7 +73,11 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 使用量默认先进入内存，每 50 毫秒或满 500 条写入一次，最多等待 20,000 条。队列满时返回 503。有效上报按 UUID 和上海日期合并，累计与每日值同事务提交，提交成功才确认。进程崩溃可能丢失未确认的队列。客户端重新上报会生成新请求，无法跨请求去重。镜像按操作 ID 处理重放，在线回执与计数同事务写入。
 
-生产汇总按 `owners → videos → drain → days → active` 推进。进度与该批数据同事务提交，重启后继续。默认每批扫描 2,000 行，初始队列每批 500 条，批间暂停 500 毫秒，正常增量间隔 30 秒。数据库或主机繁忙时暂停历史初始化。已就绪且统计配置匹配时，继续从独立连接池小批更新，每批先选最多 64 项，再合并这些用户的到期任务。失败后指数退避。查看 `/api/status` 中的 `statistics.rollups` 和 `statistics.views`。汇总未就绪时面板可能返回 503，避免触发全量扫描。启用贡献及社区统计需同时设置 `contributionStats.enabled` 与包含时区的 `collectionStartedAt`。
+生产汇总按 `owners → videos → drain → days → active` 推进。进度与该批数据同事务提交，重启后继续。默认每批扫描 2,000 行，初始队列每批 500 条，批间暂停 500 毫秒，正常增量间隔 30 秒。数据库或主机繁忙时暂停历史初始化。已就绪且统计配置匹配时，继续从独立连接池小批更新，每批先选最多 64 项，再合并这些用户的到期任务。失败后指数退避。查看 `/api/status` 中的 `statistics.rollups` 和 `statistics.views`。汇总未就绪时面板可能返回 503，避免触发全量扫描。
+
+个人贡献和社区统计始终开放，无需配置开关或起始时间。`/api/overview` 返回最近 14 天趋势，`/api/contributionStats` 返回最近 90 天的个人影响。全站某天没有跳过记录时，两者的每日跳过次数和节省时间为 `null`，个人影响标记为 `unavailable`。有记录但该用户无贡献时显示 0。`/api/communityStats` 提供当天的社区统计。
+
+升级时可删除旧的 `contributionStats` 配置及对应环境变量。概览响应不再包含 `collection`，贡献和社区统计不再返回采集起始时间。生产环境启用汇总时，升级后会重新汇总已有数据。
 
 ## 隔离测试
 

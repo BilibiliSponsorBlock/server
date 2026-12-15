@@ -290,8 +290,8 @@ func newFixture(t *testing.T) *fixture {
 		"redisRead": object{"enabled": false}, "redisRateLimit": false,
 		"bilibiliApiURL": upstream.URL, "bilibiliFallbackApiURL": "",
 		"hoursAfterWarningExpires": 24, "maxNumberOfActiveWarnings": 1,
-		"mirror":     object{"enabled": false, "stateDirectory": filepath.Join(f.dir, "mirror"), "backupDirectory": filepath.Join(f.dir, "backups")},
-		"statistics": object{"rollupEnabled": false}, "contributionStats": object{"enabled": false},
+		"mirror":         object{"enabled": false, "stateDirectory": filepath.Join(f.dir, "mirror"), "backupDirectory": filepath.Join(f.dir, "backups")},
+		"statistics":     object{"rollupEnabled": false},
 		"cidReplacement": object{"enabled": false, "cacheDirectory": filepath.Join(f.dir, "cid-cache")},
 		"ota":            object{"enabled": false}, "crons": object{"enabled": false}, "dumpDatabase": object{"enabled": false}, "otel": object{"enabled": false},
 	}

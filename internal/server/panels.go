@@ -20,10 +20,6 @@ type snapshot struct {
 
 func (q *request) panel() result {
 	today := dayOf(q.now)
-	since := q.C.coverage()
-	if since > q.now {
-		since = 0
-	}
 	params := map[string]string{}
 	errCode := "web_stats_temporarily_unavailable"
 	staleAllowed := true
@@ -52,9 +48,6 @@ func (q *request) panel() result {
 	case "contributionstats":
 		staleAllowed = false
 		errCode = "stats_temporarily_unavailable"
-		if since == 0 && q.C.Mode != "mirror" {
-			return problem(503, "contribution_stats_unavailable")
-		}
 		year := today[:4]
 		if q.has("year") {
 			year = q.v("year")
@@ -71,9 +64,6 @@ func (q *request) panel() result {
 	case "communitystats":
 		staleAllowed = false
 		errCode = "community_stats_temporarily_unavailable"
-		if since == 0 && q.C.Mode != "mirror" {
-			return problem(503, "community_stats_unavailable")
-		}
 	}
 	if q.C.Mode == "mirror" {
 		return q.mirror.proxy(q, params)
@@ -116,11 +106,11 @@ func (q *request) panel() result {
 			var m M
 			switch q.name {
 			case "contributionstats":
-				m = sub.contribution(params, rolled, since)
+				m = sub.contribution(params, rolled)
 			case "communitystats":
 				m = sub.community(rolled)
 			default:
-				m = sub.website(params, rolled, since)
+				m = sub.website(params, rolled)
 			}
 			data = encode(m)
 			return tx.Commit()
@@ -160,7 +150,7 @@ func (q *request) panel() result {
 	q.cacheFor((end - time.Now().UnixMilli()) / 1000)
 	return ok(data)
 }
-func (q *request) website(p map[string]string, rolled bool, since int64) M {
+func (q *request) website(p map[string]string, rolled bool) M {
 	today := dayOf(q.now)
 	start := midnight(today) - 13*dayMS
 	first := dayOf(start)
@@ -210,22 +200,14 @@ func (q *request) website(p map[string]string, rolled bool, since int64) M {
 	}
 	sortRows(categories, "segments", "", "category")
 	impact := map[string]M{}
-	var started any
-	if since > 0 {
-		started = q.C.ContributionStats.CollectionStartedAt
-		covered := dayOf(since)
-		if midnight(covered) != since {
-			covered = dayOf(since + dayMS)
-		}
-		var daily []M
-		if rolled {
-			daily = q.all(query("history"), first, today, covered)
-		} else {
-			daily = q.all(query("rawHistory"), q.now, first, covered, today, since, q.now)
-		}
-		for _, r := range daily {
-			impact[str(r, "date")] = r
-		}
+	var daily []M
+	if rolled {
+		daily = q.all(query("history"), first, today)
+	} else {
+		daily = q.all(query("rawHistory"), q.now, first, today)
+	}
+	for _, r := range daily {
+		impact[str(r, "date")] = r
 	}
 	history := []M{}
 	for d := start; d <= midnight(today); d += dayMS {
@@ -234,7 +216,7 @@ func (q *request) website(p map[string]string, rolled bool, since int64) M {
 	}
 	totals := pick(total, "segments skips savedMs videos")
 	totals["contributors"] = contributors
-	return M{"apiVersion": 1, "generatedAt": iso(q.now), "totals": totals, "categories": categories, "history": history, "collection": M{"enabled": since > 0, "startedAt": started}}
+	return M{"apiVersion": 1, "generatedAt": iso(q.now), "totals": totals, "categories": categories, "history": history}
 }
 func (q *request) rankPage(p map[string]string) M {
 	const sortedSetLimit = 500
@@ -352,7 +334,7 @@ func (q *request) community(rolled bool) M {
 			s["userName"] = q.nameFor(str(s, "publicUserID"))
 		}
 	}
-	return M{"apiVersion": 1, "today": today, "timezone": "Asia/Shanghai", "generatedAt": iso(q.now), "collectionStartedAt": q.C.ContributionStats.CollectionStartedAt, "totals": totals, "topSegments": segments, "topSaved": saved, "topSubmissions": submitted}
+	return M{"apiVersion": 1, "today": today, "timezone": "Asia/Shanghai", "generatedAt": iso(q.now), "totals": totals, "topSegments": segments, "topSaved": saved, "topSubmissions": submitted}
 }
 func normalizeVideo(row M) {
 	if num(row["part"]) <= 0 {
@@ -369,7 +351,7 @@ func top10(list []M) M {
 	sortRows(b, "savedMs", "skips", "uuid")
 	return M{"bySkips": a[:min(10, len(a))], "bySavedMs": b[:min(10, len(b))]}
 }
-func (q *request) contribution(p map[string]string, rolled bool, since int64) M {
+func (q *request) contribution(p map[string]string, rolled bool) M {
 	u := p["publicUserID"]
 	year, _ := strconv.Atoi(p["year"])
 	today := dayOf(q.now)
@@ -388,13 +370,13 @@ func (q *request) contribution(p map[string]string, rolled bool, since int64) M 
 	if p["fields"] == "calendar" {
 		return out
 	}
-	first, detail, cover := dayOf(q.now-89*dayMS), dayOf(q.now-6*dayMS), dayOf(since)
+	first, detail := dayOf(q.now-89*dayMS), dayOf(q.now-6*dayMS)
 	var impact, cats []M
 	if rolled {
 		impact = q.all(query("impact"), u, first, today)
 		cats = q.all(query("categories"), u, detail, today)
 	} else {
-		impact = q.all(query("rawImpact"), u, first, today, u, u)
+		impact = q.all(query("rawImpact"), u, first, today)
 		cats = q.all(query("rawCategories"), u, detail, today, u, u)
 	}
 	byDate := map[string]M{}
@@ -405,11 +387,11 @@ func (q *request) contribution(p map[string]string, rolled bool, since int64) M 
 	for d := midnight(first); d <= midnight(today); d += dayMS {
 		date := dayOf(d)
 		m := M{"date": date, "skips": nil, "savedMs": nil, "status": "unavailable"}
-		if date >= cover {
+		if byDate[date] != nil {
 			m["skips"] = num(byDate[date]["skips"])
 			m["savedMs"] = num(byDate[date]["savedMs"])
 			m["status"] = "complete"
-			if date == cover || date == today {
+			if date == today {
 				m["status"] = "partial"
 			}
 		}
@@ -424,7 +406,7 @@ func (q *request) contribution(p map[string]string, rolled bool, since int64) M 
 		life = q.one(query("lifetime"), cap, cap, u, excluded)
 	}
 	life["savedMs"] = math.Round(num(life["savedMs"]))
-	top := q.all(query("topSegments"), u, max(detail, cover), today, u)
+	top := q.all(query("topSegments"), u, detail, today, u)
 	recent := q.all(query("recent"), u, q.now)
 	historical := q.all(query("historical"), cap, cap, u, q.now)
 	ids := []string{}
@@ -469,18 +451,13 @@ func (q *request) contribution(p map[string]string, rolled bool, since int64) M 
 	out["lifetime"] = life
 	out["recentSubmissions"] = recent
 	out["historicalTopSegments"] = top10(historical)
-	out["fullCollectionStart"] = cover
-	if midnight(cover) != since {
-		out["fullCollectionStart"] = dayOf(since + dayMS)
-	}
 	out["userName"] = q.nameFor(u)
 	out["timezone"] = "Asia/Shanghai"
 	out["generatedAt"] = iso(q.now)
-	out["collectionStartedAt"] = q.C.ContributionStats.CollectionStartedAt
 	out["detailStart"] = detail
 	out["topSegments"] = top10(top)
 	out["submissionBasis"] = "existing_segments"
 	out["impact"] = days
-	out["categories"] = slices.DeleteFunc(cats, func(a M) bool { return str(a, "date") < cover })
+	out["categories"] = cats
 	return out
 }

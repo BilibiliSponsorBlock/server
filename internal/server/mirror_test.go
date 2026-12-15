@@ -106,9 +106,9 @@ func TestMirrorTLS(t *testing.T) {
 	if e := mirror.mirror.setup(); e != nil {
 		t.Fatal(e)
 	}
-	if mirror.C.ContributionStats.Enabled {
-		t.Fatal("promotion must not serve unverified daily history")
-	}
+	mirror.C.Statistics.RollupEnabled = false
+	fetch(t, mirror, "GET", "/api/communityStats", nil, 200)
+	checkEmptyHistory(t, mirror)
 }
 func TestMirrorRollback(t *testing.T) {
 	s := fixture(t)

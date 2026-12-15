@@ -68,9 +68,6 @@ func (m *mirrorService) setup() error {
 				exec(ctx, tx, `DROP TRIGGER IF EXISTS mirror_capture ON `+table+`;DROP TRIGGER IF EXISTS mirror_capture_truncate ON `+table+`;CREATE TRIGGER mirror_capture AFTER INSERT OR UPDATE OR DELETE ON `+table+` FOR EACH ROW EXECUTE FUNCTION private.mirror_capture_change(`+strings.Join(args, ",")+`);CREATE TRIGGER mirror_capture_truncate AFTER TRUNCATE ON `+table+` FOR EACH STATEMENT EXECUTE FUNCTION private.mirror_capture_change()`)
 			}
 		}
-		if c.Mode != "mirror" && state(ctx, tx, "historyIncomplete") == true {
-			m.s.C.ContributionStats.Enabled = false
-		}
 		if !c.Mirror.Enabled {
 			store(ctx, tx, "captureDisabled", true)
 			return tx.Commit()
@@ -98,7 +95,6 @@ func (m *mirrorService) setup() error {
 				m.ready.Store(true)
 			}
 			store(ctx, tx, "lastRole", "mirror")
-			store(ctx, tx, "historyIncomplete", true)
 		} else {
 			if state(ctx, tx, "epoch") == nil {
 				store(ctx, tx, "epoch", uuid())

@@ -31,19 +31,8 @@ func (st *statistics) info() M {
 func (c Config) rolls() bool {
 	return c.Mode == "production" && c.Statistics.RollupEnabled
 }
-func (c Config) coverage() int64 {
-	t, e := time.Parse(time.RFC3339Nano, c.ContributionStats.CollectionStartedAt)
-	if !c.ContributionStats.Enabled || e != nil {
-		return 0
-	}
-	return t.UnixMilli()
-}
 func (c Config) rollupID() string {
-	var since any
-	if c.coverage() != 0 {
-		since = c.coverage()
-	}
-	return string(encode([]any{c.MaxRewardTimePerSegmentInSeconds, since}))
+	return text(c.MaxRewardTimePerSegmentInSeconds)
 }
 func (s *Server) configureStats() error {
 	if s.C.Mode != "production" && s.C.Mode != "mirror" {
@@ -174,7 +163,7 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 				q.exec(query("ownerTotals"), s.C.MaxRewardTimePerSegmentInSeconds, now, owners)
 				q.exec(query("ownerLifetime"), s.C.MaxRewardTimePerSegmentInSeconds, owners)
 				q.exec(query("ownerCategories"), owners)
-				q.exec(query("ownerDaily"), owners, now, owners, now, owners, s.C.coverage(), now)
+				q.exec(query("ownerDaily"), owners, now)
 				if !initial {
 					for _, r := range q.all(query("changedDays"), owners) {
 						days = append(days, str(r, "day"))
@@ -187,7 +176,7 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 				q.exec(query("usage1"), s.C.MaxRewardTimePerSegmentInSeconds)
 				q.exec(query("usage2"))
 				q.exec(query("usage3"))
-				q.exec(query("usage4"), now, s.C.coverage(), now)
+				q.exec(query("usage4"), now)
 			}
 			if len(videos) > 0 {
 				q.exec(`DELETE FROM private.dashboard_video_refs WHERE video_id=ANY($1::text[])`, videos)

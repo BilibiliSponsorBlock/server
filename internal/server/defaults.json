@@ -30,10 +30,6 @@
     "rollupBatchDelayMs": 500,
     "redisLeaderboardEnabled": true
   },
-  "contributionStats": {
-    "enabled": false,
-    "collectionStartedAt": null
-  },
   "port": 8080,
   "createDatabaseIfNotExist": true,
   "schemaFolder": "./databases",

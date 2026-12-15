@@ -87,8 +87,6 @@ func TestCIDReport(t *testing.T) {
 func TestRedisRanking(t *testing.T) {
 	s := redisFixture(t)
 	s.C.Mode = "production"
-	s.C.ContributionStats.Enabled = true
-	s.C.ContributionStats.CollectionStartedAt = time.Now().Add(-time.Hour).Format(time.RFC3339Nano)
 	if err := s.configureStats(); err != nil {
 		t.Fatal(err)
 	}

@@ -67,11 +67,7 @@ type Config struct {
 	Categories                                                                                                                 map[string]Category
 	CategoryList                                                                                                               []string
 	CategorySupport                                                                                                            map[string][]string
-	ContributionStats                                                                                                          struct {
-		Enabled             bool
-		CollectionStartedAt string
-	}
-	Statistics struct {
+	Statistics                                                                                                                 struct {
 		BatchWriteEnabled, RollupEnabled, RedisLeaderboardEnabled                                                                     bool
 		FlushIntervalMs, MaxBatchEvents, MaxPendingEvents, RollupIntervalMs, RollupSeedBatchSize, RollupBatchSize, RollupBatchDelayMs int
 	}

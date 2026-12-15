@@ -21,8 +21,6 @@ func fixture(t *testing.T) *Server {
 	c.Redis.Enabled = false
 	c.Postgres.DB += "_" + sha(t.Name() + uuid())[:10]
 	c.Statistics.FlushIntervalMs = 5
-	c.ContributionStats.Enabled = true
-	c.ContributionStats.CollectionStartedAt = "2020-01-01T00:00:00+08:00"
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"code":0,"data":{"owner":{"mid":321,"name":"owner"},"title":"example","pubdate":120,"pages":[{"cid":1,"page":1,"duration":120,"part":"a"}]}}`)
 	}))
@@ -119,6 +117,26 @@ func TestWriteWorkflow(t *testing.T) {
 	fetch(t, s, "POST", "/api/setUsername?userID=tester&username=sample", nil, 200)
 	fetch(t, s, "GET", "/api/userID?username=sample", nil, 200)
 }
+func checkEmptyHistory(t *testing.T, s *Server) {
+	t.Helper()
+	stats := parsed[struct{ Impact []M }](t, fetch(t, s, "GET", "/api/contributionStats?publicUserID="+hash("owner", 5000), nil, 200))
+	if len(stats.Impact) != 90 {
+		t.Fatalf("got %d days of impact", len(stats.Impact))
+	}
+	for _, day := range stats.Impact {
+		if day["status"] != "unavailable" || day["skips"] != nil || day["savedMs"] != nil {
+			t.Fatalf("unexpected usage for a day without records: %v", day)
+		}
+	}
+}
+
+func TestDefaultStats(t *testing.T) {
+	s := fixture(t)
+	fetch(t, s, "GET", "/api/communityStats", nil, 200)
+	fetch(t, s, "GET", "/api/contributionStats", nil, 400)
+	checkEmptyHistory(t, s)
+}
+
 func TestViewRollups(t *testing.T) {
 	s := fixture(t)
 	s.C.Mode = "production"
@@ -178,6 +196,19 @@ func TestViewRollups(t *testing.T) {
 				before[p] = q
 			} else if !reflect.DeepEqual(before[p], q) {
 				t.Errorf("mismatch: %s %+v %+v", p, before[p], q)
+			}
+		}
+		history := parsed[struct{ History []M }](t, fetch(t, s, "GET", "/api/overview", nil, 200)).History
+		if len(history) != 14 || history[0]["skips"] != nil || num(history[13]["skips"]) != 101 {
+			t.Fatalf("unexpected daily history: %v", history)
+		}
+		for _, tc := range []struct {
+			user string
+			want float64
+		}{{"owner", 101}, {"other", 0}} {
+			stats := parsed[struct{ Impact []M }](t, fetch(t, s, "GET", "/api/contributionStats?publicUserID="+hash(tc.user, 5000), nil, 200))
+			if len(stats.Impact) != 90 || stats.Impact[0]["status"] != "unavailable" || stats.Impact[89]["status"] != "partial" || stats.Impact[89]["skips"] != tc.want {
+				t.Fatalf("unexpected impact for %s with rollups=%t: %v", tc.user, enabled, stats.Impact)
 			}
 		}
 	}

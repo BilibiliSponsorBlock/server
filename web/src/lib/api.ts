@@ -2,7 +2,6 @@ export interface Overview {
   apiVersion: number;
   generatedAt: string;
   totals: { contributors: number; segments: number; videos: number; skips: number; savedMs: number };
-  collection: { enabled: boolean; startedAt: string | null };
   history: { date: string; submissions: number; skips: number | null; savedMs: number | null }[];
   categories: { category: string; segments: number }[];
 }
@@ -20,7 +19,6 @@ const count = (value: unknown): value is number => typeof value === "number" && 
 export function isOverview(value: unknown): value is Overview {
   return record(value) && typeof value.generatedAt === "string" && record(value.totals)
     && ["contributors", "segments", "videos", "skips", "savedMs"].every(key => count((value.totals as Record<string, unknown>)[key]))
-    && record(value.collection) && typeof value.collection.enabled === "boolean"
     && Array.isArray(value.history) && value.history.every(row => record(row) && typeof row.date === "string" && count(row.submissions) && (row.skips === null || count(row.skips)) && (row.savedMs === null || count(row.savedMs)))
     && Array.isArray(value.categories) && value.categories.every(row => record(row) && typeof row.category === "string" && count(row.segments));
 }

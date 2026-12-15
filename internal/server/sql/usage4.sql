@@ -2,7 +2,7 @@ WITH daily AS MATERIALIZED (
     SELECT d.*,s."UUID" IS NOT NULL AND s."userID"=d.contributor_public_id AND s.service=d.service
         AND s."actionType"='skip' AND s.hidden=0 AND s."shadowHidden"=0 AND s.votes > -2 AND s."timeSubmitted"<=$1 AS visible,
         NOT EXISTS(SELECT 1 FROM public."archivedSponsorTimes" a WHERE a."UUID"=d.segment_uuid AND a."shadowHidden"=1)
-        AND coalesce(s."shadowHidden",0)<>1 AS attributed, d.updated_at BETWEEN $2 AND $3 AS covered
+        AND coalesce(s."shadowHidden",0)<>1 AS attributed, d.updated_at <= $1 AS covered
     FROM stats_days k JOIN private.segment_daily_stats d ON k.owner_id=d.contributor_public_id AND k.usage_day=d.stat_date
     LEFT JOIN public."sponsorTimes" s ON s."UUID"=d.segment_uuid WHERE d.service='YouTube' AND d.action_type='skip'
 ), categories AS (
