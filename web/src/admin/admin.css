@@ -3,8 +3,13 @@
 @source "./";
 @source "../components/ui";
 
-/* The admin entry has its own shadcn zinc theme, independent of the public site. */
-@theme inline {
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Keep the theme on the document so portaled menus and dialogs inherit it. */
+@theme {
+  --color-page: var(--color-zinc-50);
+  --color-sync: #0d9488;
+  --color-destructive-foreground: var(--color-white);
   --color-background: var(--color-white);
   --color-foreground: var(--color-zinc-950);
   --color-card: var(--color-white);
@@ -26,8 +31,31 @@
 }
 
 @layer base {
+  :root { color-scheme: light; }
+  :root.dark {
+    color-scheme: dark;
+    --color-page: var(--color-zinc-950);
+    --color-background: var(--color-zinc-900);
+    --color-foreground: var(--color-zinc-50);
+    --color-card: var(--color-zinc-900);
+    --color-popover: var(--color-zinc-900);
+    --color-primary: var(--color-zinc-50);
+    --color-primary-foreground: var(--color-zinc-900);
+    --color-muted: var(--color-zinc-800);
+    --color-muted-foreground: var(--color-zinc-400);
+    --color-secondary: var(--color-zinc-800);
+    --color-secondary-foreground: var(--color-zinc-50);
+    --color-accent: var(--color-zinc-800);
+    --color-accent-foreground: var(--color-zinc-50);
+    --color-destructive: var(--color-red-300);
+    --color-destructive-foreground: var(--color-zinc-950);
+    --color-border: var(--color-zinc-800);
+    --color-input: var(--color-zinc-600);
+    --color-ring: var(--color-zinc-300);
+    --color-sync: #12b2a0;
+  }
   * { @apply border-border; }
-  body { @apply bg-zinc-50 text-sm text-foreground antialiased; }
+  body { @apply bg-page text-sm text-foreground antialiased; }
   button:enabled, [role=option] { cursor: pointer; }
 }
 

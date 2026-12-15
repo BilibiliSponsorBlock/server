@@ -53,7 +53,7 @@ function MirrorProgress({ data }: { data: Status }) {
             <span>{downloading ? `${(data.downloaded / 1048576).toFixed(1)} / ${(data.downloadSize / 1048576).toFixed(1)} MiB` : "游标进度"}</span>
             <strong>{progress}%</strong>
           </div>
-          <Progress aria-label={downloading ? "快照下载进度" : "游标进度"} value={progress} className="[&_[data-slot=progress-indicator]]:bg-[#0d9488]" />
+          <Progress aria-label={downloading ? "快照下载进度" : "游标进度"} value={progress} className="[&_[data-slot=progress-indicator]]:bg-sync" />
         </div> : <CardDescription>收到上游快照或增量游标后显示进度。</CardDescription>}
         <dl className="info-grid">
           <dt>上游地址</dt><dd>{data.upstream}</dd>

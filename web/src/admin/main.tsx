@@ -14,6 +14,7 @@ import { Videos, Users } from "./Content";
 import { Nodes } from "./Nodes";
 import { Overview } from "./Overview";
 import { Feedback, Loading } from "./shared";
+import { ThemeToggle } from "./ThemeToggle";
 import "./admin.css";
 
 type Session = { authenticated: boolean; setup: boolean; role: "primary" | "mirror" };
@@ -34,7 +35,7 @@ function Brand() {
 function Gate({ children }: { children: ReactNode }) {
   return <main className="grid min-h-dvh place-items-center p-4">
     <Card className="w-full max-w-[420px] min-w-0 shadow-sm">
-      <CardHeader><Brand /></CardHeader>
+      <CardHeader className="flex-row items-center justify-between"><Brand /><ThemeToggle /></CardHeader>
       <CardContent className="grid gap-5">{children}</CardContent>
     </Card>
   </main>;
@@ -150,7 +151,12 @@ function App() {
       <header className="flex items-center gap-2">
         <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>
         <Badge className="bg-card">{mirror ? "镜像站" : "主站"}</Badge>
-        <Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" asChild><a href="/">访问站点<ArrowUpRight /></a></Button>
+        <div className="ml-auto flex items-center gap-1">
+          <ThemeToggle />
+          <Button variant="ghost" size="sm" className="text-muted-foreground" asChild>
+            <a href="/" aria-label="访问站点"><span className="hidden min-[360px]:inline">访问站点</span><ArrowUpRight /></a>
+          </Button>
+        </div>
       </header>
       {logoutError && <Feedback kind="error">{logoutError}</Feedback>}
       {page.path === "videos" ? <Videos mirror={mirror} /> : page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
