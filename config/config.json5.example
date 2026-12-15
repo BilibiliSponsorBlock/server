@@ -99,7 +99,7 @@
         collectionStartedAt: null, // 包含时区的时间，例如 '2026-12-01T00:00:00+08:00'。
     },
 
-    // 镜像同步默认关闭；镜像节点的地址与身份配置参见 deploy/mirror/config.json5.example。
+    // 镜像同步默认关闭；镜像节点的地址与身份配置参见 doc/Mirror.md。
     mirror: {
         enabled: false,
         cleanupManagedBackups: false, // 是否清理系统登记的旧镜像快照。

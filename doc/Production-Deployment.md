@@ -31,7 +31,7 @@ GRANT CONNECT ON DATABASE postgres TO bsb_app;
 git clone https://github.com/BilibiliSponsorBlock/server.git SponsorBlockServer
 cd SponsorBlockServer
 umask 077
-cp deploy/primary/config.json5.example config.json5
+cp config/config.json5.example config.json5
 chmod 600 config.json5
 openssl rand -hex 32
 ```
@@ -41,13 +41,16 @@ openssl rand -hex 32
 | 配置项 | 说明 |
 | --- | --- |
 | `mode` | 主站使用 `production` |
-| `port` | 应用监听端口，部署脚本默认检查 9876 |
+| `port` | 主站设置为 `9876`，与反向代理和检查脚本保持一致；通用示例中的 `80` 需修改 |
 | `postgres` | 数据库地址、账号、密码及 `db`，不再配置 `postgres.privateDB` |
-| `redis` | Redis 连接信息和数据库编号 |
+| `redis` | 设置 `enabled=true`，填写 Redis 连接信息和数据库编号 |
 | `globalSalt` | 使用生成的随机值；部署更新时保持不变 |
-| `adminUserID` | 管理员的哈希用户 ID；未配置时留空 |
+| `adminUserID` | 管理员的哈希用户 ID；未配置时将占位值改为空字符串 |
+| `crons.enabled` | 主站业务定时任务设为 `true` |
+| `dumpDatabase.enabled` | 未配置自动备份时设为 `false`；通用示例默认开启，需按实际部署调整 |
+| `mirror` | 无镜像节点时保留 `enabled=false`；需要镜像时再配置地址、鉴权和备份策略 |
 
-[主站配置示例](../deploy/primary/config.json5.example)启用业务定时任务，默认关闭数据库导出和镜像后台任务。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，保留 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。Compose 默认挂载根目录的 `config.json5`；已有文件仍名为 `config.json` 时，可显式设置 `BSB_CONFIG_PATH=./config.json`，容器内统一挂载为 `config.json5`。
+主站和镜像节点共用[通用配置示例](../config/config.json5.example)，复制后按上表调整角色和依赖。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。Compose 默认挂载根目录的 `config.json5`；已有文件仍名为 `config.json` 时，可显式设置 `BSB_CONFIG_PATH=./config.json`，容器内统一挂载为 `config.json5`。
 
 首次安装空库会初始化两个 schema，后续启动执行结构升级。已有双库部署必须先使用[数据库切换工具](../scripts/database/cutover.cjs)完成迁移，并在内部操作清单中明确切换与回退步骤，不能直接升级镜像并删除旧配置。迁移后设置 `createDatabaseIfNotExist=false`。
 
@@ -68,7 +71,7 @@ B 站 API 的访问入口由下列配置控制，普通视频信息请求使用�
 | `bilibiliApiURL` | 首选 API 基础地址，既可以是官方地址，也可以是已部署的内网中继 |
 | `bilibiliFallbackApiURL` | 首选请求失败后尝试的备用基础地址；空字符串表示没有备用入口 |
 
-主站配置示例使用内网中继作为唯一 B 站 API 入口。部署时必须将 `BILIBILI_RELAY_HOST` 替换为已部署中继的实际内网地址，备用入口留空，避免先从主站直连失败再 fallback：
+通用配置示例默认使用官方 B 站 API。若主站通过已部署的内网中继访问 B 站，可将中继设为唯一入口：将 `BILIBILI_RELAY_HOST` 替换为实际内网地址，并将备用入口留空。
 
 ```json
 {
@@ -137,7 +140,7 @@ curl --fail http://127.0.0.1:9876/api/capabilities
 
 旧版 `scripts/deploy-production.sh` 会自行构建镜像，不能直接用于上述生产发布。服务器上的配置、产物核验、切换及回滚记录保存在受限的 `.deploy/` 或内部发布目录，公开提交只保留通用说明。完整流程见 [服务迁移与升级](Service-Migration-and-Upgrade-Workflow.md)。
 
-反向代理可参考 [Nginx 配置示例](../deploy/primary/nginx.conf.example)。
+反向代理由部署环境管理：为实际域名配置 HTTPS 证书，将网页和 `/api/` 请求转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto`，并使用可信的客户端地址覆盖 `X-Forwarded-For`。CID 校验可能持续 60 秒，API 的读取超时应至少设为 90 秒；使用 CDN 时另行配置可信来源与真实 IP 规则。
 
 CID 验证的预览特征和临时判定存入独立的 `cid-verification-cache` volume，默认文件内容总量不超过 256 MiB、文件数不超过 4096，过期文件启动时及每小时清理。该缓存可以丢弃，不需要随数据库备份；成功迁移记录保存在 SQL。自定义 `cidReplacement.cacheDirectory` 时同步调整 Compose 挂载目标。缓存目录由单个主站进程使用。
 

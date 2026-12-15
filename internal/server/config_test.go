@@ -116,8 +116,6 @@ func TestConfigurationJSON5Examples(t *testing.T) {
 	for _, path := range []string{
 		"../../config/ci.json5",
 		"../../config/config.json5.example",
-		"../../deploy/primary/config.json5.example",
-		"../../deploy/mirror/config.json5.example",
 	} {
 		t.Run(path, func(t *testing.T) {
 			if _, err := Load(path); err != nil {

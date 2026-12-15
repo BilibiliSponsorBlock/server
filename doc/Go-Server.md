@@ -50,7 +50,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 `public` 版本为 47，`private` 版本为 22，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库升级前先备份，计划切换时保留原 `globalSalt`、配置、节点身份及回滚产物。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
 
-`docker/compose.mirror.yml` 自带的 PostgreSQL 镜像默认没有开启 TLS。配合 `docker/compose.mirror-tls.yml` 使用时，`BSB_PG_CERT` 指向包含 DNS 名 `database` 的服务器证书，`BSB_PG_KEY` 指向仅数据库进程可读的配套密钥，`BSB_PG_CA` 指向签发该证书的 CA。遵守 PostgreSQL 的证书文件属主与权限要求。数据库端只读挂载服务器证书和密钥，Go 容器只挂载 CA。参考[镜像配置](Mirror.md)。
+`docker/compose.mirror.yml` 自带的 PostgreSQL 镜像默认没有开启 TLS。需要 TLS 时，在实际使用的这份 Compose 中为数据库配置 `ssl=on`、`ssl_cert_file`、`ssl_key_file`，并只读挂载服务器证书与密钥；证书需包含 DNS 名 `database`，密钥遵守 PostgreSQL 的属主与权限要求。Go 容器只挂载签发证书的 CA，将 `postgres_sslmode` 设为 `verify-full`，并用 `PGSSLROOTCERT` 指向容器内的 CA 文件。参考[镜像配置](Mirror.md)。
 
 ```sh
 # 镜像节点读取或创建身份，输出节点 ID 与公钥

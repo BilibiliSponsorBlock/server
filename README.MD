@@ -33,9 +33,8 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | `test/` | 测试用例、Mock 和测试工具 |
 | `config/` | 带注释的 JSON5 配置示例，以及 Go / TypeScript 共用的测试配置 |
 | `databases/` | 数据库建表与升级 SQL |
-| `docker/` | 应用 Dockerfile、生产 Compose、容器入口脚本和本地依赖服务配置 |
+| `docker/` | 应用 Dockerfile、主站和镜像节点 Compose、容器入口脚本及镜像环境变量示例 |
 | `containers/` | 备份、错误页等辅助镜像 |
-| `deploy/` | 主站部署配置样例及 Nginx 配置 |
 | `scripts/` | 运维、数据库迁移和基准测试脚本 |
 | `doc/` | 接口、部署和[数据库结构](doc/DatabaseSchema.md)文档 |
 | `plan/` | 重构与工程化计划 |

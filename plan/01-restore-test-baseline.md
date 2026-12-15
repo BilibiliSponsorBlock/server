@@ -35,7 +35,7 @@
 3. 明确 PostgreSQL / Redis 测试运行方式。
    - 默认 `npm test` 读取 `config/test.json`，连接 `localhost:5432`，使用 `ci_db_user` / `ci_db_pass` 和专用数据库 `bsb_test_ci`；先准备 PostgreSQL、Redis 和测试账号权限。
    - `TEST_POSTGRES=1` 保留为读取 `config/ci.json` 的兼容入口，两种配置均使用 PostgreSQL。
-   - 验证：记录 `docker/docker-compose-ci.yml` 提供的服务与本地连接是否匹配，并记录实际运行结果。
+   - 验证：记录专用 PostgreSQL 与 Redis 测试实例的地址、端口及实际运行结果。
 
 4. 输出测试状态文档。
    - 建议文件：`test/TEST_BASELINE.md`

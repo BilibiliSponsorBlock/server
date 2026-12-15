@@ -146,8 +146,8 @@ describe("nested configuration defaults", () => {
             assert.strictEqual(result.bilibiliFallbackApiURL, "");
         }
     });
-    it("loads usable Redis defaults from the primary deployment example", () => {
-        const input = JSON5.parse(fs.readFileSync("deploy/primary/config.json5.example", "utf8"));
+    it("loads usable Redis defaults from the shared configuration example", () => {
+        const input = JSON5.parse(fs.readFileSync("config/config.json5.example", "utf8"));
         const result = loadConfig(input);
         assert.strictEqual(result.redis.expiryTime, 86400);
         assert.strictEqual(result.redis.maxConnections, 15000);
@@ -155,7 +155,7 @@ describe("nested configuration defaults", () => {
         assert.strictEqual(result.redis.socket.host, input.redis.socket.host);
         assert.strictEqual(result.postgres.host, input.postgres.host);
         assert.strictEqual(result.mirror.enabled, false);
-        assert.strictEqual(result.mirror.backupOnStartup, false);
+        assert.strictEqual(result.mirror.backupOnStartup, true);
     });
     it("preserves explicit values, arrays and disabled optional configuration", () => {
         const result = loadConfig({ mode: "test", redis: { enabled: false, expiryTime: 10, clientCacheSize: 0 }, categoryList: ["sponsor"], crons: null });
