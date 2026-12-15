@@ -27,12 +27,12 @@ services:
       DEPLOYMENT_REGION: overseas
       # Dedicated Actions publishing credential; empty disables publication.
       UPDATE_PUBLISH_KEY: ${UPDATE_PUBLISH_KEY:-}
-      # Empty environment overrides leave the mounted config.json value in effect.
+      # Empty environment overrides leave the mounted config.json5 value in effect.
       bilibiliApiURL: ${BILIBILI_API_URL:-}
       bilibiliFallbackApiURL: ${BILIBILI_FALLBACK_API_URL:-}
       dumpDatabase_appExportPath: /usr/src/export
     volumes:
-      - ${BSB_CONFIG_PATH:-./config.json}:/usr/src/app/config.json:ro
+      - ${BSB_CONFIG_PATH:-./config.json5}:/usr/src/app/config.json5:ro
       - ${EXPORT_PATH:?set EXPORT_PATH to the host export directory}:/usr/src/export
       - cid-verification-cache:/usr/src/app/databases/cache/cid
       - mirror-node-state:/var/lib/bsb/node

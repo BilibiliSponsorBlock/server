@@ -2,6 +2,8 @@
 const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const { resolve } = require('node:path');
+const { readFileSync } = require('node:fs');
+const JSON5 = require('json5');
 const { createHash, randomInt } = require('node:crypto');
 const { Client } = require('pg');
 const assert = require('node:assert/strict');
@@ -14,7 +16,7 @@ const env = {
     ...process.env, TEST_POSTGRES: '1', userCounterURL: '', postgres_db: database, postgres_sslmode: 'disable',
     redis_enabled: 'true', redisRateLimit: 'false', port: '0', mode: 'test', mirror_enabled: 'false',
 };
-const cfg = require('../config/ci.json');
+const cfg = JSON5.parse(readFileSync(resolve(__dirname, '../config/ci.json5'), 'utf8'));
 const fixture = new Client({
     host: '127.0.0.1', user: env.postgres_user || cfg.postgres.user, password: env.postgres_password || cfg.postgres.password,
     port: Number(env.postgres_port || 5432), database,
@@ -23,7 +25,7 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 const prefix = 'BV' + String(randomInt(1000000)).padStart(6, '0');
 function start(go) {
     const cmd = go ? resolve(process.argv[2] || 'dist/bsb') : process.execPath;
-    const params = go ? ['-config', 'config/ci.json'] : ['-e', `
+    const params = go ? ['-config', 'config/ci.json5'] : ['-e', `
         const {config} = require('./dist/src/config');
         config.userCounterURL = null;
         const {initDb} = require('./dist/src/databases/databases');

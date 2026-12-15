@@ -12,7 +12,7 @@
 ## 本地开发
 
 - 服务端使用 Node.js 22；所有 npm 命令从仓库根目录运行。
-- 按 [README](README.MD) 配置本地 `config.json`、PostgreSQL 和 Redis。不要使用或复制生产数据与凭据。
+- 按 [README](README.MD) 配置本地 `config.json5`、PostgreSQL 和 Redis。不要使用或复制生产数据与凭据。
 - 常用检查：
 
   ```sh

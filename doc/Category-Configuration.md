@@ -1,12 +1,12 @@
 # 分类配置
 
-内置分类统一定义在 `src/config/categoryDefinitions.ts`。服务启动时合并 `config.json` 的覆盖项，得到 `config.categories`。查询、提交校验、分类投票、锁定、用户权限、统计和 SponsorBlock 转载请求都使用这份配置。
+内置分类统一定义在 `src/config/categoryDefinitions.ts`。服务启动时合并 `config.json5` 的覆盖项，得到 `config.categories`。查询、提交校验、分类投票、锁定、用户权限、统计和 SponsorBlock 转载请求都使用这份配置。
 
 默认包含 `jumpscare` 和四个 AIGC 整片分类（`aigc_voiceover`、`aigc_script`、`aigc_video`、`aigc_overall`）。AIGC 分类只支持已有的 `full` 动作，其他分类继续按各自定义提供动作。分类存储格式和接口参数不变，不需要数据库迁移。
 
 ## 覆盖默认分类
 
-`config.json` 不需要复制整份分类名单，只写需要修改的字段：
+`config.json5` 不需要复制整份分类名单，只写需要修改的字段：
 
 ```json
 {
@@ -27,7 +27,7 @@
 
 内置分类只需要在 `CATEGORY_DEFINITIONS` 增加一项，其他地方不再维护分类名单。内置分类类型自动从定义表的键推导。
 
-也可以在 `config.json` 中增加部署专用分类：
+也可以在 `config.json5` 中增加部署专用分类：
 
 ```json
 {

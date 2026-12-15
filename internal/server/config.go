@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/titanous/json5"
 )
 
 //go:embed defaults.json
@@ -128,18 +130,38 @@ func overlay(dst, src map[string]any, prefix string) error {
 	}
 	return nil
 }
+
+// DefaultConfigPath prefers JSON5, retaining the old filename only when the new one is absent.
+func DefaultConfigPath() string {
+	if _, err := os.Stat("config.json5"); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat("config.json"); err == nil {
+			return "config.json"
+		}
+	}
+	return "config.json5"
+}
+
 func Load(path string) (Config, error) {
 	var c Config
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return c, err
 	}
+	var raw, base map[string]any
+	if err = json5.Unmarshal(data, &raw); err != nil {
+		return c, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	if raw == nil {
+		return c, fmt.Errorf("config %s must contain an object", path)
+	}
+	// Normalize JSON5 once so typed validation and environment overlays keep
+	// using encoding/json. This also rejects non-finite configuration numbers.
+	data, err = json.Marshal(raw)
+	if err != nil {
+		return c, fmt.Errorf("invalid config %s: %w", path, err)
+	}
 	var file Config
 	if err = json.Unmarshal(data, &file); err != nil {
-		return c, err
-	}
-	var raw, base map[string]any
-	if err = json.Unmarshal(data, &raw); err != nil {
 		return c, err
 	}
 	if err = json.Unmarshal(defaults, &base); err != nil {
@@ -150,7 +172,10 @@ func Load(path string) (Config, error) {
 	if err = overlay(base, raw, ""); err != nil {
 		return c, err
 	}
-	data, _ = json.Marshal(base)
+	data, err = json.Marshal(base)
+	if err != nil {
+		return c, err
+	}
 	if err = json.Unmarshal(data, &c); err != nil {
 		return c, err
 	}

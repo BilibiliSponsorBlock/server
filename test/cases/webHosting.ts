@@ -42,6 +42,7 @@ describe("Web hosting", () => {
         await writeFile(path.join(dist, "api", "leak.json"), '{"private":true}');
         await writeFile(path.join(dist, ".env"), "SECRET=hidden");
         await writeFile(path.join(temporaryDirectory, "config.json"), '{"secret":"hidden"}');
+        await writeFile(path.join(temporaryDirectory, "config.json5"), "{ secret: 'hidden', }");
         await writeFile(path.join(temporaryDirectory, "src", "app.ts"), "private source");
         await start(dist);
     });
@@ -74,8 +75,8 @@ describe("Web hosting", () => {
     for (const route of [
         "/api", "/api/missing", "/api/leak.json", "/API/leak.json",
         "/assets/missing.js", "/assets", "/not-a-page", "/rank/missing",
-        "/config.json", "/src/app.ts", "/package.json", "/.env",
-        "/%2e%2e%2fconfig.json",
+        "/config.json", "/config.json5", "/src/app.ts", "/package.json", "/.env",
+        "/%2e%2e%2fconfig.json", "/%2e%2e%2fconfig.json5",
     ]) {
         it(`keeps ${route} isolated from the SPA and private files`, async () => {
             const response = await fetch(`${origin}${route}`);

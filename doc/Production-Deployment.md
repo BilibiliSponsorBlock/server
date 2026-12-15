@@ -31,12 +31,12 @@ GRANT CONNECT ON DATABASE postgres TO bsb_app;
 git clone https://github.com/BilibiliSponsorBlock/server.git SponsorBlockServer
 cd SponsorBlockServer
 umask 077
-cp deploy/primary/config.json.example config.json
-chmod 600 config.json
+cp deploy/primary/config.json5.example config.json5
+chmod 600 config.json5
 openssl rand -hex 32
 ```
 
-编辑 `config.json`：
+编辑 `config.json5`：
 
 | 配置项 | 说明 |
 | --- | --- |
@@ -47,7 +47,7 @@ openssl rand -hex 32
 | `globalSalt` | 使用生成的随机值；部署更新时保持不变 |
 | `adminUserID` | 管理员的哈希用户 ID；未配置时留空 |
 
-[主站配置示例](../deploy/primary/config.json.example)启用业务定时任务，默认关闭数据库导出和镜像后台任务。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，保留 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于 JSON。配置文件必须是合法 JSON。
+[主站配置示例](../deploy/primary/config.json5.example)启用业务定时任务，默认关闭数据库导出和镜像后台任务。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，保留 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。Compose 默认挂载根目录的 `config.json5`；已有文件仍名为 `config.json` 时，可显式设置 `BSB_CONFIG_PATH=./config.json`，容器内统一挂载为 `config.json5`。
 
 首次安装空库会初始化两个 schema，后续启动执行结构升级。已有双库部署必须先使用[数据库切换工具](../scripts/database/cutover.cjs)完成迁移，并在内部操作清单中明确切换与回退步骤，不能直接升级镜像并删除旧配置。迁移后设置 `createDatabaseIfNotExist=false`。
 
@@ -90,7 +90,7 @@ B 站 API 的访问入口由下列配置控制，普通视频信息请求使用�
 
 Node 服务的 fallback 是出站请求的备用选择；中继由独立的 Nginx 转发到 B 站。基础地址后由代码附加普通视频信息的 `/x/web-interface/view`，或 CID 迁移的 `/x/player/pagelist`、`/x/player/videoshot`，不要填写视频页或本项目的 `/api` 地址。预览拼图与二进制时间索引仍从校验过的 B 站 CDN 地址读取。
 
-生产 Compose 支持 `BILIBILI_API_URL` / `BILIBILI_FALLBACK_API_URL` 环境变量；非空值覆盖 `config.json`，未设置或为空时保留文件配置，再使用应用默认值。若原来在文件中设置过备用入口，要禁用它需在文件中改为空字符串，空环境变量不会清除已有配置。只配置中继且备用为空时，中继失败即返回失败，不会自动尝试官方地址。
+生产 Compose 支持 `BILIBILI_API_URL` / `BILIBILI_FALLBACK_API_URL` 环境变量；非空值覆盖 `config.json5`，未设置或为空时保留文件配置，再使用应用默认值。若原来在文件中设置过备用入口，要禁用它需在文件中改为空字符串，空环境变量不会清除已有配置。只配置中继且备用为空时，中继失败即返回失败，不会自动尝试官方地址。
 
 更新已有部署时，同时核对配置文件和实际使用的 Compose 环境文件：移除或修改将 `BILIBILI_API_URL` 指向官方地址的旧覆盖值，并将配置文件中的 `bilibiliFallbackApiURL` 清空。容器启动后核对生效配置，确保首选为中继、备用为空；不能仅凭仓库示例判断线上出口。未启用 CID 专属代理时，视频信息及 CID 预览清单共用这组配置，CDN 文件下载不受影响。运行配置变更也须随提交通过正常 CI/CD，再部署对应产物。
 

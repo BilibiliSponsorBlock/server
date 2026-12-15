@@ -1,5 +1,4 @@
-import fs from "fs";
-import path from "path";
+import { readConfigFile } from "./config/readConfigFile";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
@@ -41,33 +40,28 @@ function loadOtelConfig(): OtelConfig {
         metricsIntervalMs: 60000,
     };
 
-    try {
-        const configFile = process.env.TEST_POSTGRES ? "config/ci.json" : "config.json";
-        const raw = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), configFile)).toString("utf8"));
-        const otel = raw?.otel ?? {};
+    const raw = readConfigFile();
+    const otel: Partial<typeof raw.otel> = raw?.otel ?? {};
 
-        const enabled =
-            otel.enabled === true ||
-            process.env.OTEL_ENABLED === "true" ||
-            process.env.OTEL_ENABLED === "1" ||
-            Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
+    const enabled =
+        otel.enabled === true ||
+        process.env.OTEL_ENABLED === "true" ||
+        process.env.OTEL_ENABLED === "1" ||
+        Boolean(process.env.OTEL_EXPORTER_OTLP_ENDPOINT);
 
-        const serviceName = process.env.OTEL_SERVICE_NAME || otel.serviceName || defaults.serviceName;
+    const serviceName = process.env.OTEL_SERVICE_NAME || otel.serviceName || defaults.serviceName;
 
-        const baseEndpoint = stripTrailingSlash(
-            process.env.OTEL_EXPORTER_OTLP_ENDPOINT || otel.endpoint || defaults.baseEndpoint
-        );
+    const baseEndpoint = stripTrailingSlash(
+        process.env.OTEL_EXPORTER_OTLP_ENDPOINT || otel.endpoint || defaults.baseEndpoint
+    );
 
-        const headers = parseHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS || otel.headers || "");
+    const headers = parseHeaders(process.env.OTEL_EXPORTER_OTLP_HEADERS || otel.headers || "");
 
-        const traces = otel.traces !== false;
-        const metrics = otel.metrics !== false;
-        const metricsIntervalMs = otel.metricsIntervalMs ?? defaults.metricsIntervalMs;
+    const traces = otel.traces !== false;
+    const metrics = otel.metrics !== false;
+    const metricsIntervalMs = otel.metricsIntervalMs ?? defaults.metricsIntervalMs;
 
-        return { enabled, serviceName, baseEndpoint, headers, traces, metrics, metricsIntervalMs };
-    } catch {
-        return defaults;
-    }
+    return { enabled, serviceName, baseEndpoint, headers, traces, metrics, metricsIntervalMs };
 }
 
 const otelConfig = loadOtelConfig();

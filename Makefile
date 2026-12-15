@@ -6,7 +6,7 @@ GO_PACKAGES := ./cmd/... ./internal/...
 build-go:
 	$(GO) build -trimpath -ldflags="-X github.com/BilibiliSponsorBlock/server/internal/server.Commit=$(REVISION)" -o dist/bsb ./cmd/bsb
 run-go: build-go
-	./dist/bsb -config config.json
+	./dist/bsb
 web:
 	npm ci --prefix web
 	npm run web:build

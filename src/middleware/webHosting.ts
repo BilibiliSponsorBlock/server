@@ -1,7 +1,7 @@
 import express, { Router } from "express";
 import path from "path";
 
-/** Resolve from the server root, just like config.json and the database paths. */
+/** Resolve from the server root, just like config.json5 and the database paths. */
 export function createWebHosting(distDirectory = path.resolve("web", "dist")): Router {
     const router = Router();
     const root = path.resolve(distDirectory);

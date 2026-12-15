@@ -60,7 +60,7 @@ services:
     ports:
       - "127.0.0.1:${BSB_PORT:-9876}:9876"
     volumes:
-      - ${BSB_CONFIG_PATH:?set BSB_CONFIG_PATH to the local mirror config}:/usr/src/app/config.json:ro
+      - ${BSB_CONFIG_PATH:?set BSB_CONFIG_PATH to the local mirror config}:/usr/src/app/config.json5:ro
       - node-state:/var/lib/bsb/node
       - backups:/var/lib/bsb/backups
       - cid-cache:/usr/src/app/databases/cache/cid

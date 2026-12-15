@@ -1,0 +1,123 @@
+// BSB 后端配置示例：复制到项目根目录并命名为 config.json5，再替换占位值。
+// JSON5 支持 // 注释、块注释、单引号、未加引号的键名和尾逗号，无需删除注释。
+// 未填写的选项使用应用默认值；已知标量可用同名环境变量覆盖，嵌套键用下划线连接。
+// 例如 postgres_password、redis_socket_port。配置中不要保留示例密码或测试盐值。
+{
+    // HTTP 监听端口。Go 服务监听所有网卡，通常由反向代理转发请求。
+    port: 80,
+    // development：本地开发；production：主站；mirror：镜像节点；test：测试；
+    // init-db-and-exit：初始化或升级数据库后退出，不启动 HTTP 服务。
+    mode: 'development',
+    // IP 哈希使用的固定秘密盐值。首次部署生成随机值，后续升级保持不变。
+    globalSalt: 'REPLACE_WITH_A_STABLE_RANDOM_SECRET',
+    // 拥有管理权限的用户 ID 的哈希值，不是原始用户 ID。
+    adminUserID: 'REPLACE_WITH_HASHED_ADMIN_USER_ID',
+    // 是否拒绝写入。只读模式要求数据库版本已匹配，不能与 mirror 模式同时使用。
+    readOnly: false,
+    // 是否开放 /api/ota 更新查询接口。
+    ota: { enabled: false },
+
+    // 主数据库。public 和 private 两个 schema 使用同一个 PostgreSQL 数据库。
+    postgres: {
+        enabled: true,
+        host: '127.0.0.1',
+        port: 5432,
+        // 本机隔离环境可用 disable；远程数据库建议使用 verify-full 并配置信任的 CA。
+        sslmode: 'disable',
+        user: 'bsb_app',
+        password: 'REPLACE_WITH_DATABASE_PASSWORD',
+        db: 'sponsorTimes',
+        max: 10, // 连接池上限。
+        connectionTimeoutMillis: 5000, // 建立连接的超时时间，单位为毫秒。
+    },
+    createDatabaseIfNotExist: true, // 允许启动时初始化数据库，需要相应建库权限。
+    schemaFolder: './databases', // Go 读取建表与升级 SQL 的目录。
+    // 以下两个路径供保留的 TypeScript 后端使用。
+    dbSchema: './databases/_sponsorTimes.db.sql',
+    privateDBSchema: './databases/_private.db.sql',
+
+    // 缓存与限流；启用临时 VIP、CID 迁移等依赖 Redis 的功能时需配置可用实例。
+    redis: {
+        enabled: false,
+        socket: { host: '127.0.0.1', port: 6379 },
+        database: 0, // Redis 逻辑数据库编号。
+        expiryTime: 86400, // 缓存有效期，单位为秒。
+    },
+    crons: { enabled: true }, // 业务定时任务开关；备份与镜像还有各自的开关。
+
+    // 视频元信息查询入口。fallback 留空表示不使用备用入口。
+    bilibiliApiURL: 'https://api.bilibili.com',
+    bilibiliFallbackApiURL: '',
+    cidReplacement: {
+        enabled: true, // 验证并处理视频 CID 替换。
+        apiProxyURL: '', // 仅 CID 校验 API 使用的 HTTP(S) CONNECT 代理。
+        cdnFallbackProxyURL: '', // CDN 临时下载失败后的一次重试可使用独立代理。
+        cdnTLSMaxVersion: 'TLSv1.2', // 仅原 TypeScript 后端使用；Go 不读取此项。
+        cacheDirectory: './databases/cache/cid',
+        cacheMaxBytes: 268435456, // 磁盘缓存上限：256 MiB。
+        cacheMaxEntries: 4096, // 最多缓存的条目数。
+    },
+
+    // 可选的受信任 HTTPS PrivacyUserCount 服务地址；null 表示不启用上报。
+    // 启用时需在配置文件中明确指定目标，不能仅通过环境变量替换目标地址。
+    userCounterURL: null,
+    userCounterRatio: 10, // 使用量抽样比例：平均每 10 次抽取 1 次。
+    categories: {}, // 按分类覆盖默认字段，例如 sponsor: { enabled: false }。
+    maxNumberOfActiveWarnings: 3, // 有效警告达到此数量时禁止提交。
+    hoursAfterWarningExpires: 24, // 警告的有效时间，单位为小时。
+    minUserIDLength: 30, // 可接受的原始用户 ID 的最短长度。
+    maxRewardTimePerSegmentInSeconds: 86400, // 单个片段计入排行榜的奖励时长上限（秒）。
+    rateLimit: {
+        vote: {
+            windowMs: 900000, // 投票限流窗口：15 分钟。
+            max: 20, // 每个窗口允许的请求数。
+            message: 'Too many votes, please try again later',
+            statusCode: 429, // 超限时返回的 HTTP 状态码。
+        },
+        view: {
+            windowMs: 900000, // 观看上报限流窗口：15 分钟。
+            max: 20,
+            statusCode: 200,
+        },
+    },
+
+    // 使用量批量写入与生产环境的统计汇总；这些值与 Go 默认值一致。
+    statistics: {
+        batchWriteEnabled: true,
+        flushIntervalMs: 50, // 使用量批次写入间隔（毫秒）。
+        maxBatchEvents: 500, // 单批最多事件数。
+        maxPendingEvents: 20000, // 待写入事件上限，队列满时上报返回 503。
+        rollupEnabled: true,
+        rollupIntervalMs: 30000, // 正常增量汇总间隔（毫秒）。
+        rollupSeedBatchSize: 2000, // 历史初始化扫描批次大小。
+        rollupBatchSize: 500, // 历史汇总任务批次大小。
+        rollupBatchDelayMs: 500, // 历史初始化批间暂停时间（毫秒）。
+        redisLeaderboardEnabled: true,
+    },
+    contributionStats: {
+        enabled: false, // 启用贡献与社区统计时，还需填写下面的起始时间。
+        collectionStartedAt: null, // 包含时区的时间，例如 '2026-12-01T00:00:00+08:00'。
+    },
+
+    // 镜像同步默认关闭；镜像节点的地址与身份配置参见 deploy/mirror/config.json5.example。
+    mirror: {
+        enabled: false,
+        cleanupManagedBackups: false, // 是否清理系统登记的旧镜像快照。
+        backupDays: 7, // 开启快照清理后的保留天数，不影响独立日期归档。
+    },
+    dumpDatabase: {
+        enabled: true, // 独立自动备份，或保留主站镜像快照的日期归档。
+        schedule: '0 6 * * *', // 独立备份每天 06:00 执行；镜像主站使用 mirror.backupSchedule。
+        appExportPath: './docker/database-export', // 完整私有备份目录，不可通过网页公开。
+        s3Upload: {
+            enabled: false, // 可选：加密后上传日期归档，不会自动删除远端归档。
+            endpoint: 'https://s3.us-east-1.amazonaws.com', // 受信任的 S3 HTTPS 端点，不含桶名。
+            bucket: 'your-bucket-name',
+            zipPassword: '', // 启用上传时必填，使用独立随机生成的 AES ZIP 密码。
+            accessKeyId: 'your-access-key-id',
+            secretAccessKey: 'your-secret-access-key',
+            region: 'us-east-1',
+            path: 'database-backups', // 桶内的对象路径前缀。
+        },
+    },
+}

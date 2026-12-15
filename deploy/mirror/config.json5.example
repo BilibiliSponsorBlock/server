@@ -1,0 +1,18 @@
+// 镜像节点 JSON5 配置示例。复制为 .deploy/mirror.config.json5，
+// 并让 BSB_CONFIG_PATH 指向它。数据库密码与镜像令牌由 Compose 环境变量提供。
+{
+  port: 9876, // 容器内 HTTP 监听端口。
+  mode: 'mirror', // 可信镜像模式，会恢复快照并持续同步主站增量。
+  globalSalt: 'REPLACE_WITH_THE_PRIMARY_GLOBAL_SALT', // 必须与主站保持一致。
+  adminUserID: '', // 本机管理员用户 ID 的哈希值。
+  createDatabaseIfNotExist: true, // 允许首次初始化数据库。
+  readOnly: false, // 镜像回放需要写数据库，不能启用 readOnly。
+  postgres: { enabled: true, host: 'database', user: 'bsb', db: 'sponsorTimes' },
+  redis: { enabled: true, socket: { host: 'redis', port: 6379 } },
+  crons: { enabled: true },
+  mirror: {
+    enabled: true,
+    primaryURL: 'https://primary.example.com', // 主站 HTTPS origin，不带路径、查询或凭据。
+    publicURL: 'https://mirror.example.com', // 本节点对外 HTTPS origin，用于主站回源校验。
+  },
+}

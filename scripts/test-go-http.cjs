@@ -11,7 +11,7 @@ if (process.env.BSB_GO_TEST !== '1' || process.env.postgres_host !== '127.0.0.1'
     throw Error('Only run on isolated local services');
 }
 const binary = resolve(process.argv[2] || 'dist/bsb');
-const args = ['-config', 'config/ci.json'];
+const args = ['-config', 'config/ci.json5'];
 const mode = process.argv[3];
 const suites = {
     api: `addUserAsVIP getIsUserVIP getLockCategories getLockCategoriesByHash getLockReason getSavedTimeForUser
@@ -96,7 +96,9 @@ async function run() {
         assert.equal(js.status, 200);
         assert.match(js.headers.get('content-type'), /javascript/);
         await js.arrayBuffer();
-        assert.equal((await fetch(client.defaults.baseURL + '/config.json')).status, 404);
+        for (const path of ['/config.json', '/config.json5']) {
+            assert.equal((await fetch(client.defaults.baseURL + path)).status, 404);
+        }
         await stop();
     }
     await start(env);

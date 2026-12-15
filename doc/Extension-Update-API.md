@@ -44,7 +44,7 @@ Content-Type: application/json
 
 主站进程读取独立环境变量 `UPDATE_PUBLISH_KEY`，至少 32 个字符且不包含空白，建议使用密码学安全随机生成的 32 字节以上十六进制或 base64url 字符串。缺少、过短或包含空白的配置会禁用发布并返回 503，GET 不受影响。
 
-密钥不复用管理用户 ID 或管理密钥，不进入 `config.json`、数据库、API 响应或请求日志。鉴权使用 SHA-256 固定长度摘要及 `timingSafeEqual` 比较。
+密钥不复用管理用户 ID 或管理密钥，不进入 `config.json5`、数据库、API 响应或请求日志。鉴权使用 SHA-256 固定长度摘要及 `timingSafeEqual` 比较。
 
 占位示例（部署前必须替换）：
 

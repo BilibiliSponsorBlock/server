@@ -8,7 +8,7 @@ case "$profile" in
         container="bsb-server"
         ready_url="http://127.0.0.1:9876/api/ready"
         status_url="http://127.0.0.1:9876/api/status"
-        config_path="${BSB_CONFIG_PATH:-config.json}"
+        config_path="${BSB_CONFIG_PATH:-config.json5}"
         require_detailed_status="true"
         ;;
     *)
@@ -69,7 +69,7 @@ if [ "$image_commit" != "$commit" ]; then
 fi
 
 if [ -f "$release_file" ]; then cp "$release_file" "$release_file.previous"; fi
-cp "$config_path" "$release_dir/$profile.config.previous.json"
+cp "$config_path" "$release_dir/$profile.config.previous.json5"
 mv "$candidate_file" "$release_file"
 rollback() {
     if [ -n "$previous_image" ] && [ -n "$previous_commit" ]; then

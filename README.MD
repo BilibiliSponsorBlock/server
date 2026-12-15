@@ -14,13 +14,13 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 `golang` 分支使用 Go 1.25 或更高版本构建后端。运行时需要 PostgreSQL，启用缓存、临时 VIP 或 CID 迁移等功能时还需要 Redis。前端仍使用 Node.js 22 和 npm 构建。详细配置、数据库 TLS、开发验证与兼容性差异见 [Go 服务端说明](doc/Go-Server.md)。
 
-1. 在项目根目录准备 `config.json`，可参考 `config/config.json.example` 去掉注释并替换占位值。`public` 和 `private` 使用同一数据库。Go 默认关闭 PostgreSQL TLS。跨主机连接建议设置 `postgres.sslmode=verify-full` 并核对证书。
+1. 在项目根目录准备 `config.json5`，可参考 `config/config.json5.example` 并替换占位值，保留其中的注释。配置支持 JSON5，兼容普通 JSON。`public` 和 `private` 使用同一数据库。Go 默认关闭 PostgreSQL TLS。跨主机连接建议设置 `postgres.sslmode=verify-full` 并核对证书。
 2. 执行 `make build-go` 构建 `dist/bsb`。需要托管网页时执行 `make web`。
-3. 启动本地依赖后执行 `./dist/bsb -config config.json`。另一个终端可执行 `./dist/bsb -config config.json -healthcheck` 检查服务。
+3. 启动本地依赖后执行 `./dist/bsb -config config.json5`。另一个终端可执行 `./dist/bsb -config config.json5 -healthcheck` 检查服务。
 
 # 开发
 
-`make run-go` 重新编译并启动服务。`make check-go` 需要专用的本地 PostgreSQL 与 Redis、原项目测试依赖和构建好的网页。请按 [隔离测试步骤](doc/Go-Server.md#隔离测试) 设置环境。`npm run dev` 和 `npm test` 仍对应原 TypeScript 服务。
+`make run-go` 重新编译并启动服务。`make check-go` 需要专用的本地 PostgreSQL 与 Redis、原项目测试依赖和构建好的网页。请按 [隔离测试步骤](doc/Go-Server.md#隔离测试) 设置环境。`npm start` 和 `npm test` 仍对应原 TypeScript 服务，Nodemon 自动重启和 NYC 覆盖率命令已移除。
 
 # 目录结构
 
@@ -31,7 +31,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | `src/` | 原 TypeScript 后端，保留用于兼容性对照 |
 | `web/` | React + shadcn 网站前端，构建后由后端托管 |
 | `test/` | 测试用例、Mock 和测试工具 |
-| `config/` | 本地配置样例、PostgreSQL 测试配置、Nodemon 和覆盖率配置 |
+| `config/` | 带注释的 JSON5 配置示例，以及 Go / TypeScript 共用的测试配置 |
 | `databases/` | 数据库建表与升级 SQL |
 | `docker/` | 应用 Dockerfile、生产 Compose、容器入口脚本和本地依赖服务配置 |
 | `containers/` | 备份、错误页等辅助镜像 |
@@ -40,7 +40,7 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 | `doc/` | 接口、部署和[数据库结构](doc/DatabaseSchema.md)文档 |
 | `plan/` | 重构与工程化计划 |
 
-所有 npm 命令从项目根目录执行。实际运行配置仍为根目录的 `config.json`（不提交到 Git）。`npm test` 自动读取 `config/test.json`，默认连接 `localhost:5432` 的 PostgreSQL，使用账号 `ci_db_user`、密码 `ci_db_pass` 和数据库 `bsb_test_ci`；测试也需要可用的 Redis。请预先准备专用测试数据库及对应账号权限，测试会重置测试数据。保留 `TEST_POSTGRES=1` 选择 `config/ci.json` 的兼容入口，两种配置均使用 PostgreSQL。
+所有 npm 命令从项目根目录执行。实际运行配置仍为根目录的 `config.json5`（不提交到 Git）。`npm test` 自动读取 `config/ci.json5`，默认连接 `127.0.0.1:5432` 的 PostgreSQL，使用账号 `ci_db_user`、密码 `ci_db_pass` 和数据库 `bsb_test_ci`；测试也需要可用的 Redis。请预先准备专用测试数据库及对应账号权限，测试会重置测试数据。保留 `TEST_POSTGRES=1` 选择 `config/ci.json5` 的兼容入口，两种测试入口共用同一份配置。
 
 应用镜像的构建上下文仍是项目根目录，Dockerfile 路径改为 `docker/Dockerfile`。CI 构建工具需显式指定该路径。
 
@@ -54,7 +54,7 @@ docker compose --project-directory . -f docker/compose.prod.yml config --quiet
 
 镜像节点的 Docker 配置、每日 PostgreSQL 备份、双向同步、鉴权和接管流程见[镜像部署与同步说明](doc/Mirror.md)。
 
-Go 后端支持 PostgreSQL 本地归档、镜像业务快照及[加密 ZIP 备份](doc/Database-Backups.md)。支持在 `config.json` 中指定受信任的 HTTPS S3 兼容存储，上传前使用 `dumpDatabase.s3Upload.zipPassword` 加密。开启 `mirror.cleanupManagedBackups` 可按保留期清理本节点已登记并通过校验的快照。完整归档包含私有数据，必须限制访问。
+Go 后端支持 PostgreSQL 本地归档、镜像业务快照及[加密 ZIP 备份](doc/Database-Backups.md)。支持在 `config.json5` 中指定受信任的 HTTPS S3 兼容存储，上传前使用 `dumpDatabase.s3Upload.zipPassword` 加密。开启 `mirror.cleanupManagedBackups` 可按保留期清理本节点已登记并通过校验的快照。完整归档包含私有数据，必须限制访问。
 
 # API 文档
 
@@ -71,7 +71,7 @@ Go 后端支持 PostgreSQL 本地归档、镜像业务快照及[加密 ZIP 备�
 - `GET /api/update?channel=stable`：公开查询最新稳定版，无需密钥。
 - `POST /api/update`：发布版本信息，必须携带 `Authorization: Bearer <UPDATE_PUBLISH_KEY>`，且服务端不能处于 `readOnly` 模式。
 
-后端从**进程环境变量**读取 `UPDATE_PUBLISH_KEY`，不从 `config.json` 读取。请设置至少 32 字符、不含空白的专用随机密钥，并在插件 GitHub 仓库的 **Settings → Secrets and variables → Actions → Secrets** 中添加同名 Secret，值必须与后端完全一致。
+后端从**进程环境变量**读取 `UPDATE_PUBLISH_KEY`，不从 `config.json5` 读取。请设置至少 32 字符、不含空白的专用随机密钥，并在插件 GitHub 仓库的 **Settings → Secrets and variables → Actions → Secrets** 中添加同名 Secret，值必须与后端完全一致。
 
 使用生产 Compose 时，将以下配置加入现有部署使用的环境变量文件，再填入实际密钥：
 

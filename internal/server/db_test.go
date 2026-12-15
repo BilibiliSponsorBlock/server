@@ -15,7 +15,7 @@ func testConfig(t *testing.T) Config {
 	if os.Getenv("BSB_GO_TEST") != "1" {
 		t.Skip("requires isolated PostgreSQL and Redis")
 	}
-	c, e := Load("../../config/ci.json")
+	c, e := Load("../../config/ci.json5")
 	if e != nil {
 		t.Fatal(e)
 	}

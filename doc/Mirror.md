@@ -18,7 +18,7 @@
 环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。先完成反向代理配置，使节点在初始化阶段也能被主站访问。参考 `deploy/mirror/nginx.conf.example`；代理应覆盖客户端传入的 `X-Forwarded-For`。
 
 1. 按[生产发布流程](Production-Deployment.md)核对 `master` 提交、检查和 CI 产物。复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`，将 `BSB_IMAGE` 设置为已经验证的镜像引用。
-2. 复制 `deploy/mirror/config.json.example` 为 `.deploy/mirror.config.json`，通过可信运维渠道配置与主站一致的 `globalSalt` 和本机管理员身份。`BSB_CONFIG_PATH` 指向该文件。不要把凭据提交到仓库。
+2. 复制 `deploy/mirror/config.json5.example` 为 `.deploy/mirror.config.json5`，通过可信运维渠道配置与主站一致的 `globalSalt` 和本机管理员身份。`BSB_CONFIG_PATH` 指向该文件。不要把凭据提交到仓库。
 3. 配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。Go 默认关闭 PostgreSQL TLS。仓库提供可选的 `docker/compose.mirror-tls.yml`，配套证书要求见 [Go 服务端说明](Go-Server.md#数据库与镜像)。
 4. 使用已有 CI 产物。以下命令检查带 TLS 的配置。使用默认数据库连接时省略第二个 `-f` 参数。
 
@@ -70,7 +70,7 @@ token 放入镜像的 `MIRROR_TOKEN`，重启应用。`private.mirror` 保存 id
 
 ## 快照与增量实现
 
-主站启用镜像时使用 `mirror.backupSchedule` 统一调度，自动备份和镜像初始化共用一次完整 `pg_dump`。同时开启 `dumpDatabase.enabled` 时，将这份 `internal.dump` 保留为带 UTC 日期的归档。Go 可将完整日期归档打包成加密 ZIP，再上传到 `config.json` 指定的受信任 HTTPS S3 兼容存储。`mirror.cleanupManagedBackups=true` 时按照 `mirror.backupDays` 清理已登记的镜像快照，跳过当前快照、未登记的历史目录和校验失败的目录。日期归档不参与清理。
+主站启用镜像时使用 `mirror.backupSchedule` 统一调度，自动备份和镜像初始化共用一次完整 `pg_dump`。同时开启 `dumpDatabase.enabled` 时，将这份 `internal.dump` 保留为带 UTC 日期的归档。Go 可将完整日期归档打包成加密 ZIP，再上传到 `config.json5` 指定的受信任 HTTPS S3 兼容存储。`mirror.cleanupManagedBackups=true` 时按照 `mirror.backupDays` 清理已登记的镜像快照，跳过当前快照、未登记的历史目录和校验失败的目录。日期归档不参与清理。
 
 `mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到计划时间，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建也走同一导出入口。旧 CSV/ZIP 导出及独立定时器已经删除。关闭镜像且开启 `dumpDatabase.enabled`、`crons.enabled` 时，只按 `dumpDatabase.schedule` 生成完整备份。
 

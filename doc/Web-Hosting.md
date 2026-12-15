@@ -1,6 +1,6 @@
 # 网站构建与托管
 
-网站由 `web/` 中的 Vite React 项目构建，后端 Express 在同一来源下提供页面与 `/api/` 接口。运行服务时，工作目录应为 server 根目录；这与现有 `config.json` 和数据库路径约定相同。网站文件固定从该目录下的 `web/dist` 提供，不会将仓库根目录作为静态目录。
+网站由 `web/` 中的 Vite React 项目构建，后端 Express 在同一来源下提供页面与 `/api/` 接口。运行服务时，工作目录应为 server 根目录；这与现有 `config.json5` 和数据库路径约定相同。网站文件固定从该目录下的 `web/dist` 提供，不会将仓库根目录作为静态目录。
 
 ## 本地构建
 
@@ -12,7 +12,7 @@ npm ci --prefix web
 npm run build
 ```
 
-`npm run build` 先编译服务端，再运行前端的 `tsc -b && vite build`。也可单独使用 `npm run tsc` 和 `npm run web:build`。前端开发命令为 `npm run web:dev`；服务端保留原有 `npm run dev` 和 `npm start` 命令。
+`npm run build` 先编译服务端，再运行前端的 `tsc -b && vite build`。也可单独使用 `npm run tsc` 和 `npm run web:build`。前端开发命令为 `npm run web:dev`；Go 后端使用 `make run-go`，保留的 TypeScript 后端使用 `npm start`。原 Nodemon 自动重启与 NYC 覆盖率命令已移除。
 
 `npm test` 保持原来的命令内容和配置模式识别方式。前端有独立的依赖和锁文件，根目录不增加前端运行依赖。
 

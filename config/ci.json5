@@ -1,0 +1,48 @@
+// Go 与 TypeScript 自动化测试共用的 JSON5 配置。
+// 仅用于可丢弃的 PostgreSQL / Redis 实例：测试会重建测试库，也可能清空 Redis。
+// 这里的固定盐值、用户和密码仅为测试夹具，不用于真实服务。
+// 可用 postgres_host、postgres_port、postgres_user、postgres_password、postgres_db、
+// redis_socket_host、redis_socket_port 等环境变量指向独立测试实例。
+{
+    port: 8080, // 被测 HTTP 服务的端口。
+    mockPort: 8081, // TypeScript 模拟服务的端口。
+    globalSalt: 'testSalt', // 固定值用于让哈希断言可重复。
+    adminUserID: '4bdfdc9cddf2c7d07a8a87b57bf6d25389fb75d1399674ee0e0938a6a60f4c3b',
+    userCounterURL: 'http://127.0.0.1:8081/UserCounter', // 模拟的使用量统计接口。
+    postgres: {
+        enabled: true,
+        user: 'ci_db_user',
+        password: 'ci_db_pass',
+        host: '127.0.0.1', // Go 测试要求使用回环 IP。
+        port: 5432,
+        db: 'bsb_test_ci', // 测试库名称须以 bsb_test_ 开头。
+    },
+    redis: {
+        enabled: true,
+        socket: { host: '127.0.0.1', port: 6379 },
+        expiryTime: 86400, // 缓存有效期，单位为秒。
+    },
+    createDatabaseIfNotExist: true, // 测试用户需要建库权限。
+    schemaFolder: './databases', // Go 读取建表与迁移文件的目录。
+    // 原 TypeScript 后端使用的建表文件。
+    dbSchema: './databases/_sponsorTimes.db.sql',
+    privateDBSchema: './databases/_private.db.sql',
+    mode: 'test', // 使用测试行为，包括固定的测试访问者 IP。
+    readOnly: false, // 测试需执行数据库写入。
+    hoursAfterWarningExpires: 24, // 警告有效时长（小时）。
+    rateLimit: {
+        vote: {
+            windowMs: 900000, // 15 分钟内最多 20 次投票请求。
+            max: 20,
+            message: 'Too many votes, please try again later',
+            statusCode: 429,
+        },
+        view: {
+            windowMs: 900000, // 观看上报的限流窗口（毫秒）。
+            max: 20,
+            statusCode: 200,
+        },
+    },
+    minReputationToSubmitFiller: -1, // 放宽原 TypeScript 后端测试中的 filler 提交门槛。
+    minUserIDLength: 0, // 允许测试用短用户 ID。
+}

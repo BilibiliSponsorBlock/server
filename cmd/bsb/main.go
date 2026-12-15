@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	path := flag.String("config", "config.json", "JSON configuration file")
+	path := flag.String("config", server.DefaultConfigPath(), "JSON5 configuration file (also accepts JSON)")
 	health := flag.Bool("healthcheck", false, "check local readiness")
 	flag.Parse()
 	c, e := server.Load(*path)

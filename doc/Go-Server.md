@@ -6,7 +6,7 @@
 
 需要 Go 1.25 或更新版本、PostgreSQL 18、启用 Redis 时可用的 Redis 实例。镜像和备份还需 PATH 中的 `pg_dump`、`pg_restore` 与 PostgreSQL 服务器版本兼容。构建网页和运行跨进程测试需 Node.js 22 及 npm。
 
-从仓库根目录运行。将 `config/config.json.example` 去掉注释、替换占位符，保存为本地 `config.json`。只在专用的本地回环数据库上使用下面的无 TLS 示例。不要使用测试盐值处理真实流量。
+从仓库根目录运行。将 `config/config.json5.example` 复制为本地 `config.json5` 并替换占位符，注释可直接保留。只在专用的本地回环数据库上使用下面的无 TLS 示例。不要使用测试盐值处理真实流量。
 
 ```json
 {
@@ -26,15 +26,15 @@
 ```sh
 make build-go
 make web
-mode=init-db-and-exit ./dist/bsb -config config.json
-./dist/bsb -config config.json
+mode=init-db-and-exit ./dist/bsb -config config.json5
+./dist/bsb -config config.json5
 ```
 
-仅使用 API 时可省略 `make web`。网页入口为 `/`、`/rank`、`/community` 和 `/install`，均支持直接访问和刷新。端口绑定所有接口，开发环境应限制入站访问。另一个终端可运行 `./dist/bsb -config config.json -healthcheck`，该命令访问回环地址 `/api/ready`，仅 HTTP 200 表示成功。SIGTERM 和 SIGINT 触发 HTTP 优雅退出，最长等待活动 HTTP 请求 15 秒，然后停止后台任务并关闭依赖连接。
+仅使用 API 时可省略 `make web`。网页入口为 `/`、`/rank`、`/community` 和 `/install`，均支持直接访问和刷新。端口绑定所有接口，开发环境应限制入站访问。另一个终端可运行 `./dist/bsb -config config.json5 -healthcheck`，该命令访问回环地址 `/api/ready`，仅 HTTP 200 表示成功。SIGTERM 和 SIGINT 触发 HTTP 优雅退出，最长等待活动 HTTP 请求 15 秒，然后停止后台任务并关闭依赖连接。
 
 ### 配置
 
-`internal/server/defaults.json` 提供默认值。`-config` 指定的 JSON 覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。分类覆盖使用 JSON 中的 `categories`。`UPDATE_PUBLISH_KEY` 单独由环境提供。可通过 `OTEL_ENABLED`、`OTEL_EXPORTER_OTLP_ENDPOINT`、`OTEL_SERVICE_NAME` 和 `OTEL_EXPORTER_OTLP_HEADERS` 配置遥测。设置 OTLP 端点也会开启导出。
+`internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时优先读取 `config.json5`，仅当该文件不存在时兼容旧的 `config.json`；JSON5 语法错误会直接报错，不会回退到旧配置。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。分类覆盖使用 JSON 中的 `categories`。`UPDATE_PUBLISH_KEY` 单独由环境提供。可通过 `OTEL_ENABLED`、`OTEL_EXPORTER_OTLP_ENDPOINT`、`OTEL_SERVICE_NAME` 和 `OTEL_EXPORTER_OTLP_HEADERS` 配置遥测。设置 OTLP 端点也会开启导出。
 
 | 模式 | 用途 |
 | --- | --- |
@@ -54,11 +54,11 @@ mode=init-db-and-exit ./dist/bsb -config config.json
 
 ```sh
 # 镜像节点读取或创建身份，输出节点 ID 与公钥
-./dist/bsb -config config.json identity
+./dist/bsb -config config.json5 identity
 # 主站签发或轮换 token，输出仅通过可信渠道交给对应节点
-./dist/bsb -config config.json issue NODE_UUID 'Mirror'
+./dist/bsb -config config.json5 issue NODE_UUID 'Mirror'
 # 主站撤销指定节点
-./dist/bsb -config config.json revoke NODE_UUID
+./dist/bsb -config config.json5 revoke NODE_UUID
 ```
 
 镜像需配置 `mirror.enabled=true`、`primaryURL`、`publicURL` 和 `token`。两个地址应为可验证的公网 HTTPS origin。启动时经签名上报和回源验证，首次恢复白名单快照，再按序回放增量。快照仅解析允许的 COPY 数据，恢复失败时数据库事务回滚。节点恢复前会生成临时保护备份，恢复成功后移除该临时文件。
@@ -73,7 +73,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json
 
 ## 隔离测试
 
-只使用可丢弃的、只监听回环地址的 PostgreSQL 和 Redis。测试账号需要建库权限。原项目部分测试会删除测试库并清空整个 Redis 实例，切换 Redis DB 编号不能隔离这类操作。以下端口为示例，需与专用实例一致。账号和密码可通过 `postgres_user`、`postgres_password` 覆盖 `config/ci.json` 中的测试值。
+只使用可丢弃的、只监听回环地址的 PostgreSQL 和 Redis。测试账号需要建库权限。原项目部分测试会删除测试库并清空整个 Redis 实例，切换 Redis DB 编号不能隔离这类操作。以下端口为示例，需与专用实例一致。账号和密码可通过 `postgres_user`、`postgres_password` 覆盖 `config/ci.json5` 中的测试值。
 
 ```sh
 npm ci

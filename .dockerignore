@@ -12,6 +12,7 @@ coverage
 .env
 .env.*
 config.json
+config.json5
 export
 docker/database-export
 databases/*.db
