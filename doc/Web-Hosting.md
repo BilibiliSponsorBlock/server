@@ -18,6 +18,8 @@ npm run build
 
 ## HTTP 契约
 
+以下为 Express 的托管规则。Go 服务端还支持直接访问 `/install` 和 `/install/`，详见 [Go 服务端](Go-Server.md)。
+
 - `GET /`、`GET /rank`、`GET /community` 返回 `web/dist/index.html`，支持直接打开、刷新和查询参数；这些页面也支持 HEAD。
 - 构建资源从 `web/dist` 对应路径提供，例如 `/assets/...`；浏览器在使用缓存文件时需要重新验证，便于部署后更新页面与资源。
 - 未注册的 `/api` 路径返回 404，绝不回退到前端页面。即使构建目录意外含有 `api/` 文件，该命名空间仍由后端保留。

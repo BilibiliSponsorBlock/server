@@ -30,7 +30,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json
 ./dist/bsb -config config.json
 ```
 
-仅使用 API 时可省略 `make web`。网页入口为 `/`、`/rank` 和 `/community`。端口绑定所有接口，开发环境应限制入站访问。另一个终端可运行 `./dist/bsb -config config.json -healthcheck`，该命令访问回环地址 `/api/ready`，仅 HTTP 200 表示成功。SIGTERM 和 SIGINT 触发 HTTP 优雅退出，最长等待活动 HTTP 请求 15 秒，然后停止后台任务并关闭依赖连接。
+仅使用 API 时可省略 `make web`。网页入口为 `/`、`/rank`、`/community` 和 `/install`，均支持直接访问和刷新。端口绑定所有接口，开发环境应限制入站访问。另一个终端可运行 `./dist/bsb -config config.json -healthcheck`，该命令访问回环地址 `/api/ready`，仅 HTTP 200 表示成功。SIGTERM 和 SIGINT 触发 HTTP 优雅退出，最长等待活动 HTTP 请求 15 秒，然后停止后台任务并关闭依赖连接。
 
 ### 配置
 

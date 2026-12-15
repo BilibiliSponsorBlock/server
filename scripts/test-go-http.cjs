@@ -86,7 +86,7 @@ async function run() {
         execFileSync(binary, args, { env: { ...env, mode: 'init-db-and-exit' }, timeout: 20000 });
         await start(env);
         const index = readFileSync('web/dist/index.html', 'utf8');
-        for (const path of ['/', '/rank', '/community']) {
+        for (const path of ['/', '/rank', '/community', '/install']) {
             const res = await fetch(client.defaults.baseURL + path, { redirect: 'error' });
             assert.equal(res.status, 200);
             assert.equal(await res.text(), index);
