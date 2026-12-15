@@ -36,7 +36,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 ### 配置
 
-`internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时优先读取 `config.json5`，仅当该文件不存在时兼容旧的 `config.json`；JSON5 语法错误会直接报错，不会回退到旧配置。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。分类覆盖使用 JSON 中的 `categories`。`UPDATE_PUBLISH_KEY` 单独由环境提供。可通过 `OTEL_ENABLED`、`OTEL_EXPORTER_OTLP_ENDPOINT`、`OTEL_SERVICE_NAME` 和 `OTEL_EXPORTER_OTLP_HEADERS` 配置遥测。设置 OTLP 端点也会开启导出。
+`internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时优先读取 `config.json5`，仅当该文件不存在时兼容旧的 `config.json`；JSON5 语法错误会直接报错，不会回退到旧配置。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。分类覆盖使用 JSON 中的 `categories`。`UPDATE_PUBLISH_KEY` 单独由环境提供。
 
 | 模式 | 用途 |
 | --- | --- |

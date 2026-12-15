@@ -55,7 +55,6 @@ type MirrorConfig struct {
 type Config struct {
 	PostgresPrivateMax                                                                                                         int
 	RedisRead                                                                                                                  RedisConfig
-	Otel                                                                                                                       telemetryConfig
 	YoutubeDataAPIKey                                                                                                          string
 	Mode, GlobalSalt, AdminUserID, SchemaFolder, BilibiliAPIURL, BilibiliFallbackAPIURL                                        string
 	Port, MinUserIDLength, MaximumPrefix, MaxNumberOfActiveWarnings, HoursAfterWarningExpires, MaxConnections, MaxResponseTime int

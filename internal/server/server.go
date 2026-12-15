@@ -74,7 +74,6 @@ func uuid() string {
 type Server struct {
 	selectingReputation     atomic.Bool
 	reputationRetryAt       atomic.Int64
-	telemetry               telemetry
 	apiMu, diskMu           sync.Mutex
 	nextAPI                 time.Time
 	C                       Config
@@ -146,9 +145,6 @@ func New(c Config) (*Server, error) {
 	s.stats = &statistics{phase: "idle"}
 	s.mirror = &mirrorService{s: s}
 	s.views = newViewQueue(s)
-	if err = s.setupTelemetry(); err != nil {
-		return nil, err
-	}
 	if err = s.start(); err != nil {
 		return nil, err
 	}
@@ -158,7 +154,6 @@ func New(c Config) (*Server, error) {
 func (s *Server) Close() {
 	s.stop()
 	s.wg.Wait()
-	s.telemetry.close()
 	if s.mirror != nil && s.mirror.client != nil {
 		s.mirror.client.CloseIdleConnections()
 	}
@@ -334,11 +329,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	if s.telemetry.tp != nil || s.telemetry.mp != nil {
-		var end func()
-		ctx, end = s.telemetry.begin(ctx, name, start)
-		defer end()
-	}
 	q := &request{Server: s, r: r, w: w, ctx: ctx, d: s.db, query: r.URL.Query(), name: name, tail: tail, ip: ip, now: start.UnixMilli(), body: M{}}
 	defer func() {
 		if x := recover(); x != nil {

@@ -162,15 +162,6 @@
   "maxConnections": 100,
   "maxResponseTime": 1000,
   "maxResponseTimeWhileLoadingCache": 2000,
-  "otel": {
-    "enabled": false,
-    "serviceName": "SponsorBlockServer",
-    "endpoint": "http://localhost:4318",
-    "headers": "",
-    "traces": true,
-    "metrics": true,
-    "metricsIntervalMs": 60000
-  },
   "categories": {
     "sponsor": {
       "enabled": true,

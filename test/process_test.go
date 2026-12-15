@@ -112,7 +112,7 @@ func childEnvironment(extra map[string]string) []string {
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		root, _, _ := strings.Cut(key, "_")
-		if roots[strings.ToLower(root)] || strings.HasPrefix(strings.ToUpper(key), "OTEL_") || strings.EqualFold(key, "CONFIG_PATH") {
+		if roots[strings.ToLower(root)] || strings.EqualFold(key, "CONFIG_PATH") {
 			continue
 		}
 		if _, replaced := extra[key]; !replaced {
@@ -293,7 +293,7 @@ func newFixture(t *testing.T) *fixture {
 		"mirror":         object{"enabled": false, "stateDirectory": filepath.Join(f.dir, "mirror"), "backupDirectory": filepath.Join(f.dir, "backups")},
 		"statistics":     object{"rollupEnabled": false},
 		"cidReplacement": object{"enabled": false, "cacheDirectory": filepath.Join(f.dir, "cid-cache")},
-		"ota":            object{"enabled": false}, "crons": object{"enabled": false}, "dumpDatabase": object{"enabled": false}, "otel": object{"enabled": false},
+		"ota":            object{"enabled": false}, "crons": object{"enabled": false}, "dumpDatabase": object{"enabled": false},
 	}
 	f.configPath = filepath.Join(f.dir, "config.json5")
 	f.saveConfig(t)
