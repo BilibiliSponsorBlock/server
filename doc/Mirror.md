@@ -15,17 +15,17 @@
 
 **镜像无需配置 `globalSalt` 和 `adminUserID`。** `mode=mirror` 时服务忽略配置文件、`.env` 和进程环境中这两项的旧值。已有镜像应从本机配置和环境文件中移除这两项，避免继续保存主站凭据。镜像的 `/api/skipSegments` 直接过滤影子隐藏片段，即使请求来自提交者也不会返回。主站仍可按 IP 哈希判断可见性，投稿和投票继续由主站处理。
 
-**默认开启 token 鉴权（`mirror_requireAuth=true`），仅允许已由主站签发 token 的可信镜像拉取上述业务表并上报普通操作**（包括 IP 哈希、投票明细、权限及封禁记录）。如需允许公开匿名镜像加入，须显式设置 `mirror_requireAuth=false`；业务表仍包含 IP 哈希等私密明细。开放匿名访问前应评估数据披露风险。所有节点均必须提供可验证的公网 HTTPS 服务，使用本机持久化签名身份。
+**所有镜像均需使用主站签发的邀请 token 和本机持久化签名身份。** 业务表包含 IP 哈希、投票明细、权限和封禁记录，请只邀请可信节点。每个节点都需要提供可验证的公网 HTTPS 服务。
 
-要使用本机[管理端](Admin.md)，请为该镜像单独生成身份，将哈希填入 `mirror.adminUserID` 或 `mirror_adminUserID`。管理员可在 `/admin/` 查看快照下载进度、增量游标和待确认写入。管理请求留在本机，首次同步期间也能访问概览。
+要使用本机[管理端](Admin.md)，请为该镜像单独生成身份，将哈希填入 `mirror.adminUserID` 或 `mirror_adminUserID`。管理员可在 `/admin/` 查看快照下载进度、增量游标和最近同步时间。管理请求留在本机，首次同步期间也能访问概览。
 
 ## Docker 快速配置
 
 环境依赖：Linux、Docker Compose、有效域名及公开信任的 SSL 证书。反向代理由部署环境管理，将本节点 HTTPS 域名转发到 `http://127.0.0.1:9876`，传递 `Host`、`X-Forwarded-Proto` 并覆盖客户端传入的 `X-Forwarded-For`。为快照同步预留足够的读取超时并关闭响应缓冲，使节点在初始化阶段也能被主站访问。
 
-1. 按[生产发布流程](Production-Deployment.md)核对目标提交、检查和 CI 产物。创建本地 `.deploy/` 目录，复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`，将 `BSB_IMAGE` 设置为已经验证的镜像标签或 digest。首次配置和启动命令见 [README](../README.MD#mirror-镜像节点)。
+1. 按[生产发布流程](Production-Deployment.md)核对目标提交、检查和 CI 产物。创建本地 `.deploy/` 目录，复制 `docker/mirror.env.example` 为 `.deploy/mirror.env`。默认使用 `ghcr.io/bilibilisponsorblock/server-go:latest`，需要固定版本时可用 `BSB_IMAGE` 指定完整镜像标签或 digest。首次配置和启动命令见 [README](../README.MD#mirror-镜像节点)。
 2. 复制 `config/mirror.json5.example` 为 `.deploy/mirror.config.json5`，将 `BSB_CONFIG_PATH` 指向该文件。模板已启用镜像与 Redis，关闭独立数据库备份。只使用镜像自己的配置和环境文件。
-3. 在 `.deploy/mirror.env` 中配置 `POSTGRES_PASSWORD`、`MIRROR_PRIMARY_URL`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。Compose 会将数据库与 Redis 地址设置为内部服务名，并将镜像地址与令牌传入应用。Go 默认关闭 PostgreSQL TLS；需要 TLS 时，在实际使用的 `compose.mirror.yml` 中配置数据库证书和应用 CA 挂载，要求见 [Go 服务端说明](Go-Server.md#数据库与镜像)。
+3. 在 `.deploy/mirror.env` 中配置 `POSTGRES_PASSWORD`、`MIRROR_PUBLIC_URL`、`MIRROR_NAME`、`MIRROR_TOKEN`。镜像默认连接 `https://bsb.prts.cc`，接入其他主站时才需指定 `MIRROR_PRIMARY_URL`。Compose 会将数据库与 Redis 地址设置为内部服务名，并将镜像地址与令牌传入应用。Go 默认关闭 PostgreSQL TLS；需要 TLS 时，在实际使用的 `compose.mirror.yml` 中配置数据库证书和应用 CA 挂载，要求见 [Go 服务端说明](Go-Server.md#数据库与镜像)。
 4. 使用已有 CI 产物。以下命令只检查 Compose 配置：
 
 ```sh
@@ -33,54 +33,45 @@ docker compose --project-directory . --env-file .deploy/mirror.env \
   -f docker/compose.mirror.yml config --quiet
 ```
 
-Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节点身份分别持久化。数据库显式保留 `PGDATA=/var/lib/postgresql/data` 和原挂载位置，避免绕过旧数据目录后误初始化空库。已有 PostgreSQL 16 卷不能直接交给 PostgreSQL 18 使用，需要先完成数据库大版本迁移；本应用更新不自动执行 `pg_upgrade`。应用只绑定宿主机回环地址，由 HTTPS 代理提供公网访问。生产应用应使用经过 CI 验证的镜像产物。
+Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节点身份分别持久化。应用只绑定宿主机回环地址，由 HTTPS 代理提供公网访问。生产应用应使用经过 CI 验证的镜像产物。
 
 首次启动先初始化数据库结构，然后在 HTTPS 地址上提供状态与挑战接口。主站完成回源验证后，镜像下载快照、恢复、校验、追赶增量，最后 `/api/ready` 返回 200。初始化期间业务接口返回 503；不要用业务 readiness 阻断反向代理的挑战接口。
+
+### 数据库卷升级
+
+`database` 卷挂载到 `/var/lib/postgresql`，PostgreSQL 18 默认使用卷内的 `18/docker`。旧 Compose 将卷挂载到 `/var/lib/postgresql/data`，即使此前已经运行 PostgreSQL 18，直接切换挂载点也不会移动已有数据，可能启动失败或初始化空库。
+
+升级前停止应用写入，使用旧配置导出并验证数据库备份。保留原数据库卷、`node-state` 卷和配置。在新卷按默认布局初始化 PostgreSQL 18，恢复数据库并核对版本、关键数据和节点身份后，再启动新版应用。
 
 ## 配置与 token
 
 | 环境变量 | 默认值 / 说明 |
 | --- | --- |
 | `mode` | 主站 `production`，镜像 `mirror` |
-| `mirror_enabled` | 代码缺省 `true` 保持既有镜像兼容；普通主站 Compose/示例默认 `false`，有镜像时显式开启 |
+| `mirror_enabled` | 默认 `false`，提供同步的主站须显式开启。镜像节点模板和镜像 Compose 已开启 |
 | `mirror_backupOnStartup` | 代码缺省 `true`；普通主站 Compose 默认 `false`，控制启动时缺少有效快照是否立即生成 |
-| `mirror_primaryURL` | 镜像必填，上游 HTTPS origin，不包含 `/api` 路径 |
+| `mirror_primaryURL` | 上游默认 `https://bsb.prts.cc`。Compose 优先使用非空的 `MIRROR_PRIMARY_URL`，其次是 `mirror_primaryURL`，两者均为空时沿用 JSON5 或内置默认值。地址不包含 `/api` 路径 |
 | `mirror_publicURL` | 镜像必填，本机公网 HTTPS origin |
 | `mirror_name` | `Mirror` |
-| `mirror_token` | 默认空。启用鉴权时，首次启动前填入主站签发的完整邀请 token，绑定后继续使用 |
-| `mirror_requireAuth` | `true`；主站拉取和上报鉴权开关（默认开启，设为 `false` 才允许匿名节点） |
+| `mirror_token` | 镜像必填。首次启动前填入主站签发的完整邀请 token，绑定后继续使用 |
 | `mirror_directoryEnabled` | `true`；主站镜像目录开关 |
 | `mirror_intervalMs` | `300000`；五分钟同步一次，启动时立即尝试 |
 | `mirror_backupSchedule` | `0 6 * * *`，Asia/Shanghai |
 | `mirror_cleanupManagedBackups` | `false`，开启后仅回收当前节点登记且内容未变的过期快照 |
 | `mirror_backupDays` / `mirror_logDays` | `7` / `30` |
-| `mirror_queueMaxBytes` | `104857600`；遗留待处理操作的 JSON 正文容量上限 |
 | `mirror_requestMaxBytes` | `1048576`；同步请求大小上限 |
 | `mirror_stateDirectory` | 节点签名私钥和恢复中间文件；必须持久化 |
 | `mirror_backupDirectory` | 主站内部备份与可下载业务快照；必须持久化 |
 
-镜像节点需要本地数据库写权限，用于保存复制数据和本地队列。镜像通过路由禁止管理写入。
+镜像节点需要本地数据库写权限，用于保存复制数据和同步状态。
 
-主站管理员在部署镜像之前签发邀请，名称用于标记待领取的邀请。通过私密渠道将命令输出的完整 token 交给镜像运营者。每个新节点单独签发一次。
-
-```sh
-# 主站签发新邀请，无需节点 UUID，名称可省略
-bsb invite '镜像名称'
-# 主站取消尚未使用的邀请，参数是 token 中第一个点之前的邀请 ID
-bsb revoke INVITATION_UUID
-# 镜像查询已有节点的 UUID 和公钥，首次部署无需此步骤
-bsb identity
-# 主站撤销已绑定节点，使用真实节点 UUID
-bsb revoke NODE_UUID
-```
+主站管理员启用 Redis 并配置 `adminUserID` 后，登录[管理端](Admin.md)，在 `/admin/nodes` 为每个镜像单独创建邀请。完整 token 只显示一次，请通过私密渠道交给镜像运营者。管理员可在同一页面取消未领取的邀请或撤销已绑定节点。镜像管理员可在本机 `/admin/` 查看节点 UUID。
 
 首次启动前将完整邀请填入镜像的 `MIRROR_TOKEN`，只需启动一次。镜像会自动生成并持久化签名身份，随后携带 token 上报。主站验证节点 UUID 与公钥的对应关系、请求签名和 HTTPS 回源挑战。验证失败不消耗邀请。首次验证成功时，主站在一个数据库更新中将邀请绑定到该 UUID 和公钥，名称改为节点上报的名称。若两个节点同时使用同一邀请，仅首个成功绑定的节点获准接入，另一个收到 HTTP 401。
 
 绑定发生在下载快照之前。即使下载失败或应用重启，原节点仍可用同一个 token 和原私钥重试。请保留 `MIRROR_TOKEN` 和 `node-state` 卷。丢失节点私钥时，应撤销旧 UUID 以释放原公网地址，再用新邀请部署。不要在多台机器间复制身份卷。主站只保存 token 的 SHA-256 摘要，待绑定邀请不会出现在公开目录。
 
-**升级后，主站只接受邀请格式的 token。**旧版按 UUID 签发的 token 无法继续上报、下载快照、拉取增量或转发写入。迁移旧节点或轮换凭据时，先在主站执行 `bsb revoke NODE_UUID`，再用 `bsb invite '镜像名称'` 创建新邀请。镜像保留原 `node-state` 卷，更新 `MIRROR_TOKEN` 后重建应用容器，使用原 UUID 完成新绑定。撤销和重新邀请之间，节点无法同步。
-
-主站应先升级到支持 `bsb invite` 的版本。此变更沿用协议 v3 与现有数据库结构。
+**升级旧节点或轮换令牌时**，在主站 `/admin/nodes` 撤销原授权并创建新邀请。镜像保留原 `node-state` 卷，更新 `MIRROR_TOKEN` 后重建应用容器，使用原 UUID 完成新绑定。撤销和重新邀请之间，节点无法同步。
 
 ## 快照与增量实现
 
@@ -88,7 +79,7 @@ bsb revoke NODE_UUID
 
 `mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到计划时间，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建也走同一导出入口。旧 CSV/ZIP 导出及独立定时器已经删除。关闭镜像且开启 `dumpDatabase.enabled`、`dumpDatabase.s3Upload.enabled`、`crons.enabled` 时，按 `dumpDatabase.schedule` 生成完整备份并上传 S3。
 
-没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像快照；若仍启用独立备份，则保留相应 PostgreSQL 工具检查和定时备份。普通业务读写继续工作。旧业务数据、回执及队列保留。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
+没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像快照；若仍启用独立备份，则保留相应 PostgreSQL 工具检查和定时备份。普通业务读写继续工作。保留已有业务数据和回执。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
 
 重新启用后，程序在安装捕获触发器的同一事务中重置本地复制日志、epoch 和快照引用。关闭期间的数据修改无法补成旧增量，因此既有镜像必须获取新快照；不要在仍需保持增量连续性的主站关闭此开关。
 
@@ -102,7 +93,7 @@ bsb revoke NODE_UUID
 
 共用的是完整归档中的数据：数据库只执行一次 `pg_dump`，但白名单行数/哈希校验仍会扫描业务表，镜像文件的筛选和压缩也仍需要 CPU/I/O。此改动不承诺备份完全没有负载。
 
-通过临时目录完成后再原子发布，失败不会替换上一份快照。Docker 使用 PostgreSQL 18 的 `pg_dump`、`pg_restore`、`psql` 及匹配的 libpq，启动时仍检查客户端不能旧于数据库服务器。主站和镜像的备份恢复链路按 PostgreSQL 18 验证；PG18 工具生成的 SQL 不保证能恢复到 PG16/17，镜像数据库应与主站对齐。已经使用 PG18 数据库的部署只需更新应用 CI 镜像，不需要修改连接配置或迁移数据库。
+通过临时目录完成后再原子发布，失败不会替换上一份快照。Docker 使用 PostgreSQL 18 的 `pg_dump`、`pg_restore`、`psql` 及匹配的 libpq，启动时仍检查客户端不能旧于数据库服务器。主站和镜像的备份恢复链路按 PostgreSQL 18 验证，镜像数据库应与主站对齐。
 
 触发器在业务事务内记录变更，回滚不会留下事件。单一发布者在 repeatable-read 视图中处理已经提交的事务。事务 ID 和自增分配顺序不代表提交顺序，因此发布时重新读取受影响主键的权威行状态；并发事务触及同一行时发布相同视图中的最终状态，避免旧事件覆盖新值。下发包含删除；TRUNCATE 会使原代次失效并生成新快照。
 
@@ -110,9 +101,9 @@ bsb revoke NODE_UUID
 
 镜像按数值游标每次最多读取 100 笔小事务，超大事务分块下载，校验 SHA-256 后按事务原子应用数据和游标。行 JSON 与 64 位游标以字符串传输，避免 JavaScript 数字截断。快照中已包含的待发布事务按事务 ID 跳过。大事务传输分块在磁盘暂存，完整应用时仍需要与事务大小相应的内存。
 
-恢复前保留 `before-restore.dump`。镜像校验 gzip 文件 SHA-256 后解压白名单 SQL，由 Go 解析白名单表的 COPY 数据，在同一数据库事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，不删除本机队列、身份或运维状态。游标超过 30 天保留窗口、数据代次变化或 TRUNCATE 会触发重新初始化。恢复前的本地保护备份与主站的定时导出用途不同，仍独立生成。
+恢复前保留 `before-restore.dump`。镜像校验 gzip 文件 SHA-256 后解压白名单 SQL，由 Go 解析白名单表的 COPY 数据，在同一数据库事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，保留本机身份和运维状态。游标超过 30 天保留窗口、数据代次变化或 TRUNCATE 会触发重新初始化。恢复前的本地保护备份与主站的定时导出用途不同，仍独立生成。
 
-主站和镜像需要配套升级到协议 v3，公开 API 仍为 v1。先保留升级前的数据库、身份和配置备份。私有迁移 20 移除每日统计捕获触发器并废弃旧快照与旧副本进度。下一次启用复制会建立新 epoch，重新初始化复制日志。私有迁移 21 增加统计表。迁移 22 增加仅主站使用的回填进度字段，保留已完成的汇总。21 升至 22 不改变 v3 协议或复制白名单。主站和镜像的 schema 版本仍需一致，新镜像还原前需确认快照版本匹配。确认主站生成 v3 快照后再启动升级后的镜像。未启用 `backupOnStartup` 时，新快照需要等到下一次计划备份。旧协议不能读取新快照，旧快照也不再提供下载。
+主站和镜像使用协议 v3，公开 API 仍为 v1。升级前备份数据库、节点身份和配置。主站与镜像均需 `public 48`、`private 22`。从 `47/22` 升级时，`videoInfo` 的列名变更会使旧增量日志和快照失效。主站下一次启用复制时建立新 epoch。请先升级主站，确认生成匹配的新快照后再升级镜像，镜像会重新拉取全量数据。若未启用 `backupOnStartup`，可手动执行 `bsb backup` 或等待计划备份。
 
 ## 普通操作与上游转发
 
@@ -129,11 +120,9 @@ X-Mirror-Operation-ID: 操作UUID
 
 主站执行转发请求时重新进行完整业务校验、权限计算以及按客户端的访问限流/VIP 例外（包括超额跳过统计沿用原接口 HTTP 200 行为）；不能从镜像直接设置 VIP、封禁、锁定字段或票数。业务写入与操作回执在同一事务提交，网络重试导致的重复 `operation_id` 返回原回执。超过 30 天的操作将被拒绝。
 
-## 遗留队列存储升级（private schema 19）
+## 升级前检查
 
-普通新写请求继续同步转发主站，不重新启用离线排队。遗留 `private.mirror_outbox` 改为直接保存 JSON 正文：第 19 号迁移将 `encrypted` 字段改名为 `payload`，容量按 UTF-8 正文字节数计算，不再生成队列加密密钥或加密新操作。队列仍不加入镜像业务数据同步。
-
-Go 版回放旧密文时只在内存中解密，保留 `identity.json` 的旧密钥。已经转换为 JSON 的旧请求仍可回放。缺少旧密钥或密文损坏会导致回放报错。处理完成后保留状态和回执，清空请求正文。升级前应备份数据库与对应的节点身份文件。回退到使用 `encrypted` 的版本时还需恢复配套的数据库。
+镜像将写入同步转发给主站。升级前，请在旧版本中处理完 `private.mirror_outbox` 里状态为 `queued` 或 `accepted` 的请求，并备份数据库和节点身份文件。新版保留历史记录，停止解密和回放这些请求，接管主站时也不会补写。
 
 ## HTTP 协议 v3
 
@@ -144,29 +133,29 @@ Go 版回放旧密文时只在内存中解密，保留 `identity.json` 的旧密
 | `GET /status` | 基础依赖、角色、初始化阶段、上次同步时间 |
 | `GET /challenge?nonce=...` | 节点对 nonce、ID、健康状态签名，供主站 HTTPS 回源验证 |
 | `POST /report` | 节点 ID、名称、公钥、公网地址及状态；回源验证后才能同步 |
-| `GET /snapshot` | 当前完整业务快照清单；未生成时 503 |
-| `GET /snapshot/:id/download` | 只下载对应 `business.sql.gz`，从不下发完整归档 |
+| `GET /snapshot` | 返回原始快照清单。缺失、版本或代次不匹配时返回 503 |
+| `GET /snapshot/:id/download` | 仅下载当前有效快照的 `business.sql.gz`，过期或版本不匹配时返回 409 |
 | `GET /changes?epoch=...&cursor=...&offset=...&highWater=...` | 固定高水位，普通页使用 `events` 数组，大事务使用 `event` 分块，需重建时 409 |
 | `POST /upload` | `{operations:[...]}`，在线计数批次附带 `viewBatch=true`，返回按序逐项操作结果 |
 | `POST /ack` | `{epoch,cursor}`，确认落库游标 |
 | `GET /list` | 可用镜像地址及名称；关闭时 404 |
 
-除基础状态、挑战和可选公开目录外，请求包含 `X-Mirror-ID`、`X-Mirror-Time`、`X-Mirror-Signature`。签名原文为 JSON 数组 `[method, pathWithQuery, timestamp, bodyOrNull]`，使用节点 Ed25519 私钥。时间窗口五分钟；操作重放再由数据库回执去重。健康验证有效十分钟，目录仅包含已就绪且最近十五分钟在线的节点。
+除基础状态、挑战和可选公开目录外，请求包含 `Authorization: Bearer <邀请 token>`、`X-Mirror-ID`、`X-Mirror-Time`、`X-Mirror-Signature`。签名原文为 JSON 数组 `[method, pathWithQuery, timestamp, bodyOrNull]`，使用节点 Ed25519 私钥。时间窗口五分钟；操作重放再由数据库回执去重。健康验证有效十分钟，目录仅包含已就绪且最近十五分钟在线的节点。
 
 HTTPS 回源校验证书并固定 DNS 解析结果，拒绝内网、回环、保留地址和重定向。目录不会暴露 token、公钥、数据库凭据或内部健康细节。公网入口需要允许初始化阶段的挑战访问。
 
 ## 手动接管与回退
 
-1. 核对最近一次成功同步时间、队列积压和本机数据库健康，隔离旧主站写入口。同步周期不是零数据丢失承诺；未下发的数据无法凭空恢复。
+1. 核对最近一次成功同步时间、增量游标和本机数据库健康，隔离旧主站写入口。同步周期不是零数据丢失承诺；未下发的数据无法凭空恢复。
 2. 保留当前数据库、配置、节点身份卷和原 CI 镜像引用。只有在节点获授权接管主站时，才为新的主站配置原主站的 `globalSalt`，以便匹配历史 IP 哈希。需要管理员时再配置 `adminUserID`。
 3. 按正常配置发布流程，将 `BSB_MODE` 改为 `production` 并重建应用容器，保留所有数据卷。
-4. 服务核对已初始化状态，停止上游同步，调整序列、处理本机剩余队列、建立新代次并启用主站每日备份。无法重验的请求保留重试。
-5. 验证 `/api/ready`、`/api/status` 角色、关键读写和依赖。其他镜像修改上游地址后按新代次重新初始化。镜像 token 不复制；新主站开启鉴权时，须在新主站为其他节点签发 token。
+4. 服务核对已初始化状态，停止上游同步，调整序列、建立新代次并启用主站每日备份。
+5. 验证 `/api/ready`、`/api/status` 角色、关键读写和依赖。其他镜像修改上游地址后按新代次重新初始化。镜像 token 不复制，须在新主站 `/admin/nodes` 为其他节点重新签发邀请。
 6. 原主站重新加入时以镜像运行并从新主站初始化；不自动合并两个主站的写入。
 
 镜像接管后，累计浏览量以最后成功同步的状态为准。统计接口继续开放，只使用本地已有的每日记录。镜像不复制每日明细，缺失的历史无法从累计浏览量还原。需要完整历史时，应恢复并核对原主站的统计备份。
 
-回退 v2 必须恢复配套的升级前数据库和配置，不能只切换应用镜像。第 47 号历史迁移仍删除旧 `public.mirrors`；新实现使用第 18 号私有迁移建立的独立表，不复用旧协议。
+回退到旧数据库版本时，先保全升级后的写入，再按回退方案恢复配套的数据库、配置和 CI 产物。
 
 ## 开发验证
 

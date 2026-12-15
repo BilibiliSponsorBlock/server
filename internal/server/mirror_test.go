@@ -44,7 +44,6 @@ func TestMirrorTLS(t *testing.T) {
 	mirror.C.Mode = "mirror"
 	for _, s := range []*Server{primary, mirror} {
 		s.C.Mirror.Enabled = true
-		s.C.Mirror.RequireAuth = true
 		s.C.Mirror.RequestMaxBytes = 16384
 		s.C.Mirror.Name = "test"
 		s.C.Mirror.PrimaryURL = mainAPI.URL
@@ -64,12 +63,31 @@ func TestMirrorTLS(t *testing.T) {
 	}
 	mirror.C.Mirror.Token = secret
 	k := seed(t, primary, "BV9999999999")
+	exec(ctx, primary.db, `INSERT INTO public."videoInfo" ("videoID",cid,"channelID",title,part,"partTitle",published) VALUES ('bv','1','owner','video',1,'snapshot',120)`)
 	if e := primary.mirror.backup(ctx); e != nil {
 		t.Fatal(e)
 	}
 	if e := mirror.mirror.sync(ctx); e != nil {
 		t.Fatal(e)
 	}
+	if one(ctx, mirror.db, `SELECT "partTitle" FROM public."videoInfo" WHERE "videoID"='bv'`)["partTitle"] != "snapshot" {
+		t.Fatal("snapshot lost part title")
+	}
+	exec(ctx, primary.db, `UPDATE public."videoInfo" SET "partTitle"='incremental' WHERE "videoID"='bv'`)
+	// Older manifests must never be relabeled or served by direct download.
+	snap := parsed[manifest](t, string(encode(state(ctx, primary.db, "snapshot"))))
+	for _, v := range []schemaVersions{{"47", "22"}, {"48", "21"}} {
+		stale := snap
+		stale.Versions = v
+		store(ctx, primary.db, "snapshot", stale)
+		if err := mirror.mirror.primary(ctx, "snapshot", nil, &manifest{}); err != upstreamError(503) {
+			t.Fatalf("stale manifest: %v", err)
+		}
+		if err := mirror.mirror.primary(ctx, "snapshot/"+snap.ID+"/download", nil, &M{}); err != upstreamError(409) {
+			t.Fatalf("stale download: %v", err)
+		}
+	}
+	store(ctx, primary.db, "snapshot", snap)
 	if !mirror.mirror.ready.Load() {
 		t.Fatal("not ready")
 	}
@@ -113,6 +131,9 @@ func TestMirrorTLS(t *testing.T) {
 		if v := num(one(ctx, s.db, `SELECT views FROM "sponsorTimes" WHERE "UUID"=$1`, k)["views"]); v != 145 {
 			t.Fatalf("%s views %v", s.C.Mode, v)
 		}
+	}
+	if one(ctx, mirror.db, `SELECT "partTitle" FROM public."videoInfo" WHERE "videoID"='bv'`)["partTitle"] != "incremental" {
+		t.Fatal("incremental sync lost part title")
 	}
 	if got := num(one(ctx, mirror.db, "SELECT count(*) n FROM private.segment_daily_stats")["n"]); got != 0 {
 		t.Fatalf("unexpected replicated daily stats: %v", got)

@@ -140,7 +140,7 @@ func (s *Server) invalidate(keys ...string) {
 			physical = append([]string{}, keys...)
 			for _, key := range keys {
 				if s.compressed(key) {
-					physical = append(physical, key+".c")
+					physical = append(physical, key+compressedSuffix)
 				}
 			}
 		}
@@ -157,7 +157,7 @@ func (s *Server) invalidate(keys ...string) {
 }
 func (s *Server) videoKeys(id string) []string {
 	prefix := sha(id)[:4]
-	return []string{"go:video:" + id, "go:prefix:" + prefix, "go:label:" + s.version + ":prefix:" + prefix, "go:label:" + s.version + ":id:" + id, "go:port:" + id, "go:port:" + prefix[:3], "segments.v5.YouTube.videoID." + id, "segments.v5.YouTube." + prefix}
+	return []string{"go:video:" + id, "go:prefix:" + prefix, "go:label:" + s.version + ":prefix:" + prefix, "go:label:" + s.version + ":id:" + id, "go:port:" + id, "go:port:" + prefix[:3]}
 }
 func (q *request) invalidateVideo(id string) {
 	fn := func() { q.invalidate(q.videoKeys(id)...) }

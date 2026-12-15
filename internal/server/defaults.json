@@ -1,13 +1,12 @@
 {
   "mirror": {
     "adminUserID": "",
-    "enabled": true,
+    "enabled": false,
     "backupOnStartup": true,
-    "primaryURL": "",
+    "primaryURL": "https://bsb.prts.cc",
     "publicURL": "",
     "name": "Mirror",
     "token": "",
-    "requireAuth": true,
     "directoryEnabled": true,
     "intervalMs": 300000,
     "stateDirectory": "./databases/mirror-state",
@@ -16,7 +15,6 @@
     "backupDays": 7,
     "cleanupManagedBackups": false,
     "logDays": 30,
-    "queueMaxBytes": 104857600,
     "requestMaxBytes": 1048576
   },
   "statistics": {
@@ -37,11 +35,9 @@
   "ota": {
     "enabled": false
   },
-  "maxTitleLength": 110,
   "maxNumberOfActiveWarnings": 1,
   "hoursAfterWarningExpires": 16300000,
   "adminUserID": "",
-  "minReputationToSubmitFiller": 0,
   "globalSalt": null,
   "mode": "",
   "bilibiliApiURL": "https://api.bilibili.com",
@@ -51,7 +47,6 @@
     "enabled": true,
     "apiProxyURL": "",
     "cdnFallbackProxyURL": "",
-    "cdnTLSMaxVersion": "TLSv1.2",
     "cacheDirectory": "./databases/cache/cid",
     "cacheMaxBytes": 268435456,
     "cacheMaxEntries": 4096
@@ -81,12 +76,8 @@
     "db": "sponsorTimes",
     "max": 10,
     "connectionTimeoutMillis": 5000,
-    "idleTimeoutMillis": 10000,
-    "maxTries": 3,
     "maxActiveRequests": 0,
-    "timeout": 60000,
     "highLoadThreshold": 10,
-    "redisTimeoutThreshold": 1000,
     "sslmode": "disable"
   },
   "postgresReadOnly": {
@@ -100,8 +91,6 @@
     "readTimeout": 250,
     "max": 10,
     "connectionTimeoutMillis": 5000,
-    "idleTimeoutMillis": 10000,
-    "maxTries": 3,
     "fallbackOnFail": true,
     "stopRetryThreshold": 800,
     "sslmode": "disable"
@@ -133,14 +122,8 @@
       "host": "",
       "port": 0
     },
-    "disableOfflineQueue": true,
     "expiryTime": 86400,
     "getTimeout": 40,
-    "maxConnections": 15000,
-    "maxWriteConnections": 1000,
-    "commandsQueueMaxLength": 3000,
-    "stopWritingAfterResponseTime": 50,
-    "responseTimePause": 1000,
     "disableHashCache": false,
     "clientCacheSize": 33554432,
     "useCompression": false,
@@ -156,16 +139,12 @@
       "host": "",
       "port": 0
     },
-    "disableOfflineQueue": true,
     "weight": 1
   },
   "redisRateLimit": true,
-  "tokenSeed": "",
   "minUserIDLength": 30,
-  "useCacheForSegmentGroups": false,
   "maxConnections": 100,
   "maxResponseTime": 1000,
-  "maxResponseTimeWhileLoadingCache": 2000,
   "categories": {
     "sponsor": {
       "enabled": true,

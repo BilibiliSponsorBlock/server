@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -67,78 +66,81 @@ func connect(ctx context.Context, c Config) (*sql.DB, error) {
 
 var integers = regexp.MustCompile(`(?i)integer`)
 
+const (
+	publicVersion  = 48
+	privateVersion = 22
+)
+
 func migrate(ctx context.Context, db *sql.DB, c Config) error {
-	conn, e := db.Conn(ctx)
-	if e != nil {
-		return e
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	defer conn.Close()
-	do := func(query string) error { _, err := conn.ExecContext(ctx, query); return err }
-	if e = do("SELECT pg_advisory_lock(76143009)"); e != nil {
-		return e
+	defer tx.Rollback()
+	do := func(query string) error { _, err := tx.ExecContext(ctx, query); return err }
+	if err := do("SELECT pg_advisory_xact_lock(76143009)"); err != nil {
+		return err
 	}
-	defer conn.ExecContext(context.Background(), "SELECT pg_advisory_unlock(76143009)")
-	defer conn.ExecContext(context.Background(), "RESET search_path")
-	fresh := false
+	var missingPublic, missingPrivate bool
+	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('public.config') IS NULL,
+		to_regclass('private.config') IS NULL`).Scan(&missingPublic, &missingPrivate); err != nil {
+		return err
+	}
+	if missingPublic != missingPrivate || missingPublic && !c.CreateDatabaseIfNotExist {
+		return fmt.Errorf("missing schema configuration (public missing=%t, private missing=%t)", missingPublic, missingPrivate)
+	}
+	if missingPrivate {
+		if err := do("CREATE SCHEMA IF NOT EXISTS private"); err != nil {
+			return err
+		}
+	}
+	run := func(name string) error {
+		b, err := os.ReadFile(filepath.Join(c.SchemaFolder, name))
+		if err != nil {
+			return err
+		}
+		if err := do(integers.ReplaceAllString(string(b), "NUMERIC")); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		return nil
+	}
+	// Public migrations can also update private replication metadata.
 	for _, entry := range []struct {
-		schema, prefix string
-		target         int
-	}{{"public", "sponsorTimes", 47}, {"private", "private", 22}} {
-		var missing bool
-		if e = conn.QueryRowContext(ctx, "SELECT to_regclass($1) IS NULL", entry.schema+".config").Scan(&missing); e != nil {
-			return e
+		schema, prefix  string
+		minimum, target int
+	}{{"private", "private", 22, privateVersion}, {"public", "sponsorTimes", 47, publicVersion}} {
+		if err := do("SET LOCAL search_path=" + entry.schema); err != nil {
+			return err
 		}
-		if entry.schema == "public" {
-			fresh = missing
-		}
-		if missing && (!fresh || !c.CreateDatabaseIfNotExist) {
-			return fmt.Errorf("missing %s schema configuration", entry.schema)
-		}
-		if missing && entry.schema == "private" {
-			if e = do("CREATE SCHEMA IF NOT EXISTS private"); e != nil {
-				return e
-			}
-		}
-		if e = do("SET search_path=" + entry.schema); e != nil {
-			return e
-		}
-		run := func(name string) error {
-			b, err := os.ReadFile(filepath.Join(c.SchemaFolder, name))
-			if err != nil {
+		if missingPublic {
+			if err := run("_" + entry.prefix + ".db.sql"); err != nil {
 				return err
-			}
-			if err = do(integers.ReplaceAllString(string(b), "NUMERIC")); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			return nil
-		}
-		if missing {
-			if e = run("_" + entry.prefix + ".db.sql"); e != nil {
-				return e
 			}
 		}
 		var version int
-		e = conn.QueryRowContext(ctx, "SELECT value FROM config WHERE key='version'").Scan(&version)
-		if e != nil && !(missing && errors.Is(e, sql.ErrNoRows)) {
-			return e
+		if err := tx.QueryRowContext(ctx, "SELECT value FROM config WHERE key='version'").Scan(&version); err != nil {
+			return fmt.Errorf("read %s schema version: %w", entry.schema, err)
 		}
-		if version > entry.target {
-			return fmt.Errorf("unsupported %s schema %d", entry.schema, version)
+		if version < entry.minimum || version > entry.target {
+			return fmt.Errorf("unsupported %s schema %d (supported %d through %d)", entry.schema, version, entry.minimum, entry.target)
 		}
 		for i := version + 1; i <= entry.target; i++ {
-			if e = run(fmt.Sprintf("_upgrade_%s_%d.sql", entry.prefix, i)); e != nil {
-				return e
+			if err := run(fmt.Sprintf("_upgrade_%s_%d.sql", entry.prefix, i)); err != nil {
+				return err
 			}
 		}
-		if e = run("_" + entry.prefix + "_indexes.sql"); e != nil {
-			return e
+		if err := run("_" + entry.prefix + "_indexes.sql"); err != nil {
+			return err
 		}
 	}
 	// Local credentials are not part of the replicated schema or snapshot protocol.
-	return do(`CREATE TABLE IF NOT EXISTS private.admin_credentials (
+	if err := do(`CREATE TABLE IF NOT EXISTS private.admin_credentials (
 		role text NOT NULL, id_hash text NOT NULL, salt bytea NOT NULL,
 		password_hash bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
-		PRIMARY KEY (role, id_hash))`)
+		PRIMARY KEY (role, id_hash))`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Only raise database errors at the handler boundary. Any open transaction rolls back first.

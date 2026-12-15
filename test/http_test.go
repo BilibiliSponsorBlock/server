@@ -60,14 +60,14 @@ func TestGoHTTP(t *testing.T) {
 		for range 2 {
 			runCLI(t, f.binary, f.dir, map[string]string{"mode": "init-db-and-exit"}, true, "-config", f.configPath)
 		}
-		equal(t, f.scalar(t, `SELECT value::int FROM public.config WHERE key='version'`), 47)
+		equal(t, f.scalar(t, `SELECT value::int FROM public.config WHERE key='version'`), 48)
 		equal(t, f.scalar(t, `SELECT value::int FROM private.config WHERE key='version'`), 22)
 	})
 	p := f.start(t)
 	t.Run("health_and_routing", func(t *testing.T) {
 		runCLI(t, f.binary, f.dir, map[string]string{"port": p.port}, true, "-config", f.configPath, "-healthcheck")
 		status := decode[object](t, p.request(t, "GET", "/api/status", nil, 200))
-		equal(t, status["db"], float64(47))
+		equal(t, status["db"], float64(48))
 		equal(t, status["role"], "primary")
 		caps := decode[object](t, p.request(t, "GET", "/api/capabilities", nil, 200))
 		equal(t, caps["writePolicy"], "local")

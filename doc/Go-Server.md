@@ -36,7 +36,7 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 ### 配置
 
-`internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时优先读取 `config.json5`，仅当该文件不存在时兼容旧的 `config.json`；JSON5 语法错误会直接报错，不会回退到旧配置。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。分类覆盖使用 JSON 中的 `categories`。`UPDATE_PUBLISH_KEY` 单独由环境提供。
+`internal/server/defaults.json` 提供内置默认值。`-config` 指定的配置文件使用 JSON5，支持行注释、块注释、单引号、未加引号的键名和尾逗号，也兼容普通 JSON。不传 `-config` 时只读取当前目录的 `config.json5`，缺失或语法错误时直接退出。配置文件覆盖默认值，已知标量键可用非空的同名环境变量覆盖，嵌套键使用下划线连接，如 `postgres_host`、`redis_socket_port`、`mirror_enabled`、`statistics_flushIntervalMs`。键名区分大小写。Redis 地址使用 `redis.socket` 和 `redisRead.socket`，分类覆盖使用 `categories`。主库和只读库各自使用单个数据库，配置 `privateDB` 会阻止启动。`UPDATE_PUBLISH_KEY` 单独由环境提供。
 
 服务每次加载配置时都会读取**配置文件所在目录**的可选 `.env`。例如 `-config ./local/config.json5` 对应 `./local/.env`。复制 [`.env.example`](../.env.example) 为 `.env` 并按需取消注释。配置文件仍须存在，只使用变量时可写 `{}`。非空标量的优先级为进程环境变量、`.env`、配置文件、内置默认值。进程已定义的空值会屏蔽 `.env` 的同名项，保留配置文件值。内置分类单独合并，`categories` 中显式指定的属性优先于环境变量，数组仍在 JSON5 中设置。
 
@@ -56,20 +56,13 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 
 ## 数据库与镜像
 
-[数据库结构](DatabaseSchema.md)中，`public` 版本为 47，`private` 版本为 22，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库升级前先备份，计划切换时保留主站原 `globalSalt`、配置、节点身份及回滚产物。`mode=mirror` 忽略 `globalSalt` 和 `adminUserID`，镜像部署使用[独立示例](../config/mirror.json5.example)，不要复制主站的配置文件。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
+[数据库结构](DatabaseSchema.md)中，`public` 版本为 48，`private` 版本为 22，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库最低直接升级版本为 `public 47` 和 `private 22`。升级前先备份，计划切换时保留主站原 `globalSalt`、配置、节点身份及回滚产物。`mode=mirror` 忽略 `globalSalt` 和 `adminUserID`，镜像部署使用[独立示例](../config/mirror.json5.example)，不要复制主站的配置文件。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
 
 `docker/compose.mirror.yml` 自带的 PostgreSQL 镜像默认没有开启 TLS。需要 TLS 时，在实际使用的这份 Compose 中为数据库配置 `ssl=on`、`ssl_cert_file`、`ssl_key_file`，并只读挂载服务器证书与密钥；证书需包含 DNS 名 `database`，密钥遵守 PostgreSQL 的属主与权限要求。Go 容器只挂载签发证书的 CA，将 `postgres_sslmode` 设为 `verify-full`，并用 `PGSSLROOTCERT` 指向容器内的 CA 文件。参考[镜像配置](Mirror.md)。
 
-```sh
-# 主站创建邀请，将完整输出私下交给一个新节点，首次启动前填入 MIRROR_TOKEN
-./dist/bsb -config config.json5 invite 'Mirror'
-# 镜像节点查询已有身份，首次部署无需手动获取 UUID
-./dist/bsb -config config.json5 identity
-# 主站撤销指定节点。旧版 token 已失效，撤销后用 invite 创建新邀请。
-./dist/bsb -config config.json5 revoke NODE_UUID
-```
+主站默认关闭镜像同步。需要接入节点时，启用 `mirror.enabled`，配置 Redis 和主站管理员身份，在[管理端](Admin.md)的 `/admin/nodes` 为每个镜像分别签发邀请。未领取的邀请和已绑定节点都可在该页面撤销。
 
-镜像需启用 `mirror.enabled` 并配置本节点的 `mirror.publicURL`，上游启用鉴权时还需配置 `mirror.token`。请同时配置上游 `mirror.primaryURL`。两个地址应为可验证的公网 HTTPS origin。启动时经签名上报和回源验证，主站将邀请原子绑定至节点 UUID 和公钥，然后镜像恢复白名单快照并回放增量。重启时保留原 token 和身份卷。详见[镜像邀请与撤销](Mirror.md#配置与-token)。快照仅解析允许的 COPY 数据，恢复失败时数据库事务回滚。节点恢复前会生成临时保护备份，恢复成功后移除该临时文件。
+镜像需启用 `mirror.enabled` 并配置本节点的 `mirror.publicURL` 和 `mirror.token`。`mirror.primaryURL` 默认为 `https://bsb.prts.cc`。两个地址应为可验证的公网 HTTPS origin。启动时经签名上报和回源验证，主站将邀请原子绑定至节点 UUID 和公钥，然后镜像恢复白名单快照并回放增量。重启时保留原 token 和身份卷。详见[镜像邀请与撤销](Mirror.md#配置与-token)。快照仅解析允许的 COPY 数据，恢复失败时数据库事务回滚。节点恢复前会生成临时保护备份，恢复成功后移除该临时文件。
 
 `internal/server/tables.go` 中的 25 张表包含分段和原有用户、投票、权限等业务信息。`public.sponsorTimes` 仅 `views` 改变时传递增量。`private.segment_daily_stats`、面板及贡献汇总、统计队列和在线使用量回执留在主站。镜像的 `overview`、`leaderboard`、`communityStats`、`contributionStats` 通过主站公开接口获取。接管前须隔离原主站。接管后统计接口继续开放，但无法从累计值还原缺失的每日历史。
 
@@ -120,7 +113,7 @@ BSB_GO_SCALE=1 go test -race ./internal/server -run 'TestLargeBackfill|TestRollu
 
 - `dumpDatabase.enabled` 启用时必须同时启用并配置 `dumpDatabase.s3Upload`，`zipPassword` 指定 AES-256 ZIP 密码。S3 上传开关、端点、桶名、路径、凭据和 ZIP 密码均可通过配置文件或 `dumpDatabase_s3Upload_<字段名>` 环境变量设置，非空环境值优先。例如 `dumpDatabase_s3Upload_enabled=true`、`dumpDatabase_s3Upload_endpoint=https://s3.us-east-1.amazonaws.com`、`dumpDatabase_s3Upload_bucket=your-bucket`、`dumpDatabase_s3Upload_path=database-backups`；备份总开关可用 `dumpDatabase_enabled=true`。客户端校验证书，并固定最终配置的协议、主机及端口；禁止重定向，只有本机 `127.0.0.1` 可用 HTTP。完整 PostgreSQL 自定义格式归档在系统临时目录中暂存，上传成功后清理；上传失败时保留归档并报告路径。镜像快照独立保留，`mirror.cleanupManagedBackups` 默认关闭，打开后只清理本节点登记且哈希匹配的过期镜像快照。
 - `postgresPrivateMax` 控制独立私有连接池。跨 schema 事务始终使用同一连接。可通过 `postgresReadOnly` 为公开分段及标签读取配置副本，`weight=1` 时约一半请求读副本。启用 `fallbackOnFail` 后，副本失败时回退主库，30 秒后再试。
-- `redisRead` 通过独立的 `socket.host`、`socket.port`、`database` 和 `weight` 配置缓存读取副本。限流、租约和写入使用主实例。`redis.useCompression` 为业务缓存启用 LZ4 块、Base64 与 `.c` 键后缀。`redis.dragonflyMode` 额外发布和消费 `__redis__:invalidate` 消息。失效协议已在 Redis 上测试，未使用真实 Dragonfly 进程。
-- Go 使用 `go:` 缓存键和状态指标。若需回滚到历史 TypeScript 产物，不能依赖两种实现之间的缓存失效互通；切换前应核对缓存与数据库兼容性。
+- `redisRead` 通过独立的 `socket.host`、`socket.port`、`database` 和 `weight` 配置缓存读取副本。限流、租约和写入使用主实例。`redis.useCompression` 为业务缓存启用二进制 LZ4 帧和 `.lz4` 键后缀，单条解压后最多 32 MiB。旧压缩键不再读取，等待其自行过期。`redis.dragonflyMode` 额外发布和消费 `__redis__:invalidate` 消息。失效协议已在 Redis 上测试，未使用真实 Dragonfly 进程。
+- 镜像恢复快照时清理 `go:*` 和临时 VIP 的 `vip.temp.*` 缓存，保留 `sha.hash.*` 身份哈希。旧服务的缓存命名空间不再参与失效和清理。
 - CID 验证使用本地模拟元数据和合成预览覆盖核心流程。实际公网 CDN、全部裁剪变体和证据字段仍需对照。镜像签名与双节点测试在 Go 中执行，不再启动历史 Node 后端。
 - 正式发布仍需验证 CI 构建产物、Compose 合并、数据库证书挂载和容器运行；本地 Go 测试不能替代这些检查。发布顺序遵循[生产部署流程](Production-Deployment.md)。

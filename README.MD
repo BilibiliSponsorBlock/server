@@ -8,15 +8,15 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 主站和镜像站均从 `/admin/` 进入，需要启用 Redis。主站使用 `adminUserID`，镜像站使用独立的 `mirror.adminUserID`。已有管理员可沿用原 ID。新建身份时运行 `bsb admin-id`，将 `Configuration hash` 写入该站配置，私密保存 `Login ID`。首次访问输入原始 ID 并设置密码，之后用 ID 和密码登录。
 
-主站可搜索和管理视频片段、管理用户、查看镜像版本和测活时间，并在 `/admin/nodes` 签发或撤销镜像邀请。镜像站可查看同步进度、游标和待确认写入，手动请求同步和查询公开片段。详见[管理端使用说明](doc/Admin.md)。
+主站可搜索和管理视频片段、管理用户、查看镜像版本和测活时间，并在 `/admin/nodes` 签发或撤销镜像邀请。镜像站可查看同步进度和游标，手动请求同步和查询公开片段。详见[管理端使用说明](doc/Admin.md)。
 
 # Docker 一键部署
 
 需要 Linux x86_64、Docker Engine 和 Docker Compose **2.24.0 或更新版本**。在已检出目标提交的仓库根目录执行下列命令。公网访问通过 HTTPS 反向代理转发到本机 `127.0.0.1:9876`，镜像节点必须能被主站通过其 HTTPS 域名访问。
 
-主站和 mirror **共用同一个预构建镜像**：`ghcr.io/bilibilisponsorblock/server-go`。[CI 构建工作流](.github/workflows/build-and-publish.yml)在 `master` / `golang` 分支推送时发布 `dev`，正式 tag 发布 `latest`，每次同时发布 `sha-<完整提交号>`。部署前确认目标提交的检查和镜像构建均成功，将下面的 `BSB_IMAGE` 设置为对应的 `sha-...` 标签或固定 digest；具体核验步骤见 [CI 产物部署](doc/Production-Deployment.md#ci-产物部署)。
+主站和镜像节点默认使用 [GHCR 发布的镜像](https://github.com/BilibiliSponsorBlock/server/pkgs/container/server-go) `ghcr.io/bilibilisponsorblock/server-go:latest`，需要固定版本时，可用 `BSB_IMAGE` 指定完整镜像标签或 digest。部署前请按 [CI 产物部署](doc/Production-Deployment.md#ci-产物部署)核对目标提交、检查结果和镜像 digest。
 
-以下步骤用于首次部署。已有节点升级应沿用原有 Compose project、配置和持久卷，参照[部署与回退流程](doc/Production-Deployment.md)。
+以下步骤用于首次部署。已有节点升级前请核对[数据库版本与回退流程](doc/Production-Deployment.md)，保留原 Compose project、配置和节点身份卷。旧版镜像 Compose 的数据库卷需要先[迁移到 PostgreSQL 18 默认目录](doc/Mirror.md#数据库卷升级)。
 
 ## Mirror 镜像节点
 
@@ -35,12 +35,10 @@ test -f .deploy/mirror.config.json5 || cp config/mirror.json5.example .deploy/mi
 
 | 字段 | 填写内容 |
 | --- | --- |
-| `BSB_IMAGE` | 已核验的 CI 镜像，例如 `ghcr.io/bilibilisponsorblock/server-go:sha-<完整提交号>` |
 | `POSTGRES_PASSWORD` | 为本节点数据库设置独立的强密码 |
-| `MIRROR_PRIMARY_URL` | 上游主站的 HTTPS 地址，例如 `https://primary.example.com`，不带 `/api` |
 | `MIRROR_PUBLIC_URL` | 本节点的公网 HTTPS 地址，例如 `https://mirror.example.com` |
 | `MIRROR_NAME` | 节点名称 |
-| `MIRROR_TOKEN` | 首次启动前填入主站签发的token |
+| `MIRROR_TOKEN` | 首次启动前填入主站管理员在 `/admin/nodes` 签发的完整邀请 token |
 
 **镜像节点无需配置 `globalSalt` 或 `adminUserID`。** 请勿向镜像分发主站配置。升级已有镜像时，请从镜像的配置文件和环境变量中移除这两项。镜像模式会忽略旧值。[镜像配置示例](config/mirror.json5.example) 已关闭独立数据库备份，运行模式、端口、镜像开关及数据库和 Redis 地址由 Compose 设置。
 
@@ -66,7 +64,7 @@ test -f .deploy/prod.env || cp docker/prod.env.example .deploy/prod.env
 test -f .deploy/prod.config.json5 || cp config/config.json5.example .deploy/prod.config.json5
 ```
 
-在 `.deploy/prod.env` 中，将 `BSB_IMAGE` 设置为已核验的 CI 镜像。端口预设为 `9876`。编辑 `.deploy/prod.config.json5` 的 `postgres`、`redis` 连接信息，启用 Redis，并将 `globalSalt` 和 `adminUserID` 替换为实际值；无管理员时将 `adminUserID` 留空。新主站的盐值可用 `openssl rand -hex 32` 生成，后续升级保持不变。S3 备份默认关闭，需要时按[配置说明](doc/Go-Server.md#配置)启用。
+主站端口在 `.deploy/prod.env` 中预设为 `9876`。编辑 `.deploy/prod.config.json5` 的 `postgres`、`redis` 连接信息，启用 Redis，并将 `globalSalt` 和 `adminUserID` 替换为实际值；无管理员时将 `adminUserID` 留空。新主站的盐值可用 `openssl rand -hex 32` 生成，后续升级保持不变。S3 备份默认关闭，需要时按[配置说明](doc/Go-Server.md#配置)启用。
 
 如果这台主站需要接入 mirror 节点，在 `.deploy/prod.env` 中设置：
 
@@ -106,7 +104,6 @@ mirror 也可使用相同的就绪接口，并将日志命令里的环境文件�
 | 目录 | 用途 |
 | --- | --- |
 | `cmd/bsb/` | Go 服务端和镜像管理命令入口 |
-| `cmd/dbtool/` | Go 数据库切换、回退和校验工具 |
 | `internal/server/` | Go 业务逻辑、嵌入式 SQL、默认配置和原生测试 |
 | `web/` | React + TypeScript + shadcn 网站前端，构建后由 Go 托管 |
 | `test/` | Go 黑盒 HTTP 与进程测试，以及测试覆盖说明 |

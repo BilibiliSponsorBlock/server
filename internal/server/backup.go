@@ -35,7 +35,7 @@ type manifest struct {
 }
 
 func (a manifest) valid() bool {
-	if a.Protocol != 3 || a.Format != "sql-gzip" || !uuidPattern.MatchString(a.ID) || !uuidPattern.MatchString(a.Epoch) || a.Versions.Private != "22" || a.Versions.Public != "47" || a.Bytes <= 0 || len(a.Tables) != len(businessTables) {
+	if a.Protocol != 3 || a.Format != "sql-gzip" || !uuidPattern.MatchString(a.ID) || !uuidPattern.MatchString(a.Epoch) || a.Versions != versions() || a.Bytes <= 0 || len(a.Tables) != len(businessTables) {
 		return false
 	}
 	for _, t := range businessTables {
@@ -121,7 +121,7 @@ func derive(ctx context.Context, archive, dest string) error {
 	proc.Stdout = gz
 	return errors.Join(proc.Run(), gz.Close(), f.Close())
 }
-func manualBackup(c Config) error {
+func ManualBackup(c Config) error {
 	if c.Mode == "mirror" {
 		return errors.New("full backup requires a primary")
 	}
@@ -207,6 +207,13 @@ func (m *mirrorService) backup(ctx context.Context) error {
 			tx, e := conn.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 			must(e)
 			defer tx.Rollback()
+			// Manual backups can run before the primary has migrated and restarted.
+			var actual schemaVersions
+			must(tx.QueryRowContext(ctx, `SELECT (SELECT value FROM public.config WHERE key='version'),
+				(SELECT value FROM private.config WHERE key='version')`).Scan(&actual.Public, &actual.Private))
+			if actual != versions() || state(ctx, tx, "captureDisabled") == true {
+				return errors.New("initialize the primary on the current schema before creating a mirror snapshot")
+			}
 			snap := manifest{ID: uuid(), Protocol: 3, Format: "sql-gzip", Epoch: text(state(ctx, tx, "epoch")), Cursor: text(sequence(state(ctx, tx, "published"))), Versions: versions(), CreatedAt: iso(time.Now().UnixMilli()), Tables: map[string]M{}, Included: []string{}}
 			for _, r := range rows(ctx, tx, "SELECT DISTINCT transaction_id FROM private.mirror_capture") {
 				snap.Included = append(snap.Included, str(r, "transaction_id"))

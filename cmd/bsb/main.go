@@ -15,13 +15,16 @@ import (
 )
 
 func main() {
-	path := flag.String("config", server.DefaultConfigPath(), "JSON5 configuration file (also accepts JSON)")
+	path := flag.String("config", "config.json5", "JSON5 configuration file (also accepts JSON)")
 	health := flag.Bool("healthcheck", false, "check local readiness")
 	flag.Parse()
 	if flag.NArg() == 1 && flag.Arg(0) == "admin-id" {
 		raw, digest := server.NewAdminID()
 		fmt.Printf("Login ID (keep secret): %s\nConfiguration hash: %s\n", raw, digest)
 		return
+	}
+	if flag.NArg() > 0 && (flag.NArg() != 1 || flag.Arg(0) != "backup" || *health) {
+		log.Fatal("usage: bsb [-config FILE] [-healthcheck | backup] | bsb admin-id")
 	}
 	c, e := server.Load(*path)
 	if e != nil {
@@ -36,8 +39,8 @@ func main() {
 		r.Body.Close()
 		return
 	}
-	if flag.NArg() > 0 {
-		if e := server.Manage(c, flag.Args()); e != nil {
+	if flag.Arg(0) == "backup" {
+		if e := server.ManualBackup(c); e != nil {
 			log.Fatal(e)
 		}
 		return

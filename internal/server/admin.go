@@ -189,7 +189,6 @@ func (q *request) adminOverview() result {
 		if st["lastSuccess"] == nil {
 			st["lastSuccess"] = state(q.ctx, q.d, "lastSuccess")
 		}
-		st["pending"] = q.one(`SELECT count(*) AS n FROM private.mirror_outbox WHERE status IN ('queued','accepted')`)["n"]
 	} else {
 		st["nodes"] = q.one(`SELECT count(*) FILTER (WHERE enabled) AS enabled,
 			count(*) FILTER (WHERE enabled AND verified_at>now()-interval '10 minutes' AND last_seen>now()-interval '15 minutes' AND status->>'ready'='true') AS online FROM private.mirror`)

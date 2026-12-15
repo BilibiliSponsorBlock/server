@@ -38,6 +38,5 @@
             statusCode: 200,
         },
     },
-    minReputationToSubmitFiller: -1, // 测试允许新用户提交 filler 分类。
     minUserIDLength: 0, // 允许测试用短用户 ID。
 }

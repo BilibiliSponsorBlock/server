@@ -4,7 +4,7 @@
 
 主站以 `mode: production` 运行，处理查询、提交、投票和管理请求。生产应用使用 [compose.prod.yml](../docker/compose.prod.yml) 配置。
 
-从仓库根目录调用此文件时，使用 `docker compose --project-directory . --env-file .deploy/prod.env -f docker/compose.prod.yml ...`，确保相对路径仍以仓库根目录为基准。复制 `docker/prod.env.example` 准备部署环境文件，将 `BSB_IMAGE` 设置为已核验的 CI 镜像标签或 digest。Compose 只运行预构建镜像；应用 Dockerfile 位于 `docker/Dockerfile`，CI 构建以仓库根目录为 context。首次配置和启动命令见 [README](../README.MD#主服务端)。
+从仓库根目录调用此文件时，使用 `docker compose --project-directory . --env-file .deploy/prod.env -f docker/compose.prod.yml ...`，确保相对路径仍以仓库根目录为基准。复制 `docker/prod.env.example` 准备部署环境文件。省略或留空 `BSB_IMAGE` 时默认使用 `ghcr.io/bilibilisponsorblock/server-go:latest`。需要固定版本时，可用 `BSB_IMAGE` 指定已核验的完整镜像标签或 digest。Compose 只运行预构建镜像；应用 Dockerfile 位于 `docker/Dockerfile`，CI 构建以仓库根目录为 context。首次配置和启动命令见 [README](../README.MD#主服务端)。
 
 ## 环境依赖
 
@@ -52,17 +52,9 @@ openssl rand -hex 32
 | `dumpDatabase.enabled` | 默认关闭；启用时必须同时启用并配置 `dumpDatabase.s3Upload`，上传成功后清理本地临时归档 |
 | `mirror` | 无镜像节点时保留 `enabled=false`；需要镜像时再配置地址、鉴权和备份策略 |
 
-主站使用[主站配置示例](../config/config.json5.example)，镜像节点使用[镜像配置示例](../config/mirror.json5.example)。不要向镜像分发主站的 `globalSalt` 或 `adminUserID`。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。Compose 默认挂载根目录的 `config.json5`；已有文件仍名为 `config.json` 时，可显式设置 `BSB_CONFIG_PATH=./config.json`，容器内统一挂载为 `config.json5`。
+主站使用[主站配置示例](../config/config.json5.example)，镜像节点使用[镜像配置示例](../config/mirror.json5.example)。不要向镜像分发主站的 `globalSalt` 或 `adminUserID`。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。主站 Compose 默认挂载根目录的 `config.json5`，可用 `BSB_CONFIG_PATH` 指定宿主机文件，容器内统一挂载为 `config.json5`。
 
-首次安装空库会初始化两个 schema，后续启动执行结构升级。已有双库部署必须先使用[数据库切换工具](../cmd/dbtool/)完成迁移，并在内部操作清单中明确切换与回退步骤，不能直接升级镜像并删除旧配置。工具使用 `go run ./cmd/dbtool`，也可先用 `go build -o dist/dbtool ./cmd/dbtool` 构建，再通过 `./dist/dbtool` 执行。子命令参数为：
-
-```text
-merge PRIVATE_DUMP TARGET_DB STAGE_DB OWNER
-rollback SOURCE_DB NEW_PRIVATE_DB STAGE_DB OWNER
-verify SOURCE_DB SOURCE_SCHEMA TARGET_DB TARGET_SCHEMA
-```
-
-数据库连接使用 `PGHOST`、`PGPORT`、`PGUSER` 和 `PGSSLMODE`，密码使用 `.pgpass`、`PGPASSFILE` 或 `PGPASSWORD`；可选 `PGMAINTENANCE_DB` 指定维护库。`pg_dump`、`pg_restore` 和 `psql` 必须在 PATH 中。`STAGE_DB` 名称须以 `bsb_cutover_` 开头，工具不会替换已有目标库或 schema，并保留暂存库供检查。先在隔离环境演练并核对可信备份、目标库和暂存库，再在停止写入后按内部操作清单执行生产切换。迁移后设置 `createDatabaseIfNotExist=false`。
+空库首次启动直接初始化 `public 48` 和 `private 22`。已有单库在升级前先备份，核对两个 schema 的版本。`public 47` 与 `private 22` 可以直接升级，应用会在同一事务中将 `videoInfo` 的分 P 标题列改名为 `partTitle`，保留已有值。更早的数据库需先用包含原迁移链的版本升到 `47/22`。旧双库部署需先用原版本完成合库和校验。本版本不提供拆库和合库工具。初始化完成后可设置 `createDatabaseIfNotExist=false`。
 
 启用 [Web 管理端](Admin.md) 时，将 `/admin` 和整个 `/admin/` 路径原样转发至 Go 服务，保留 `Host`，由可信代理覆盖 `X-Forwarded-Proto` 与 `X-Forwarded-For`。外部访问使用 HTTPS。勿缓存管理响应或记录请求正文和 Cookie。
 
@@ -70,9 +62,9 @@ verify SOURCE_DB SOURCE_SCHEMA TARGET_DB TARGET_SCHEMA
 
 本版本新增 `mode=mirror`，使用业务快照和 HTTP 增量同步。旧 `community-mirror` 角色仍不支持；旧节点必须按[镜像部署和接管说明](Mirror.md)初始化，不能复用已经删除的旧协议。镜像使用本机数据库，切主沿用原库。
 
-公共库第 47 号迁移删除 `public.mirrors` 注册表和 `public.config` 中的 `mirrorHeartbeat`，保留其他业务数据。历史第 44 号建表迁移保留，以便既有数据库按顺序升级。部署前保留这些已废弃数据的备份，以支持旧版本回滚。应用升级不会替部署环境删除已有 PostgreSQL 订阅、复制槽或 Nginx 分流规则，这些设施需在确认无使用方后单独退役。
+升级到 `public 48` 会重建复制代次。请先升级主站并生成新版快照，再升级镜像。镜像使用 Compose 自带的 PostgreSQL 时，先核对[数据库卷布局](Mirror.md#数据库卷升级)。
 
-新实现由私有库第 18 号迁移创建 `private.mirror` 及同步元数据表。启用镜像功能的主站按配置统一生成 PostgreSQL 一致性备份与镜像数据，默认计划为每日 06:00（Asia/Shanghai）；两者共用一次 `pg_dump`，旧 CSV/ZIP 导出已移除。镜像同步默认开启 token 鉴权（`mirror_requireAuth=true`），因业务表包含 IP 哈希等内部数据，仅在明确接受风险时可显式设为 `false` 开放匿名拉取。生产 Compose 持久化节点状态及备份卷，应用镜像按下文 CI 产物流程发布。
+私有库基线包含 `private.mirror` 及同步元数据表。启用镜像功能的主站按配置统一生成 PostgreSQL 一致性备份与镜像数据，默认计划为每日 06:00（Asia/Shanghai）；两者共用一次 `pg_dump`，旧 CSV/ZIP 导出已移除。镜像同步必须使用邀请 token，主站管理员通过 `/admin/nodes` 签发和撤销授权。生产 Compose 持久化节点状态及备份卷，应用镜像按下文 CI 产物流程发布。
 
 ## B 站 API 出口
 
@@ -115,7 +107,7 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 应用代码、Dockerfile、Compose 和运行配置的变更均按以下顺序上线：提交并推送到 `master`，等待同一提交的 `Server checks` 和 `Build and publish server` 两个工作流成功，再部署该提交对应的 CI 产物。主站使用已核验产物，不在本机或服务器重新构建生产镜像。
 
-检查定义在 [checks.yml](../.github/workflows/checks.yml)，镜像构建发布定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。包含此工作流的 `golang` 或 `master` 提交推送时会分别启动检查和构建。检查覆盖 Go 构建与测试、前端 TypeScript 构建及隔离 PostgreSQL/Redis 集成。构建独立发布 `server-go:dev`，PR 只运行检查。新建 Git tag 推送或正式 GitHub Release 发布时构建 `server-go:latest`。Dockerfile 分阶段编译 Go 服务和 React 网页。分支镜像用于验证，生产仍需选取 `master` 对应的 SHA 或 digest。
+检查定义在 [checks.yml](../.github/workflows/checks.yml)，镜像构建发布定义在 [build-and-publish.yml](../.github/workflows/build-and-publish.yml)。包含此工作流的 `golang` 或 `master` 提交推送时会分别启动检查和构建。检查覆盖 Go 构建与测试、前端 TypeScript 构建及隔离 PostgreSQL/Redis 集成。构建独立发布 `server-go:dev`，PR 只运行检查。新建 Git tag 推送或正式 GitHub Release 发布时构建 `server-go:latest`。Dockerfile 分阶段编译 Go 服务和 React 网页。分支镜像用于验证。生产部署使用 `latest` 时，需核对其 digest 与目标 `master` 提交对应的 CI 产物一致。
 
 两个分支均可手动触发构建并发布 `dev`。手动构建 tag、更新已有 tag 或删除 tag 均不发布镜像。检查失败不会阻止镜像发布，部署时仍须独立核对检查结果。
 
@@ -123,7 +115,7 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 部署前记录目标完整提交号、成功的 CI 运行链接和镜像 digest。CI 会发布 `sha-<完整提交号>` 标签；拉取后固定 digest，核对镜像的 `org.opencontainers.image.revision` 与目标提交一致。仅镜像可拉取不代表测试已经全部通过。
 
-CI 镜像将提交号写入 `dist/commit.txt`，应用日志优先读取这个构建标记，旧的运行时 `BSB_GIT_COMMIT` 不再覆盖镜像身份。源码运行没有构建标记时才回退到环境变量和 Git。已有部署应移除过期版本覆盖，并保留 `/var/lib/bsb/node`、`/var/lib/bsb/backups` 的持久挂载；仅设置目录环境变量不会创建持久卷。
+CI 将提交号作为 `GIT_COMMIT` 传给 Docker 构建。Go 链接器通过 `-ldflags` 将其写入 `server.Commit`，镜像的 `org.opencontainers.image.revision` 标签记录同一提交号。升级时保留 `/var/lib/bsb/node` 和 `/var/lib/bsb/backups` 的持久挂载。
 
 升级已有节点时，从当前容器的 Compose 标签和 `.deploy/` 记录还原实际命令、环境文件、配置路径及挂载。先备份旧镜像引用和配置，准备能直接执行的回滚命令。比较新旧 Compose 解析结果及应用生效配置，排除本次范围之外的变化。
 
@@ -148,7 +140,7 @@ curl --fail http://127.0.0.1:9876/api/ready
 curl --fail http://127.0.0.1:9876/api/capabilities
 ```
 
-同时核对实际运行版本、重启计数和关键接口。主站保持可写；CID 迁移需验证 VIP 鉴权、真实上游请求及状态查询。失败时恢复旧配置和旧 CI 产物，不回退已产生的业务数据。
+同时核对实际运行版本、重启计数和关键接口。主站保持可写；CID 迁移需验证 VIP 鉴权、真实上游请求及状态查询。回退前检查旧产物是否支持当前数据库版本。若需回到 `public 47`，先停写并保全升级后的新增数据，按演练方案恢复匹配的数据库、配置和 CI 产物。
 
 服务器上的配置、产物核验、切换及回滚记录保存在受限的 `.deploy/` 或内部发布目录，公开提交只保留通用说明。完整流程见 [服务迁移与升级](#服务迁移与升级流程)。
 

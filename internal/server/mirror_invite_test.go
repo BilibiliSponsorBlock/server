@@ -9,29 +9,10 @@ import (
 	"time"
 )
 
-func TestRemovedMirrorIssueCommand(t *testing.T) {
-	c := Defaults()
-	c.Mode = "production"
-	if err := Manage(c, []string{"issue", uuid(), "edge"}); err == nil || !strings.HasPrefix(err.Error(), "usage:") || strings.Contains(err.Error(), "issue") {
-		t.Fatal("the primary must reject the removed issue command")
-	}
-}
-
-func TestMirrorCannotIssueInvitations(t *testing.T) {
-	c := Defaults()
-	c.Mode = "mirror"
-	for _, args := range [][]string{{"invite"}, {"invite", "edge"}, {"issue", uuid()}, {"revoke", uuid()}} {
-		if err := Manage(c, args); err == nil || !strings.HasPrefix(err.Error(), "usage:") {
-			t.Fatalf("mirror should reject %s before connecting to a database", args[0])
-		}
-	}
-}
-
 func TestMirrorInviteBinding(t *testing.T) {
 	primary := fixture(t)
 	primary.C.Mode = "production"
 	primary.C.Mirror.Enabled = true
-	primary.C.Mirror.RequireAuth = true
 	if err := primary.mirror.init(); err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +29,9 @@ func TestMirrorInviteBinding(t *testing.T) {
 	}
 	revoke := func(id string) {
 		t.Helper()
-		if err := Manage(primary.C, []string{"revoke", id}); err != nil {
-			t.Fatal(err)
+		q := &request{Server: primary, d: primary.db, ctx: ctx, body: M{"action": "revoke", "id": id}}
+		if r := q.adminNode(); r.code != 200 {
+			t.Fatalf("admin revoke returned %d", r.code)
 		}
 	}
 	token := invite()
@@ -69,6 +51,7 @@ func TestMirrorInviteBinding(t *testing.T) {
 	for range 2 {
 		c := Defaults()
 		c.Mode = "mirror"
+		c.Mirror.Enabled = true
 		c.Mirror.StateDirectory = t.TempDir()
 		c.Mirror.Token, c.Mirror.PrimaryURL = token, api.URL
 		node, err := loadNode(c.Mirror.StateDirectory)

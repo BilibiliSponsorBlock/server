@@ -22,13 +22,13 @@ func (m *mirrorService) report(ctx context.Context) (string, error) {
 	var r struct {
 		Epoch    string
 		Protocol int
-		Versions map[string]string
+		Versions schemaVersions
 	}
 	e := m.primary(ctx, "report", M{"id": m.node.ID, "name": c.Name, "url": c.PublicURL, "publicKey": m.node.Public, "status": st}, &r)
 	if e != nil {
 		return "", e
 	}
-	if r.Protocol != 3 || !uuidPattern.MatchString(r.Epoch) || r.Versions["public"] != "47" || r.Versions["private"] != "22" {
+	if r.Protocol != 3 || !uuidPattern.MatchString(r.Epoch) || r.Versions != versions() {
 		return "", errors.New("primary schema/protocol mismatch")
 	}
 	return r.Epoch, nil
@@ -213,9 +213,6 @@ func (m *mirrorService) sync(ctx context.Context) error {
 			cursor, e = m.pull(ctx, epoch, cursor)
 		}
 		if e != nil {
-			return e
-		}
-		if e = m.drain(ctx, false); e != nil {
 			return e
 		}
 		if e = m.primary(ctx, "ack", M{"epoch": epoch, "cursor": cursor}, &M{}); e != nil {

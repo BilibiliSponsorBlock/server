@@ -105,7 +105,7 @@ func TestDotEnvExample(t *testing.T) {
 	if !keys["UPDATE_PUBLISH_KEY"] {
 		t.Error("missing UPDATE_PUBLISH_KEY")
 	}
-	// Match the original JSON spelling but skip legacy defaults ignored by the Go struct.
+	// Every embedded default must map to a Go configuration field.
 	var check func(string, map[string]any, reflect.Type)
 	check = func(prefix string, values map[string]any, typ reflect.Type) {
 		for name, value := range values {
@@ -115,6 +115,7 @@ func TestDotEnvExample(t *testing.T) {
 			} else {
 				field, ok := typ.FieldByNameFunc(func(s string) bool { return strings.EqualFold(s, name) })
 				if !ok {
+					t.Errorf("unused default %s%s", prefix, name)
 					continue
 				}
 				fieldType = field.Type

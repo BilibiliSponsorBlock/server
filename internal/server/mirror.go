@@ -34,7 +34,6 @@ type nodeIdentity struct {
 	ID      string `json:"id"`
 	Public  string `json:"publicKey"`
 	Private string `json:"privateKey"`
-	Legacy  string `json:"encryptionKey,omitempty"`
 	key     ed25519.PrivateKey
 }
 
@@ -113,46 +112,6 @@ func verify(pub string, msg, sig []byte) bool {
 	k, e := x509.ParsePKIXPublicKey(block.Bytes)
 	p, ok := k.(ed25519.PublicKey)
 	return e == nil && ok && ed25519.Verify(p, msg, sig)
-}
-func Manage(c Config, args []string) error {
-	if len(args) == 1 && args[0] == "backup" {
-		return manualBackup(c)
-	}
-	if len(args) == 1 && args[0] == "identity" {
-		n, e := loadNode(c.Mirror.StateDirectory)
-		if e != nil {
-			return e
-		}
-		fmt.Println(string(encode(M{"id": n.ID, "publicKey": n.Public})))
-		return nil
-	}
-	invite := len(args) > 0 && args[0] == "invite"
-	revoke := len(args) == 2 && args[0] == "revoke" && uuidPattern.MatchString(args[1])
-	if c.Mode == "mirror" || !(invite || revoke) {
-		return errors.New("usage: bsb backup | identity | invite [NAME] | revoke NODE_OR_INVITATION_ID")
-	}
-	db, e := connect(context.Background(), c)
-	if e != nil {
-		return e
-	}
-	defer db.Close()
-	if invite {
-		secret, err := createMirrorInvitation(db, strings.Join(args[1:], " "))
-		if err == nil {
-			fmt.Println(secret)
-		}
-		return err
-	}
-	res, err := db.Exec(`UPDATE private.mirror SET enabled=false,token=NULL,verified_at=NULL,url=NULL WHERE id=$1`, args[1])
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return err
-	} else if n == 0 {
-		return errors.New("unknown mirror or invitation ID")
-	}
-	return nil
 }
 
 type mirrorService struct {
@@ -339,13 +298,18 @@ func signedMirrorRequest(q *request, pub string) bool {
 	return e == nil && verify(pub, signature(q.r.Method, q.r.URL.RequestURI(), ts, q.raw), sig)
 }
 
+func validMirrorToken(token string) bool {
+	id, secret, found := strings.Cut(token, ".")
+	if !found || !uuidPattern.MatchString(id) || len(secret) != base64.RawURLEncoding.EncodedLen(32) {
+		return false
+	}
+	decoded, err := base64.RawURLEncoding.Strict().DecodeString(secret)
+	return err == nil && len(decoded) == 32
+}
+
 func mirrorTokenHash(q *request) string {
 	token, ok := strings.CutPrefix(q.r.Header.Get("Authorization"), "Bearer ")
-	id, secret, found := strings.Cut(token, ".")
-	if !ok || !found || !uuidPattern.MatchString(id) || len(secret) != base64.RawURLEncoding.EncodedLen(32) {
-		return ""
-	}
-	if _, err := base64.RawURLEncoding.Strict().DecodeString(secret); err != nil {
+	if !ok || !validMirrorToken(token) {
 		return ""
 	}
 	return sha(token)
@@ -354,9 +318,6 @@ func mirrorTokenHash(q *request) string {
 func (m *mirrorService) authorized(q *request, pub string, r M) bool {
 	if !signedMirrorRequest(q, pub) {
 		return false
-	}
-	if !m.s.C.Mirror.RequireAuth && q.r.Header.Get("Authorization") == "" {
-		return true
 	}
 	digest := mirrorTokenHash(q)
 	return digest != "" && subtle.ConstantTimeCompare([]byte(str(r, "token")), []byte(digest)) == 1
@@ -371,6 +332,14 @@ func (m *mirrorService) serve(q *request) {
 		q.write(out)
 	}
 }
+func (q *request) currentSnapshot() (manifest, bool) {
+	var snap manifest
+	if json.Unmarshal(encode(state(q.ctx, q.d, "snapshot")), &snap) != nil || !snap.valid() {
+		return manifest{}, false
+	}
+	return snap, snap.Epoch == state(q.ctx, q.d, "epoch") && state(q.ctx, q.d, "requiresSnapshot") != true
+}
+
 func (m *mirrorService) handle(q *request) result {
 	c := q.C.Mirror
 	method := q.r.Method
@@ -443,11 +412,10 @@ func (m *mirrorService) handle(q *request) result {
 	}
 	switch route {
 	case "GET snapshot":
-		snap, _ := state(q.ctx, q.d, "snapshot").(M)
-		if snap == nil || snap["epoch"] != state(q.ctx, q.d, "epoch") || state(q.ctx, q.d, "requiresSnapshot") == true || num(snap["protocol"]) != 3 {
+		snap, valid := q.currentSnapshot()
+		if !valid {
 			return status(503)
 		}
-		snap["versions"] = versions()
 		return ok(snap)
 	case "GET changes":
 		return m.changes(q)
@@ -462,8 +430,8 @@ func (m *mirrorService) handle(q *request) result {
 		return m.upload(q, id)
 	}
 	if parts := strings.Split(q.tail, "/"); method == "GET" && len(parts) == 3 && parts[0] == "snapshot" && parts[2] == "download" && uuidPattern.MatchString(parts[1]) {
-		snap, _ := state(q.ctx, q.d, "snapshot").(M)
-		if snap["id"] != parts[1] || num(snap["protocol"]) != 3 || snap["epoch"] != state(q.ctx, q.d, "epoch") {
+		snap, valid := q.currentSnapshot()
+		if !valid || snap.ID != parts[1] {
 			return status(409)
 		}
 		http.ServeFile(q.w, q.r, filepath.Join(c.BackupDirectory, parts[1], "business.sql.gz"))

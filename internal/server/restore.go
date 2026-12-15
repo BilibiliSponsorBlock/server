@@ -151,7 +151,7 @@ func (m *mirrorService) restore(ctx context.Context, s manifest, file string) er
 		must(tx.Commit())
 		m.s.cache.clear()
 		if m.s.redis != nil {
-			for _, pattern := range []string{"go:*", "segments.*", "labels.*", "rating.*", "reputation.*", "port.video.*", "user.v1.*", "vip.temp.*", "contributions.*", "community.*", "web.stats.*"} {
+			for _, pattern := range []string{"go:*", "vip.temp.*"} {
 				var cursor uint64
 				for {
 					keys, n, e := m.s.redis.Scan(ctx, cursor, pattern, 128).Result()

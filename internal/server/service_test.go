@@ -234,7 +234,14 @@ func TestRelease(t *testing.T) {
 func TestSnapshots(t *testing.T) {
 	ctx := context.Background()
 	source := fixture(t)
-	target := fixture(t)
+	c := testConfig(t)
+	c.Postgres.DB += "_snapshot_" + sha(uuid())[:10]
+	c.Redis.Enabled = true
+	target, err := New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
 	for _, s := range []*Server{source, target} {
 		s.C.Mode = "production"
 		s.C.Mirror.Enabled = true
@@ -247,14 +254,32 @@ func TestSnapshots(t *testing.T) {
 	for role, s := range map[string]*Server{"primary": source, "mirror": target} {
 		exec(ctx, s.db, `INSERT INTO private.admin_credentials(role,id_hash,salt,password_hash) VALUES($1,$2,$3,$4)`, role, sha(role), make([]byte, 16), make([]byte, 32))
 	}
+	exec(ctx, source.db, `UPDATE public.config SET value='47' WHERE key='version'`)
+	if err := source.mirror.backup(ctx); err == nil || !strings.Contains(err.Error(), "current schema") {
+		t.Fatalf("snapshot before schema upgrade: %v", err)
+	}
+	exec(ctx, source.db, `UPDATE public.config SET value='48' WHERE key='version'`)
 	key := seed(t, source, "snapshot")
 	exec(ctx, source.db, `INSERT INTO "userNames" VALUES('test',$1,0)`, "测试\n\\\t")
 	if e := source.mirror.backup(ctx); e != nil {
 		t.Fatal(e)
 	}
 	snap := parsed[manifest](t, string(encode(state(ctx, source.db, "snapshot"))))
+	active := []string{"go:video:" + key + compressedSuffix, "vip.temp." + key}
+	untouched := []string{"segments.v5.YouTube.videoID." + key, "sha.hash." + key}
+	for _, k := range append(active, untouched...) {
+		if err := target.redis.Set(ctx, k, "fixture", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if e := target.mirror.restore(ctx, snap, source.C.Mirror.BackupDirectory+"/"+snap.ID+"/business.sql.gz"); e != nil {
 		t.Fatal(e)
+	}
+	if n, err := target.redis.Exists(ctx, active...).Result(); err != nil || n != 0 {
+		t.Fatal("stale business cache", n, err)
+	}
+	if n, err := target.redis.Exists(ctx, untouched...).Result(); err != nil || n != 2 {
+		t.Fatal("unrelated cache evicted", n, err)
 	}
 	if n, e := source.mirror.publish(ctx); n != 2 || e != nil {
 		t.Fatal(n, e)

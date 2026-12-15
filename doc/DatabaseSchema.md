@@ -117,21 +117,26 @@
 
 ### videoInfo
 
+新库直接创建 `public 48` 和 `private 22`。已有 `47/22` 数据库通过[第 48 号迁移](../databases/_upgrade_sponsorTimes_48.sql)原地重命名分 P 标题列，保留原值。
+
 | Name | Type | |
 | -- | :--: | -- |
-| videoID | TEXT | not null |
+| videoID | TEXT | primary key with cid |
+| cid | TEXT | primary key with videoID |
 | channelID | TEXT | not null |
 | title | TEXT | not null |
-| published | REAL | not null |
+| part | NUMERIC | not null, default 0 |
+| partTitle | TEXT | nullable |
+| published | NUMERIC | not null |
 
 | index | field |
 | -- | :--: |
-| videoInfo_videoID | timeSubmitted |
-| videoInfo_channelID | userID |
+| videoInfo_videoID | videoID |
+| videoInfo_channelID | channelID |
 
 ### cidMigrationLog
 
-Schema 45 adds one public table, `cidMigrationLog`. A successful transaction updates the verified `sponsorTimes.cid` values and their private submission indexes, and inserts this log together. UUIDs, votes, views and hidden flags remain unchanged.
+`public.cidMigrationLog` records successful CID migrations. A successful transaction updates the verified `sponsorTimes.cid` values and their private submission indexes, and inserts this log together. UUIDs, votes, views and hidden flags remain unchanged.
 
 | Column | Type | Meaning |
 | --- | --- | --- |
@@ -197,22 +202,20 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 
 ### 镜像复制表
 
-Private schema 18: `private.mirror` stores `id`, `name`, token digest, `created_at`, enablement, public key,
+`private.mirror` stores `id`, `name`, token digest, `created_at`, enablement, public key,
 public HTTPS URL, verification/heartbeat timestamps, service state and acknowledged cursor.
 A pending invitation uses a temporary UUID, `enabled=false`, a unique token digest, a null public key and `status.invited=true`.
 The first verified report atomically replaces the temporary UUID with the node UUID, stores the public key, enables the node and replaces the pending status. Only invitation tokens are accepted. The primary must revoke old credentials before enrolling the same node with a new invitation.
-`mirror_capture`, `mirror_log`, `mirror_state` and `mirror_outbox` are local replication state.
+`mirror_capture`, `mirror_log` and `mirror_state` are local replication state.
 `mirror_operation_receipts` is replicated with business data so retries remain idempotent after promotion.
-Private schema 19 renames `mirror_outbox.encrypted` to `payload` (TEXT). Pending operations are stored as plain JSON,
-with `bytes` counting the UTF-8 payload size. Startup converts legacy pending ciphertext before removing the old
-queue key from `identity.json`; node signing keys are retained. Finished records keep their results but clear the request payload.
+The server leaves historical `private.mirror_outbox` records untouched. Resolve any `queued` or `accepted` requests before upgrading because synchronization and promotion no longer replay them.
+
 Credentials, node registration and outbox contents are excluded from mirror downloads.
 See [Mirror protocol and operations](Mirror.md).
 
 ### segment_daily_stats
 
-Private schema version 16 adds daily skip collection. This table is not part of
-public exports. See [每日跳过统计](#每日跳过统计)
+`private.segment_daily_stats` stores daily skip counts and is excluded from public exports. See [每日跳过统计](#每日跳过统计)
 for counting, transaction and retention rules.
 
 | Name | Type | Description |
@@ -320,7 +323,7 @@ round(max(0, min(endTime - startTime, maxRewardTimePerSegmentInSeconds)) * 1000)
 
 主站批量处理上报。PostgreSQL 按 UUID 顺序锁定命中行，用 `UPDATE ... RETURNING` 更新累计值，并在同一事务、同一连接上合并写入每日分组。行锁和原子 upsert 防止并发丢计数。任一写入失败则两者回滚，计数成功须等待提交。队列已满时返回 503 和 `Retry-After`，进程崩溃可能丢失尚未提交的上报。
 
-`private` 从版本 15 升到 16 时自动创建空表。不能用已有累计值倒推每日历史，也不把累计值记在升级当天。日期是主键首列，便于按日汇总。汇总应能按完整日期幂等重算，并考虑跨午夜的在途请求，不能只凭 `updated_at` 判断数据已经落齐。
+`private` 初始化时创建空表。不能用已有累计值倒推每日历史，也不把累计值记在升级当天。日期是主键首列，便于按日汇总。汇总应能按完整日期幂等重算，并考虑跨午夜的在途请求，不能只凭 `updated_at` 判断数据已经落齐。
 
 每日表不记录观看者 ID、IP、客户端事件时间或逐次浏览日志，不得加入公开导出。应纳入私有备份并监控表大小。采集层不自动分区或过期，曾提出的 30 天保留期不是现行清理策略；清理前必须确认汇总已持久化。
 

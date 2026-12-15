@@ -4,8 +4,10 @@
 {
     mode: 'mirror',
     port: 9876,
+    // 默认连接此主站，连接其他主站时可用 MIRROR_PRIMARY_URL 覆盖。
     mirror: {
         enabled: true,
+        primaryURL: 'https://bsb.prts.cc',
         // 本机 /admin/ 管理员。独立运行 bsb admin-id，填写 Configuration hash，留空关闭管理登录。
         adminUserID: '',
     },

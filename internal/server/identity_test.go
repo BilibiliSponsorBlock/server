@@ -127,7 +127,6 @@ func TestMirrorAuthorization(t *testing.T) {
 		t.Fatalf("signature message = %s, want %s", got, message)
 	}
 	s := &Server{C: Defaults()}
-	s.C.Mirror.RequireAuth = true
 	m := mirrorService{s: s}
 	token := uuid() + "." + base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 	record := M{"token": sha(token)}
@@ -184,16 +183,6 @@ func TestMirrorAuthorization(t *testing.T) {
 	legacy.r.Header.Set("Authorization", "Bearer "+legacyToken)
 	if m.authorized(legacy, n.Public, M{"token": sha(legacyToken)}) {
 		t.Fatal("accepted UUID-preissued credential with matching digest")
-	}
-	q := newRequest()
-	q.r.Header.Del("Authorization")
-	s.C.Mirror.RequireAuth = false
-	if !m.authorized(q, n.Public, nil) {
-		t.Fatal("signature-only mode rejected a valid signature")
-	}
-	q.raw = []byte(`{}`)
-	if m.authorized(q, n.Public, nil) {
-		t.Fatal("signature-only mode bypassed signature verification")
 	}
 }
 

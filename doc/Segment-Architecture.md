@@ -102,19 +102,7 @@
 
 启动时检查分类名称、动作和字段类型，错误配置会阻止启动。名称使用小写字母、下划线或连字符，并以字母开头。自定义分类经过同样的运行时校验。
 
-### 兼容旧配置
-
-旧的 `categoryList`、`categorySupport` 仍可读取，按以下顺序解析：
-
-1. 加载内置定义。
-2. 应用旧的 `categorySupport` 动作覆盖，以及 `categoryList` 启用白名单。显式空白名单会禁用所有分类。
-3. 应用 `categories` 中明确提供的字段。
-
-旧白名单之外的分类仍然禁用。新增分类时，如果部署还保留旧白名单，需要在 `categories` 中显式设置 `enabled: true`，或先将旧白名单迁移为各分类的 `enabled` 设置。
-
-未知的旧白名单分类必须在 `categorySupport` 或 `categories` 中有动作定义。旧 `categorySupport` 中单独增加的分类不会绕过启用白名单。
-
-旧字段仅作为启动时的兼容输入。服务端业务代码统一读取合并后的 `Config.Categories`；Go 不再生成 TypeScript 版的兼容快照供外部代码修改。
+通过 `categories` 配置每个分类的 `enabled` 和 `actions`。服务先加载内置定义和环境变量，再合并配置文件中明确提供的分类属性。新分类默认启用，必须提供 `actions`。
 
 ## CID 替换与片段迁移
 
@@ -337,7 +325,7 @@ Schema 45 只新增一张 `cidMigrationLog`：每次成功迁移一行，保存 
 
 #### CID 迁移专用代理与下载重试
 
-`cidReplacement.apiProxyURL` 默认为空。填入 HTTP(S) 代理地址后，只有 CID 迁移验证的 pagelist 与 videoshot 请求通过该代理访问 `https://api.bilibili.com`。代理模式不使用共享 API 基础地址或备用入口，连接失败不会转为直连。其他业务继续使用原来的 `bilibiliApiURL` / `bilibiliFallbackApiURL`。Go 下载实现位于 `internal/server/upstream.go`，保留证书校验，但不强制 CDN 使用 HTTP/1.1 或每次新建连接。旧 TypeScript 配置项 `cidReplacement.cdnTLSMaxVersion` 尚未在 Go 中实现，不能依赖该字段限制 TLS 版本。
+`cidReplacement.apiProxyURL` 默认为空。填入 HTTP(S) 代理地址后，只有 CID 迁移验证的 pagelist 与 videoshot 请求通过该代理访问 `https://api.bilibili.com`。代理模式不使用共享 API 基础地址或备用入口，连接失败不会转为直连。其他业务继续使用原来的 `bilibiliApiURL` / `bilibiliFallbackApiURL`。Go 下载实现位于 `internal/server/upstream.go`，保留证书校验，但不强制 CDN 使用 HTTP/1.1 或每次新建连接。
 
 `cidReplacement.cdnFallbackProxyURL` 也默认为空。配置后，CID 的 CDN 下载在首轮失败后的最多两次重试中使用该 HTTP(S) 代理。HTTP 风控响应直接冷却，不切换出口。该配置不影响其他业务的下载，也不修改系统代理或其他 HTTP 客户端设置。
 

@@ -298,7 +298,7 @@ func (s *Server) start() error {
 						keys := strings.Split(m.Payload, "\n")
 						if s.C.Redis.UseCompression {
 							for i, key := range keys {
-								keys[i] = strings.TrimSuffix(key, ".c")
+								keys[i] = strings.TrimSuffix(key, compressedSuffix)
 							}
 						}
 						s.cache.del(keys...)

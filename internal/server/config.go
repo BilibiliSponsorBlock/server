@@ -23,15 +23,14 @@ type Database struct {
 	ReadTimeout, StopRetryThreshold                                          int
 	FallbackOnFail                                                           bool
 	Enabled                                                                  bool
-	Host, User, Password, DB, PrivateDB, SSLMode                             string
+	Host, User, Password, DB, SSLMode                                        string
 	Port, Max, ConnectionTimeoutMillis, HighLoadThreshold, MaxActiveRequests int
 }
 type RedisConfig struct {
 	Weight                                                   float64
 	Enabled, DisableHashCache, UseCompression, DragonflyMode bool
 	Database, ClientCacheSize, ExpiryTime, GetTimeout        int
-	Username, Password, Host                                 string
-	Port                                                     int
+	Username, Password                                       string
 	Socket                                                   struct {
 		Host string
 		Port int
@@ -50,9 +49,9 @@ type Category struct {
 type MirrorConfig struct {
 	AdminUserID                                                                         string // Local WebUI identity, never the upstream administrator.
 	CleanupManagedBackups                                                               bool
-	Enabled, BackupOnStartup, RequireAuth, DirectoryEnabled                             bool
+	Enabled, BackupOnStartup, DirectoryEnabled                                          bool
 	PrimaryURL, PublicURL, Name, Token, StateDirectory, BackupDirectory, BackupSchedule string
-	IntervalMs, BackupDays, LogDays, RequestMaxBytes, QueueMaxBytes                     int
+	IntervalMs, BackupDays, LogDays, RequestMaxBytes                                    int
 }
 type Config struct {
 	publishKey                                                                                                                 string
@@ -67,8 +66,6 @@ type Config struct {
 	Redis                                                                                                                      RedisConfig
 	RateLimit                                                                                                                  struct{ Vote, View Limit }
 	Categories                                                                                                                 map[string]Category
-	CategoryList                                                                                                               []string
-	CategorySupport                                                                                                            map[string][]string
 	Statistics                                                                                                                 struct {
 		BatchWriteEnabled, RollupEnabled, RedisLeaderboardEnabled                                                                     bool
 		FlushIntervalMs, MaxBatchEvents, MaxPendingEvents, RollupIntervalMs, RollupSeedBatchSize, RollupBatchSize, RollupBatchDelayMs int
@@ -130,16 +127,6 @@ func (env dotEnv) overlay(dst, src map[string]any, prefix string) error {
 	return nil
 }
 
-// DefaultConfigPath prefers JSON5, retaining the old filename only when the new one is absent.
-func DefaultConfigPath() string {
-	if _, err := os.Stat("config.json5"); errors.Is(err, os.ErrNotExist) {
-		if _, err := os.Stat("config.json"); err == nil {
-			return "config.json"
-		}
-	}
-	return "config.json5"
-}
-
 func Load(path string) (Config, error) {
 	var c Config
 	data, err := os.ReadFile(path)
@@ -171,6 +158,23 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
+	// Never silently redirect a split database configuration to the public database.
+	for _, name := range []string{"postgres", "postgresReadOnly"} {
+		if env.get(name+"_privateDB") != "" {
+			return c, fmt.Errorf("%s_privateDB is unsupported: use one database with public and private schemas", name)
+		}
+	}
+	for name, section := range raw {
+		if !strings.EqualFold(name, "postgres") && !strings.EqualFold(name, "postgresReadOnly") {
+			continue
+		}
+		fields, _ := section.(map[string]any)
+		for key := range fields {
+			if strings.EqualFold(key, "privateDB") {
+				return c, fmt.Errorf("%s.privateDB is unsupported: use one database with public and private schemas", name)
+			}
+		}
+	}
 	c.publishKey = env["UPDATE_PUBLISH_KEY"]
 	if err = env.overlay(base, raw, ""); err != nil {
 		return c, err
@@ -186,29 +190,6 @@ func Load(path string) (Config, error) {
 	if c.Mode == "mirror" {
 		c.GlobalSalt, c.AdminUserID = "", ""
 	}
-	if c.RedisRead.Host != "" {
-		c.RedisRead.Socket.Host = c.RedisRead.Host
-	}
-	if c.RedisRead.Port != 0 {
-		c.RedisRead.Socket.Port = c.RedisRead.Port
-	}
-	if c.Redis.Host != "" {
-		c.Redis.Socket.Host = c.Redis.Host
-	}
-	if c.Redis.Port != 0 {
-		c.Redis.Socket.Port = c.Redis.Port
-	}
-	for k, a := range c.CategorySupport {
-		v := c.Categories[k]
-		v.Actions = a
-		c.Categories[k] = v
-	}
-	if c.CategoryList != nil {
-		for k, v := range c.Categories {
-			v.Enabled = slices.Contains(c.CategoryList, k)
-			c.Categories[k] = v
-		}
-	}
 	if categoryOverrides != nil {
 		overrides, ok := categoryOverrides.(map[string]any)
 		if !ok {
@@ -217,7 +198,7 @@ func Load(path string) (Config, error) {
 		for k, b := range overrides {
 			v, ok := c.Categories[k]
 			if !ok {
-				v.Enabled = c.CategoryList == nil || slices.Contains(c.CategoryList, k)
+				v.Enabled = true
 				v.FullVideoPriority = 9007199254740991
 			}
 			j, _ := json.Marshal(b)
@@ -235,10 +216,10 @@ func (c Config) Validate() error {
 	if !slices.Contains([]string{"", "production", "mirror", "development", "test", "init-db-and-exit"}, c.Mode) {
 		return errors.New("invalid mode")
 	}
-	if !c.Postgres.Enabled || c.Postgres.DB == "" || c.Postgres.Max < 1 || c.Postgres.PrivateDB != "" && c.Postgres.DB != c.Postgres.PrivateDB {
+	if !c.Postgres.Enabled || c.Postgres.DB == "" || c.Postgres.Max < 1 {
 		return errors.New("invalid PostgreSQL configuration")
 	}
-	if r := c.PostgresReadOnly; r.Enabled && (r.Max < 1 || r.Weight < 0 || r.ReadTimeout < 1 || r.Host == "" || r.DB == "" || r.PrivateDB != "" && r.PrivateDB != r.DB) {
+	if r := c.PostgresReadOnly; r.Enabled && (r.Max < 1 || r.Weight < 0 || r.ReadTimeout < 1 || r.Host == "" || r.DB == "") {
 		return errors.New("invalid PostgreSQL replica configuration")
 	}
 	if c.PostgresPrivateMax < 0 {
@@ -257,11 +238,6 @@ func (c Config) Validate() error {
 			}
 		}
 	}
-	for _, k := range c.CategoryList {
-		if _, ok := c.Categories[k]; !ok {
-			return cErr(k)
-		}
-	}
 	s := c.Statistics
 	if s.MaxBatchEvents < 1 || s.MaxBatchEvents > 10000 || s.MaxPendingEvents < s.MaxBatchEvents || s.FlushIntervalMs < 1 || s.RollupSeedBatchSize < 1 || s.RollupSeedBatchSize > 10000 || s.RollupBatchSize < 1 || s.RollupBatchSize > 2000 || s.RollupBatchDelayMs < 1 || s.RollupIntervalMs < 1 {
 		return errors.New("invalid statistics limits")
@@ -272,6 +248,9 @@ func (c Config) Validate() error {
 	if c.Mode == "mirror" {
 		if !c.Mirror.Enabled {
 			return errors.New("invalid mirror mode")
+		}
+		if !validMirrorToken(c.Mirror.Token) {
+			return errors.New("mirror.token requires a valid invitation from the primary")
 		}
 		for _, addr := range []string{c.Mirror.PrimaryURL, c.Mirror.PublicURL} {
 			u, e := url.Parse(addr)

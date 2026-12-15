@@ -151,6 +151,25 @@ func TestCLIConfiguration(t *testing.T) {
 			}
 		}
 	})
+	t.Run("removed_mirror_commands", func(t *testing.T) {
+		const id = "00000000-0000-4000-8000-000000000000"
+		for _, args := range [][]string{{"identity"}, {"invite"}, {"invite", "edge"}, {"revoke", id}, {"issue", id}} {
+			out := runCLI(t, binary, dir, nil, false, args...)
+			if !strings.Contains(out, "usage: bsb") || strings.Contains(out, args[0]) {
+				t.Fatalf("unexpected command handling for %s: %s", args[0], out)
+			}
+		}
+	})
+	t.Run("default_json5_only", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "config.json"), []byte(`{"port":-1}`))
+		if out := runCLI(t, binary, dir, nil, false, "-healthcheck"); !strings.Contains(out, "config.json5") {
+			t.Fatalf("expected missing config.json5: %s", out)
+		}
+		if out := runCLI(t, binary, dir, nil, false, "-config", "config.json", "-healthcheck"); !strings.Contains(out, "invalid port") {
+			t.Fatalf("explicit path was ignored: %s", out)
+		}
+	})
 	t.Run("invalid_config", func(t *testing.T) {
 		for _, data := range []string{"{broken:", "null", "{port: -1}"} {
 			file := filepath.Join(dir, "invalid.json5")

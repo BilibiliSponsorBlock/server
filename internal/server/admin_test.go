@@ -27,6 +27,7 @@ func TestAdminIdentity(t *testing.T) {
 	}
 	t.Setenv("mode", "mirror")
 	t.Setenv("mirror_enabled", "true")
+	t.Setenv("mirror_token", uuid()+"."+strings.Repeat("A", 43))
 	t.Setenv("mirror_publicURL", "https://mirror.example.org")
 	t.Setenv("mirror_primaryURL", "https://primary.example.org")
 	t.Setenv("adminUserID", sha("primary"))

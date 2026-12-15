@@ -3,7 +3,7 @@ name: sponsorblockserver
 
 services:
   server:
-    image: ${BSB_IMAGE:?set BSB_IMAGE to the verified CI image tag or digest}
+    image: ${BSB_IMAGE:-ghcr.io/bilibilisponsorblock/server-go:latest}
     container_name: bsb-server
     network_mode: host
     restart: unless-stopped
@@ -11,17 +11,14 @@ services:
       - path: ${BSB_ENV_PATH:-./.env}
         required: false
     environment:
-      NODE_ENV: production
       TZ: Asia/Hong_Kong
       mode: production
       # Enable explicitly on a primary that serves mirror replicas.
       mirror_enabled: ${MIRROR_ENABLED:-${mirror_enabled:-false}}
       mirror_backupOnStartup: ${MIRROR_BACKUP_ON_STARTUP:-${mirror_backupOnStartup:-false}}
-      mirror_requireAuth: ${MIRROR_REQUIRE_AUTH:-${mirror_requireAuth:-true}}
       mirror_directoryEnabled: ${MIRROR_DIRECTORY_ENABLED:-${mirror_directoryEnabled:-true}}
       mirror_stateDirectory: /var/lib/bsb/node
       mirror_backupDirectory: /var/lib/bsb/backups
-      DEPLOYMENT_REGION: overseas
       # Dedicated Actions publishing credential; empty disables publication.
       UPDATE_PUBLISH_KEY: ${UPDATE_PUBLISH_KEY:-}
       # Empty environment overrides leave the mounted config.json5 value in effect.

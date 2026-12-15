@@ -242,7 +242,7 @@ func TestEncryptedBackup(t *testing.T) {
 		t.Fatal("restored database mismatch")
 	}
 	d.S3Upload.Path = "fail"
-	uploadErr := Manage(s.C, []string{"backup"})
+	uploadErr := ManualBackup(s.C)
 	if uploadErr == nil || !strings.Contains(uploadErr.Error(), "403") {
 		t.Fatal("expected upload error", uploadErr)
 	}

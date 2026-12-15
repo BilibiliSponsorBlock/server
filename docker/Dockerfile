@@ -42,7 +42,6 @@ COPY --from=pg-tools /usr/lib/postgresql/18/bin/pg_restore /usr/local/bin/pg_res
 COPY --from=pg-tools /usr/lib/postgresql/18/bin/psql /usr/local/bin/psql
 COPY --from=pg-tools /usr/lib/*-linux-gnu/libpq.so.5* /usr/local/lib/
 RUN ldconfig && pg_dump --version && pg_restore --version && psql --version
-ENV BSB_GIT_COMMIT=$GIT_COMMIT
 LABEL org.opencontainers.image.revision=$GIT_COMMIT
 
 COPY --from=builder /out/bsb /usr/local/bin/bsb

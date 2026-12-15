@@ -2,17 +2,14 @@
 name: bsb-mirror
 services:
   database:
-    # Existing PG16 data volumes must be migrated before using this image.
     image: postgres:18-bookworm
     restart: unless-stopped
     environment:
       POSTGRES_USER: bsb
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: sponsorTimes
-      # Keep the explicit location so an old volume is detected instead of bypassed.
-      PGDATA: /var/lib/postgresql/data
     volumes:
-      - database:/var/lib/postgresql/data
+      - database:/var/lib/postgresql
     healthcheck:
       test: [CMD-SHELL, pg_isready -U bsb -d sponsorTimes]
       interval: 5s
@@ -23,7 +20,7 @@ services:
     restart: unless-stopped
     command: [redis-server, --save, "", --appendonly, "no"]
   server:
-    image: ${BSB_IMAGE:?set BSB_IMAGE to the verified CI image tag or digest}
+    image: ${BSB_IMAGE:-ghcr.io/bilibilisponsorblock/server-go:latest}
     restart: unless-stopped
     depends_on:
       database:
@@ -34,7 +31,6 @@ services:
       - path: ${BSB_ENV_PATH:-./.env}
         required: false
     environment:
-      NODE_ENV: production
       TZ: Asia/Shanghai
       mode: ${BSB_MODE:-mirror}
       mirror_enabled: ${MIRROR_ENABLED:-${mirror_enabled:-true}}
@@ -47,11 +43,11 @@ services:
       redis_enabled: "true"
       redis_socket_host: redis
       redis_socket_port: "6379"
+      # Leave empty to preserve a custom JSON5 upstream or use the server default https://bsb.prts.cc.
       mirror_primaryURL: ${MIRROR_PRIMARY_URL:-${mirror_primaryURL:-}}
       mirror_publicURL: ${MIRROR_PUBLIC_URL:-${mirror_publicURL:?set MIRROR_PUBLIC_URL}}
       mirror_name: ${MIRROR_NAME:-${mirror_name:-Mirror}}
       mirror_token: ${MIRROR_TOKEN:-${mirror_token:-}}
-      mirror_requireAuth: ${MIRROR_REQUIRE_AUTH:-${mirror_requireAuth:-true}}
       mirror_directoryEnabled: ${MIRROR_DIRECTORY_ENABLED:-${mirror_directoryEnabled:-true}}
       mirror_stateDirectory: /var/lib/bsb/node
       mirror_backupDirectory: /var/lib/bsb/backups

@@ -40,7 +40,9 @@ type schemaVersions struct {
 	Private string `json:"private"`
 }
 
-func versions() schemaVersions { return schemaVersions{"47", "22"} }
+func versions() schemaVersions {
+	return schemaVersions{strconv.Itoa(publicVersion), strconv.Itoa(privateVersion)}
+}
 func (m *mirrorService) setup() error {
 	return guard(func() error {
 		ctx := m.s.ctx
@@ -101,8 +103,6 @@ func (m *mirrorService) setup() error {
 			}
 			if promote {
 				exec(ctx, tx, resetSequences())
-				exec(ctx, tx, `UPDATE private.mirror_outbox SET status='queued' WHERE status='accepted'`)
-				store(ctx, tx, "promotionPending", true)
 			}
 			store(ctx, tx, "lastRole", "primary")
 		}
@@ -370,11 +370,6 @@ func (m *mirrorService) publisher() {
 		case <-m.publishNow:
 		}
 		err := guard(func() error {
-			if state(m.s.ctx, m.s.db, "promotionPending") == true {
-				if e := m.drain(m.s.ctx, true); e != nil {
-					return e
-				}
-			}
 			_, e := m.publish(m.s.ctx)
 			if e != nil {
 				return e

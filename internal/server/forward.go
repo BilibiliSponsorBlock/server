@@ -3,12 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net/http/httptest"
 	"strings"
 	"time"
@@ -282,88 +277,4 @@ func (m *mirrorService) replay(ctx context.Context, node string, ops []json.RawM
 		f()
 	}
 	return results
-}
-
-// Decode old records only for replay. Never write decrypted payloads to storage.
-func (m *mirrorService) decodeLegacy(s string) ([]byte, error) {
-	if strings.HasPrefix(strings.TrimSpace(s), "{") {
-		return []byte(s), nil
-	}
-	key, e := hex.DecodeString(m.node.Legacy)
-	if e != nil || len(key) != 32 {
-		return nil, errors.New("legacy queue needs original identity")
-	}
-	block, e := aes.NewCipher(key)
-	if e != nil {
-		return nil, e
-	}
-	a, e := cipher.NewGCM(block)
-	if e != nil {
-		return nil, e
-	}
-	b, e := base64.StdEncoding.DecodeString(s)
-	if e != nil || len(b) < 28 {
-		return nil, errors.New("invalid legacy record")
-	}
-	return a.Open(nil, b[:12], append(b[28:len(b):len(b)], b[12:28]...), nil)
-}
-func (m *mirrorService) drain(ctx context.Context, promote bool) error {
-	db := m.s.db
-	exec(ctx, db, `UPDATE private.mirror_outbox o SET status=CASE WHEN (r.result::jsonb->>'status')::int<400 THEN 'applied' ELSE 'rejected' END,result=r.result::jsonb,payload='',bytes=0 FROM private.mirror_operation_receipts r WHERE o.id=r.operation_id AND r.node_id=$1 AND o.status IN ('queued','accepted')`, m.node.ID)
-	ops := []json.RawMessage{}
-	size := 48
-	for _, item := range rows(ctx, db, `SELECT id::text,payload FROM private.mirror_outbox WHERE status='queued' ORDER BY position LIMIT 50`) {
-		b, e := m.decodeLegacy(str(item, "payload"))
-		if e != nil {
-			return e
-		}
-		var op operation
-		if json.Unmarshal(b, &op) != nil || op.ID != item["id"] {
-			return errors.New("invalid outbox identity")
-		}
-		size += len(b) + 1
-		if size > m.s.C.Mirror.RequestMaxBytes {
-			if len(ops) == 0 {
-				return errors.New("oversized pending operation")
-			}
-			break
-		}
-		ops = append(ops, b)
-	}
-	if len(ops) == 0 {
-		if promote {
-			store(ctx, db, "promotionPending", false)
-		}
-		return nil
-	}
-	var out []receipt
-	if promote {
-		for _, op := range ops {
-			out = append(out, m.replay(ctx, m.node.ID, []json.RawMessage{op}, false)...)
-		}
-	} else {
-		r, e := m.send(ctx, ops, false)
-		if e != nil {
-			return e
-		}
-		out = r
-	}
-	for i, r := range out {
-		var op operation
-		if i >= len(ops) || json.Unmarshal(ops[i], &op) != nil || op.ID != r.ID {
-			return errors.New("invalid receipt")
-		}
-		if r.Status >= 500 || r.Status == 429 {
-			break
-		}
-		st := "accepted"
-		if promote {
-			st = "applied"
-		}
-		if r.Status >= 400 {
-			st = "rejected"
-		}
-		exec(ctx, db, `UPDATE private.mirror_outbox SET status=$1,result=$2,payload=CASE WHEN $1='accepted' THEN payload ELSE '' END,bytes=CASE WHEN $1='accepted' THEN bytes ELSE 0 END WHERE id=$3`, st, string(encode(r)), r.ID)
-	}
-	return nil
 }

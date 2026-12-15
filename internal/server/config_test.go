@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -81,43 +82,56 @@ func TestConfigurationJSON5RejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestDefaultConfigPath(t *testing.T) {
-	t.Chdir(t.TempDir())
-	if got := DefaultConfigPath(); got != "config.json5" {
-		t.Fatalf("empty directory: %s", got)
+func TestRemovedConfigFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json5")
+	for _, source := range []string{
+		`{postgres:{privateDB:"sponsorTimes"}}`,
+		`{postgresReadOnly:{privateDB:"other"}}`,
+		`{Postgres:{PrivateDB:null}}`,
+	} {
+		if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "privateDB") {
+			t.Fatalf("accepted split database setting %s: %v", source, err)
+		}
 	}
-	if err := os.WriteFile("config.json", []byte(`{"port":9876}`), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{
+		redis:{host:"old", port:9999, socket:{host:"primary",port:6379}},
+		redisRead:{host:"old", port:9999, socket:{host:"reader",port:6380}},
+		categoryList:[], categorySupport:{sponsor:["mute"]},
+	}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := DefaultConfigPath(); got != "config.json" {
-		t.Fatalf("legacy configuration: %s", got)
+	for _, k := range []string{"redis_socket_host", "redis_socket_port", "redisRead_socket_host", "redisRead_socket_port", "mirror_enabled"} {
+		t.Setenv(k, "")
 	}
-	if err := os.WriteFile("config.json5", []byte(`{port: 8080,}`), 0600); err != nil {
+	t.Setenv("redis_host", "ignored")
+	c, err := Load(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := Load(DefaultConfigPath())
-	if err != nil || got.Port != 8080 {
-		t.Fatalf("JSON5 must take precedence: port=%d, err=%v", got.Port, err)
+	if c.Redis.Socket.Host != "primary" || c.Redis.Socket.Port != 6379 || c.RedisRead.Socket.Host != "reader" || c.RedisRead.Socket.Port != 6380 || !c.supports("sponsor", "skip") || c.Mirror.Enabled {
+		t.Fatal("removed settings changed the current defaults or socket configuration")
 	}
-	if err := os.WriteFile("config.json5", []byte(`{broken`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(DefaultConfigPath()); err == nil {
-		t.Fatal("invalid JSON5 must not fall back to legacy JSON")
-	}
-	if _, err := Load("missing.json5"); err == nil {
-		t.Fatal("explicit missing path must not fall back to legacy JSON")
+	for _, k := range []string{"postgres_privateDB", "postgresReadOnly_privateDB"} {
+		t.Run(k, func(t *testing.T) {
+			t.Setenv(k, "other")
+			if _, err := Load(path); err == nil || !strings.Contains(err.Error(), k) {
+				t.Fatalf("expected error for %s, got %v", k, err)
+			}
+		})
 	}
 }
 
 func TestMirrorConfigOmitsPrimarySettings(t *testing.T) {
 	t.Setenv("mode", "")
 	t.Setenv("mirror_enabled", "true")
-	t.Setenv("mirror_primaryURL", "https://primary.example.org")
+	t.Setenv("mirror_primaryURL", "")
 	t.Setenv("mirror_publicURL", "https://mirror.example.org")
 	t.Setenv("globalSalt", "")
 	t.Setenv("adminUserID", "")
-	checkMirror := func(path string) {
+	checkMirror := func(path, primary string) {
 		t.Helper()
 		c, err := Load(path)
 		if err != nil {
@@ -126,18 +140,34 @@ func TestMirrorConfigOmitsPrimarySettings(t *testing.T) {
 		if c.Mode != "mirror" || c.GlobalSalt != "" || c.AdminUserID != "" {
 			t.Fatal("mirror retained primary settings")
 		}
+		if c.Mirror.PrimaryURL != primary {
+			t.Fatalf("mirror upstream = %q, want %q", c.Mirror.PrimaryURL, primary)
+		}
 	}
-	checkMirror("../../config/mirror.json5.example")
+	const example = "../../config/mirror.json5.example"
+	for _, token := range []string{"", strings.Repeat("A", 43), uuid() + ".invalid"} {
+		t.Setenv("mirror_token", token)
+		if _, err := Load(example); err == nil || !strings.Contains(err.Error(), "mirror.token") {
+			t.Fatalf("expected invitation error, got %v", err)
+		}
+	}
+	t.Setenv("mirror_token", uuid()+"."+strings.Repeat("A", 43))
+	checkMirror(example, "https://bsb.prts.cc")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json5")
 	if err := os.WriteFile(path, []byte(`{mode:'production', globalSalt:'old', adminUserID:'old'}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("mode", "mirror")
-	checkMirror(path)
+	checkMirror(path, "https://bsb.prts.cc")
+	if err := os.WriteFile(path, []byte(`{mirror:{primaryURL:'https://custom.example.org'}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkMirror(path, "https://custom.example.org")
+	t.Setenv("mirror_primaryURL", "https://override.example.org")
 	t.Setenv("globalSalt", "test-salt")
 	t.Setenv("adminUserID", "test-admin")
-	checkMirror(path)
+	checkMirror(path, "https://override.example.org")
 	t.Setenv("mode", "production")
 	c, err := Load(path)
 	if err != nil || c.GlobalSalt != "test-salt" || c.AdminUserID != "test-admin" {

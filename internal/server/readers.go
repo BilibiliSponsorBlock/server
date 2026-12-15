@@ -1,11 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
-	"encoding/base64"
-	"encoding/binary"
 	"errors"
+	"io"
 	"math/rand/v2"
 	"net"
 	"strconv"
@@ -63,52 +63,59 @@ func redisClient(r RedisConfig) *redis.Client {
 	return redis.NewClient(&redis.Options{Addr: net.JoinHostPort(r.Socket.Host, strconv.Itoa(r.Socket.Port)), DB: r.Database, Username: r.Username, Password: r.Password, ReadTimeout: time.Duration(max(100, r.GetTimeout)) * time.Millisecond, WriteTimeout: time.Second, DialTimeout: 3 * time.Second, MaxRetries: -1, ContextTimeoutEnabled: true})
 }
 
-// lz4-napi encodes the original length in little-endian order, followed by
-// one raw LZ4 block. Bound allocations even for malformed Redis values.
-const maxCacheValue = 32 << 20
+const (
+	compressedSuffix = ".lz4"
+	maxCacheValue    = 32 << 20
+)
 
 func compressCache(data []byte) ([]byte, error) {
 	if len(data) > maxCacheValue {
 		return nil, errors.New("oversize cache entry")
 	}
-	buf := make([]byte, 4+lz4.CompressBlockBound(len(data)))
-	binary.LittleEndian.PutUint32(buf, uint32(len(data)))
-	var compressor lz4.Compressor
-	n, err := compressor.CompressBlock(data, buf[4:])
-	if err != nil {
+	var buf bytes.Buffer
+	w := lz4.NewWriter(&buf)
+	if err := w.Apply(lz4.BlockSizeOption(lz4.Block64Kb)); err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return nil, errors.New("empty LZ4 block")
+	if _, err := w.Write(data); err != nil {
+		return nil, err
 	}
-	return []byte(base64.StdEncoding.EncodeToString(buf[:n+4])), nil
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
+
+// A complete LZ4 frame signals its own end. Reaching the end of the Redis
+// value while the decoder is still reading a block or checksum is truncation.
+type cacheFrameReader struct{ *bytes.Reader }
+
+func (r cacheFrameReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err == io.EOF {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
+}
+
 func decompressCache(data []byte) ([]byte, error) {
-	if len(data) > base64.StdEncoding.EncodedLen(lz4.CompressBlockBound(maxCacheValue)+4) {
-		return nil, errors.New("oversize compressed entry")
-	}
-	block, err := base64.StdEncoding.DecodeString(string(data))
-	if err != nil || len(block) < 5 {
-		return nil, errors.New("invalid LZ4 header")
-	}
-	size := binary.LittleEndian.Uint32(block)
-	if size > maxCacheValue {
-		return nil, errors.New("invalid LZ4 length")
-	}
-	plain := make([]byte, size)
-	n, err := lz4.UncompressBlock(block[4:], plain)
-	if err != nil || n != len(plain) {
-		return nil, errors.New("invalid LZ4 data")
+	// Bound decoded size independently of any size declared in the frame.
+	src := cacheFrameReader{bytes.NewReader(data)}
+	r := lz4.NewReader(src)
+	plain, err := io.ReadAll(io.LimitReader(r, maxCacheValue+1))
+	if err != nil || len(plain) > maxCacheValue || src.Len() != 0 {
+		return nil, errors.New("invalid LZ4 cache entry")
 	}
 	return plain, nil
 }
+
 func (s *Server) compressed(key string) bool {
 	return s.C.Redis.UseCompression && !strings.HasPrefix(key, "sha.hash.")
 }
 func (s *Server) cacheRead(ctx context.Context, key string) ([]byte, error) {
 	compressed := s.compressed(key)
 	if compressed {
-		key += ".c"
+		key += compressedSuffix
 	}
 	get := func(client *redis.Client) ([]byte, error) {
 		if ms := s.C.Redis.GetTimeout; ms > 0 {
@@ -140,7 +147,7 @@ func (s *Server) cacheWrite(ctx context.Context, key string, data []byte, ttl ti
 		if err != nil {
 			return
 		}
-		key += ".c"
+		key += compressedSuffix
 		data = encoded
 	}
 	s.redis.Set(ctx, key, data, ttl)

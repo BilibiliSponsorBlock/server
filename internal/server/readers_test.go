@@ -2,34 +2,41 @@ package server
 
 import (
 	"bytes"
-	"encoding/base64"
-	"encoding/hex"
 	"math"
 	"testing"
 	"time"
 )
 
 func TestLZ4CacheCodec(t *testing.T) {
-	// Fixed raw LZ4 block with a little-endian uncompressed-size prefix.
-	expected := []byte("一个测试" + string(bytes.Repeat([]byte("abc"), 15)))
-	block, _ := hex.DecodeString("39000000ff00e4b880e4b8aae6b58be8af9561626303001160616263616263")
-	got, err := decompressCache([]byte(base64.StdEncoding.EncodeToString(block)))
-	if err != nil || !bytes.Equal(got, expected) {
-		t.Fatal("fixed block", err)
-	}
-	for _, sample := range [][]byte{expected, {}, []byte("abc"), bytes.Repeat(expected, 3000)} {
+	expected := []byte("一个测试abc")
+	for _, sample := range [][]byte{expected, {}, []byte("abc"), bytes.Repeat(expected, 10000)} {
 		b, err := compressCache(sample)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !bytes.HasPrefix(b, []byte{0x04, 0x22, 0x4d, 0x18}) {
+			t.Fatal("missing LZ4 frame magic")
 		}
 		got, err := decompressCache(b)
 		if err != nil || !bytes.Equal(got, sample) {
 			t.Fatal("round trip", len(sample), err)
 		}
 	}
-	for _, bad := range []string{"broken", "/////wA=", "BgAAADB4eXo="} {
-		if _, err := decompressCache([]byte(bad)); err == nil {
-			t.Fatal("bad entry accepted")
+	if _, err := compressCache(make([]byte, maxCacheValue+1)); err == nil {
+		t.Fatal("oversized entry accepted")
+	}
+	frame, err := compressCache(expected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range frame {
+		if _, err := decompressCache(frame[:i]); err == nil {
+			t.Errorf("accepted frame truncated at byte %d", i)
+		}
+	}
+	for _, bad := range [][]byte{[]byte("broken"), []byte("AwAAADB4eXo="), append(frame, 0)} {
+		if _, err := decompressCache(bad); err == nil {
+			t.Fatalf("bad entry accepted: %x", bad)
 		}
 	}
 }
@@ -74,12 +81,23 @@ func TestReplicaRouting(t *testing.T) {
 		t.Fatal("postgres fallback")
 	}
 	key := "go:fixture:" + uuid()
-	s.cacheWrite(s.ctx, key, []byte("primary"), time.Minute)
+	if err := s.redis.Set(s.ctx, key+".c", "obsolete", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := s.cacheRead(s.ctx, key); err == nil || data != nil {
+		t.Fatal("obsolete key read")
+	}
+	if err := s.redis.Set(s.ctx, key+compressedSuffix, "broken", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.cached(s.ctx, key, time.Minute, func() []byte { return []byte("primary") }); string(got) != "primary" {
+		t.Fatal("corrupt entry did not fall back")
+	}
 	b, err := compressCache([]byte("replica"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.redisRead.Set(s.ctx, key+".c", b, time.Minute).Err(); err != nil {
+	if err = s.redisRead.Set(s.ctx, key+compressedSuffix, b, time.Minute).Err(); err != nil {
 		t.Fatal(err)
 	}
 	if v, err := s.cacheRead(s.ctx, key); err != nil || string(v) != "replica" {
@@ -99,14 +117,14 @@ func TestReplicaRouting(t *testing.T) {
 	if v, err := sub.ReceiveTimeout(s.ctx, 2*time.Second); err != nil || v == nil {
 		t.Fatal("missing notification", err)
 	}
-	if s.redis.Exists(s.ctx, key+".c").Val() != 0 {
+	if s.redis.Exists(s.ctx, key+compressedSuffix).Val() != 0 {
 		t.Fatal("compressed key survived invalidation")
 	}
 	_, gen := s.cache.get(key)
 	s.cache.set(key, []byte("cached"), time.Minute, gen)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		s.redis.Publish(s.ctx, channel, key+".c")
+		s.redis.Publish(s.ctx, channel, key+compressedSuffix)
 		if cached, _ := s.cache.get(key); cached == nil {
 			return
 		}

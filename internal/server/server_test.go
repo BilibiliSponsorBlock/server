@@ -81,7 +81,7 @@ func TestProtocol(t *testing.T) {
 	if !verify(n.Public, msg, sig) || verify(n.Public, append(msg, 1), sig) {
 		t.Fatal("signature mismatch")
 	}
-	if string(encode(versions())) != `{"public":"47","private":"22"}` {
+	if string(encode(versions())) != `{"public":"48","private":"22"}` {
 		t.Fatal("schema key order")
 	}
 	for _, a := range []string{"127.0.0.1:443", "[::1]:443", "10.0.0.1:443", "169.254.169.254:443"} {

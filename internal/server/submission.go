@@ -141,7 +141,7 @@ func (q *request) details(id string, force bool) (videoDetail, error) {
 }
 func (q *request) saveVideo(v videoDetail) {
 	for _, p := range v.Pages {
-		q.exec(`INSERT INTO public."videoInfo" AS t("videoID",cid,"channelID",title,part,"partTitile",published) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT("videoID",cid) DO UPDATE SET "channelID"=coalesce(nullif(t."channelID",''),excluded."channelID"),title=coalesce(nullif(t.title,''),excluded.title),part=coalesce(nullif(t.part,0),excluded.part),"partTitile"=coalesce(nullif(t."partTitile",''),excluded."partTitile"),published=coalesce(nullif(t.published,0),excluded.published) WHERE t."channelID"='' OR t.title='' OR t.part=0 OR t."partTitile"='' OR t.published=0`, v.ID, p.CID, v.AuthorID, v.Title, p.Page, p.Part, v.Published)
+		q.exec(`INSERT INTO public."videoInfo" AS t("videoID",cid,"channelID",title,part,"partTitle",published) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT("videoID",cid) DO UPDATE SET "channelID"=coalesce(nullif(t."channelID",''),excluded."channelID"),title=coalesce(nullif(t.title,''),excluded.title),part=coalesce(nullif(t.part,0),excluded.part),"partTitle"=coalesce(nullif(t."partTitle",''),excluded."partTitle"),published=coalesce(nullif(t.published,0),excluded.published) WHERE t."channelID"='' OR t.title='' OR t.part=0 OR t."partTitle" IS NULL OR t."partTitle"='' OR t.published=0`, v.ID, p.CID, v.AuthorID, v.Title, p.Page, p.Part, v.Published)
 	}
 }
 func (q *request) temporary(user, channel string) bool {

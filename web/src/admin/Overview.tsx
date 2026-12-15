@@ -6,7 +6,7 @@ type Status = {
   role: "mirror" | "primary"; enabled: boolean; ready: boolean; syncing: boolean; phase: string;
   error: string | null; lastSuccess: string | null; cursor: string | null; highWater: string | null;
   commit: string; started: string; nodeID: string; name?: string; upstream?: string; epoch?: string;
-  pending: number; intervalMs: number; downloaded: number; downloadSize: number;
+  intervalMs: number; downloaded: number; downloadSize: number;
   published?: string; nodes?: { online: number; enabled: number };
   snapshot?: { created: string | null; cursor: string | null }; backingUp?: boolean;
 };
@@ -40,7 +40,7 @@ function MirrorProgress({ data }: { data: Status }) {
         <progress aria-label={downloading ? "快照下载进度" : "游标进度"} value={progress} max="100" />
       </div> : <div className="muted">收到上游快照或增量游标后显示进度。</div>}
       <dl><dt>上游地址</dt><dd>{data.upstream}</dd><dt>最近同步成功</dt><dd>{when(data.lastSuccess)}</dd>
-        <dt>同步周期</dt><dd>{data.intervalMs / 1000} 秒</dd><dt>待确认写入</dt><dd>{data.pending} 条</dd>
+        <dt>同步周期</dt><dd>{data.intervalMs / 1000} 秒</dd>
         <dt>复制代次</dt><dd className="mono">{data.epoch || "—"}</dd></dl>
     </section>
   </>;
