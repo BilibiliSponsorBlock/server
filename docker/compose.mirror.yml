@@ -22,6 +22,9 @@ services:
   server:
     image: ${BSB_IMAGE:-ghcr.io/bilibilisponsorblock/server-go:latest}
     restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+      com.centurylinklabs.watchtower.scope: ${COMPOSE_PROJECT_NAME:-bsb-mirror}
     depends_on:
       database:
         condition: service_healthy
@@ -58,6 +61,26 @@ services:
       - backups:/var/lib/bsb/backups
       - cid-cache:/usr/src/app/databases/cache/cid
     stop_grace_period: 30s
+  watchtower:
+    image: ghcr.io/nicholas-fedor/watchtower:latest
+    restart: unless-stopped
+    deploy:
+      replicas: ${BSB_WATCHTOWER_REPLICAS:-1}
+    labels:
+      com.centurylinklabs.watchtower.scope: ${COMPOSE_PROJECT_NAME:-bsb-mirror}
+      com.centurylinklabs.watchtower.enable: "false"
+    environment:
+      TZ: Asia/Shanghai
+      WATCHTOWER_SCOPE: ${COMPOSE_PROJECT_NAME:-bsb-mirror}
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_POLL_INTERVAL: "${WATCHTOWER_POLL_INTERVAL:-3600}"
+      WATCHTOWER_CLEANUP: "false"
+    volumes:
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false
 volumes:
   database:
   node-state:

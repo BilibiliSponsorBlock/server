@@ -41,6 +41,12 @@ Compose 为新节点启动 PostgreSQL 18、Redis 7 和应用，数据库及节�
 
 首次启动先初始化数据库结构，然后在 HTTPS 地址上提供状态与挑战接口。主站完成回源验证后，镜像下载快照、恢复、校验、追赶增量，最后 `/api/ready` 返回 200。初始化期间业务接口返回 503；不要用业务 readiness 阻断反向代理的挑战接口。
 
+### 镜像节点自动更新
+
+`docker/compose.mirror.yml` 默认启动 `ghcr.io/nicholas-fedor/watchtower:latest`。Watchtower 按 Compose 项目名和启用标签筛选本项目的 `server`，每 `3600` 秒检查一次当前应用镜像标签。发现更新时会重建应用容器，保留数据库、节点身份卷和旧镜像。它不会更新 Compose 文件或读取修改后的 `.env`，更改配置后请重新执行部署命令。
+
+Watchtower 需要访问 `/var/run/docker.sock`，项目范围和标签只限制更新对象，不能限制其 Docker 管理权限。需要逐次审核 CI 产物时，在对应环境文件中设置 `BSB_WATCHTOWER_REPLICAS=0` 并重新启动 Compose。恢复自动更新时设为 `1`，可用 `WATCHTOWER_POLL_INTERVAL` 调整检查间隔（正整数秒）。主站 Compose 不包含 Watchtower。
+
 ### 数据库卷升级
 
 `database` 卷挂载到 `/var/lib/postgresql`，PostgreSQL 18 默认使用卷内的 `18/docker`。旧 Compose 将卷挂载到 `/var/lib/postgresql/data`，即使此前已经运行 PostgreSQL 18，直接切换挂载点也不会移动已有数据，可能启动失败或初始化空库。

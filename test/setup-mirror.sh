@@ -58,6 +58,9 @@ expect_failure() {
     ! compgen -G '.env.setup.*' >/dev/null
 }
 
+unset BSB_WATCHTOWER_REPLICAS WATCHTOWER_POLL_INTERVAL
+BSB_WATCHTOWER_REPLICAS=2 expect_failure <<< "$input"
+WATCHTOWER_POLL_INTERVAL=0 expect_failure <<< "$input"
 VERSION=2.23.1 expect_failure <<< "$input"
 VOLUMES=$'other\nbsb-mirror_database\nother' expect_failure <<< "$input"
 VOLUMES=bsb-mirror_node-state expect_failure <<< "$input"
@@ -81,6 +84,13 @@ password=${BASH_REMATCH[1]}
 VOLUMES=bsb-mirror_database run_setup </dev/null
 [[ $(<calls) == $'config\nup' && $(<.env) == "$saved" && ! -e unexpected ]]
 [[ $(<output) != *"$token"* && $(<output) != *"$password"* ]]
+
+[[ $saved == *'BSB_WATCHTOWER_REPLICAS=1'* && $saved == *'WATCHTOWER_POLL_INTERVAL=3600'* ]]
+mv .env default.env
+BSB_WATCHTOWER_REPLICAS=0 WATCHTOWER_POLL_INTERVAL=7200 run_setup <<< "$input"
+[[ $(<.env) == *'BSB_WATCHTOWER_REPLICAS=0'* && $(<.env) == *'WATCHTOWER_POLL_INTERVAL=7200'* ]]
+run_setup </dev/null
+[[ $(<.env) == *'BSB_WATCHTOWER_REPLICAS=0'* && $(<.env) == *'WATCHTOWER_POLL_INTERVAL=7200'* ]]
 
 printf 'BSB_MODE=production\n' > .env
 if run_setup <<< "$input"; then exit 1; fi

@@ -24,6 +24,10 @@ Bilibili Sponsor Block是一个帮你跳过视频中恰饭部分的浏览器插�
 
 如果 Nginx 已在 `http` 块中包含 `/etc/nginx/conf.d/*.conf`，可将修改后的示例保存为 `/etc/nginx/conf.d/bsb.conf`，执行 `sudo nginx -t && sudo nginx -s reload`。首次同步期间 `/api/ready` 可能返回 503。
 
+**镜像节点的 Compose 默认启用 [Watchtower](https://github.com/nicholas-fedor/watchtower)**。它每小时检查一次本项目的 `server` 镜像，发现新版本后会重建应用容器，期间服务会短暂中断。它不会自动更新 PostgreSQL、Redis 或 Watchtower 自身，也不会清理旧镜像。
+
+Watchtower 挂载 `/var/run/docker.sock`，拥有宿主机 Docker 管理权限。若需手动审核每次更新或不希望授予该权限，首次运行可用 `BSB_WATCHTOWER_REPLICAS=0 bash docker/setup-mirror.sh`。已有节点在 `.env`（方式三为 `.deploy/mirror.env`）中设置 `BSB_WATCHTOWER_REPLICAS=0` 后重新执行启动命令。检查间隔由 `WATCHTOWER_POLL_INTERVAL` 设置，默认 `3600` 秒。
+
 **可以拉取 Docker Compose 文件后，自行修改，使用自己本地的 PostgreSQL 和 Redis。**
 
 ### 方式一：交互式部署
@@ -51,7 +55,7 @@ mkdir docker &&
 2. 输入节点名称，直接回车使用 `Mirror`。
 3. 粘贴完整 Token，输入时不会回显。
 
-[脚本](docker/setup-mirror.sh) 自动生成 PostgreSQL 密码，校验配置后保存到 `docker/` 上一级的 `.env`（权限 `0600`），再拉取镜像并启动全部三个服务。首次同步完成后，访问本节点的 `/api/ready` 应返回 HTTP 200。
+[脚本](docker/setup-mirror.sh) 自动生成 PostgreSQL 密码，校验配置后保存到 `docker/` 上一级的 `.env`（权限 `0600`），再拉取镜像并启动 PostgreSQL、Redis、镜像服务和默认启用的 Watchtower。首次同步完成后，访问本节点的 `/api/ready` 应返回 HTTP 200。
 
 **请保密备份 `.env` 和 `bsb-mirror_node-state` 卷。** 再次执行同一脚本会复用配置并拉取镜像。需要调整配置时编辑 `.env`，保留首行标记和数据库密码。
 

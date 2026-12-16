@@ -48,6 +48,9 @@ valid_token() {
 
 create_env() {
     local volumes containers origin name token password
+    local replicas=${BSB_WATCHTOWER_REPLICAS:-1} interval=${WATCHTOWER_POLL_INTERVAL:-3600}
+    [[ $replicas == 0 || $replicas == 1 ]] || fail 'BSB_WATCHTOWER_REPLICAS 只能为 0 或 1。'
+    [[ $interval =~ ^[1-9][0-9]*$ ]] || fail 'WATCHTOWER_POLL_INTERVAL 必须是正整数秒数。'
     command -v openssl >/dev/null || fail '首次配置需要 OpenSSL。'
     volumes=$(docker volume ls --format '{{.Name}}')
     containers=$(docker ps -aq --filter label=com.docker.compose.project=bsb-mirror)
@@ -83,6 +86,7 @@ create_env() {
     {
         printf '%s\n' "$marker" 'BSB_ENV_PATH=./.env' 'BSB_MODE=mirror' 'MIRROR_ENABLED=true' \
             'MIRROR_BACKUP_ON_STARTUP=true' 'MIRROR_DIRECTORY_ENABLED=true'
+        printf 'BSB_WATCHTOWER_REPLICAS=%s\nWATCHTOWER_POLL_INTERVAL=%s\n' "$replicas" "$interval"
         printf 'POSTGRES_PASSWORD=%s\n' "$password"
         printf 'MIRROR_PUBLIC_URL=%s\n' "$origin"
         printf "MIRROR_NAME='%s'\n" "${name//\'/\\\'}"
@@ -108,6 +112,8 @@ version=$(docker compose version --short) || fail '需要 Docker Engine 和 Dock
     (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 24) )) ||
     fail '请升级到 Docker Compose 2.24.0 或更高版本。'
 
+printf '%s\n' 'Watchtower 默认通过 /var/run/docker.sock 管理 Docker 并自动更新镜像节点服务。' \
+    '如需关闭，首次运行前设置 BSB_WATCHTOWER_REPLICAS=0，已有节点请在 .env 中设置。'
 if [[ $reuse == true ]]; then
     printf '复用已有镜像配置 .env，保留数据库密码和邀请 Token。\n'
     chmod 600 .env
