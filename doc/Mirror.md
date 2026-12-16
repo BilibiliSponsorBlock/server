@@ -11,7 +11,7 @@
 - public：`sponsorTimes`、`userNames`、`categoryVotes`、`lockCategories`、`warnings`、`vipUsers`、`shadowBannedUsers`、`shadowBannedIPs`、`userFeatures`、`portVideo`、`config`、`extensionUpdates`、`unlistedVideos`、`archivedSponsorTimes`、`videoInfo`、`cidMigrationLog`。
 - private：`sponsorTimes`、`votes`、`categoryVotes`、`portVideo`、`portVideoVotes`、`userNameLogs`、`tempVipLog`、`config`、镜像操作回执。
 
-每日用量明细 `private.segment_daily_stats`、dashboard 和 contributor 汇总表、统计任务状态、在线浏览量回执、许可证、OAuth 令牌、镜像鉴权记录、本机操作队列及运行状态均不分发。已有镜像上的旧统计数据保留但停止读取。数据库配置中的结构版本由协议核验，普通增量不能修改。应用配置文件和节点私钥由各站点独立保管，不经过同步接口下发。
+每日用量明细 `private.segment_daily_stats`、dashboard 和 contributor 汇总表、统计任务状态、在线浏览量回执、许可证、OAuth 令牌、镜像鉴权记录及本机运行状态均不分发。已有镜像上的旧统计数据保留但停止读取。数据库配置中的结构版本由协议核验，普通增量不能修改。应用配置文件和节点私钥由各站点独立保管，不经过同步接口下发。
 
 **镜像无需配置 `globalSalt` 和 `adminUserID`。** `mode=mirror` 时服务忽略配置文件、`.env` 和进程环境中这两项的旧值。已有镜像应从本机配置和环境文件中移除这两项，避免继续保存主站凭据。镜像的 `/api/skipSegments` 直接过滤影子隐藏片段，即使请求来自提交者也不会返回。主站仍可按 IP 哈希判断可见性，投稿和投票继续由主站处理。
 
@@ -68,7 +68,8 @@ Watchtower 需要访问 `/var/run/docker.sock`，项目范围和标签只限制�
 | `mirror_intervalMs` | `300000`；五分钟同步一次，启动时立即尝试 |
 | `mirror_backupSchedule` | `0 6 * * *`，Asia/Shanghai |
 | `mirror_cleanupManagedBackups` | `false`，开启后仅回收当前节点登记且内容未变的过期快照 |
-| `mirror_backupDays` / `mirror_logDays` | `7` / `30` |
+| `mirror_backupDays` / `mirror_logDays` | `7` / `7`；分别控制本地镜像快照和增量日志保留天数 |
+| `mirror_receiptDays` | `31`；主站操作与观看回执的保留天数，至少 31 天 |
 | `mirror_requestMaxBytes` | `1048576`；同步请求大小上限 |
 | `mirror_stateDirectory` | 节点签名私钥和恢复中间文件；必须持久化 |
 | `mirror_backupDirectory` | 主站内部备份与可下载业务快照；必须持久化 |
@@ -89,7 +90,7 @@ Watchtower 需要访问 `/var/run/docker.sock`，项目范围和标签只限制�
 
 `mirror.backupOnStartup=true` 时，没有有效快照会在启动后立即生成；设为 `false` 可把首次生成留到计划时间，在快照准备好之前新镜像会等待。TRUNCATE 所要求的重建也走同一导出入口。旧 CSV/ZIP 导出及独立定时器已经删除。关闭镜像且开启 `dumpDatabase.enabled`、`dumpDatabase.s3Upload.enabled`、`crons.enabled` 时，按 `dumpDatabase.schedule` 生成完整备份并上传 S3。
 
-没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像快照；若仍启用独立备份，则保留相应 PostgreSQL 工具检查和定时备份。普通业务读写继续工作。保留已有业务数据和回执。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
+没有镜像需求的主站可设置 `mirror.enabled=false`。启动时会移除业务表上的捕获触发器，不再新增捕获记录、不发布增量、不生成镜像快照；若仍启用独立备份，则保留相应 PostgreSQL 工具检查和定时备份。普通业务读写继续工作。已有业务数据保留，主站仍按 `mirror.receiptDays` 清理过期回执。同步接口在关闭时返回 503，`/api/mirror/status` 仍可查看 `enabled` 和运行状态。镜像角色本身必须启用该开关。
 
 重新启用后，程序在安装捕获触发器的同一事务中重置本地复制日志、epoch 和快照引用。关闭期间的数据修改无法补成旧增量，因此既有镜像必须获取新快照；不要在仍需保持增量连续性的主站关闭此开关。
 
@@ -111,9 +112,11 @@ Watchtower 需要访问 `/var/run/docker.sock`，项目范围和标签只限制�
 
 镜像按数值游标每次最多读取 100 笔小事务，超大事务分块下载，校验 SHA-256 后按事务原子应用数据和游标。行 JSON 与 64 位游标以字符串传输，避免 JavaScript 数字截断。快照中已包含的待发布事务按事务 ID 跳过。大事务传输分块在磁盘暂存，完整应用时仍需要与事务大小相应的内存。
 
-恢复前保留 `before-restore.dump`。镜像校验 gzip 文件 SHA-256 后解压白名单 SQL，由 Go 解析白名单表的 COPY 数据，在同一数据库事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，保留本机身份和运维状态。游标超过 30 天保留窗口、数据代次变化或 TRUNCATE 会触发重新初始化。恢复前的本地保护备份与主站的定时导出用途不同，仍独立生成。
+主站发布任务按 `mirror.logDays` 清理增量日志，默认保留 7 天，每分钟最多删除 5,000 条并更新日志下界 `logFloor`，不重置发布游标。若配置文件或环境变量显式指定了旧值 `30`，需改为 `7` 或去掉覆盖项才会采用新默认值。
 
-主站和镜像使用协议 v3，公开 API 仍为 v1。升级前备份数据库、节点身份和配置。主站与镜像均需 `public 48`、`private 22`。从 `47/22` 升级时，`videoInfo` 的列名变更会使旧增量日志和快照失效。主站下一次启用复制时建立新 epoch。请先升级主站，确认生成匹配的新快照后再升级镜像，镜像会重新拉取全量数据。若未启用 `backupOnStartup`，可手动执行 `bsb backup` 或等待计划备份。
+镜像游标低于 `logFloor`、数据代次变化或 TRUNCATE 会触发重新初始化。恢复前保留 `before-restore.dump`。镜像校验 gzip 文件 SHA-256 后解压白名单 SQL，由 Go 解析白名单表的 COPY 数据，在同一数据库事务中清空同步表、恢复、校验及调整序列；任何失败整体回滚，保留本机身份和运维状态。恢复前的本地保护备份与主站的定时导出用途不同，仍独立生成。
+
+主站和镜像使用协议 v3，公开 API 仍为 v1。主站与镜像均需 `public 48`、`private 23`。从 `47/22` 升级时，`videoInfo` 的列名变更会使旧增量日志和快照失效，主站下一次启用复制时建立新 epoch。从 `48/22` 升级时不重置复制代次或游标，但 `48/22` 快照不能再用于初始化。请先升级主站并确认已生成 `48/23` 快照，再升级镜像。若未启用 `backupOnStartup`，可手动执行 `bsb backup` 或等待计划备份。
 
 ## 普通操作与上游转发
 
@@ -130,9 +133,11 @@ X-Mirror-Operation-ID: 操作UUID
 
 主站执行转发请求时重新进行完整业务校验、权限计算以及按客户端的访问限流/VIP 例外（包括超额跳过统计沿用原接口 HTTP 200 行为）；不能从镜像直接设置 VIP、封禁、锁定字段或票数。业务写入与操作回执在同一事务提交，网络重试导致的重复 `operation_id` 返回原回执。超过 30 天的操作将被拒绝。
 
+主站在启动时及之后每分钟清理过期回执，每张表每轮最多 10 批、每批 1,000 条，跳过被锁定的记录。`private.mirror_operation_receipts` 按 `created_at` 清理，删除会同步到镜像；`private.statistics_view_receipts` 按 `applied_at` 清理，不参与复制。`mirror.receiptDays` 默认且最低为 31 天，覆盖 30 天操作窗口及允许的时钟偏差，与增量日志保留期无关。清理不影响累计观看量或每日统计。
+
 ## 升级前检查
 
-镜像将写入同步转发给主站。升级前，请在旧版本中处理完 `private.mirror_outbox` 里状态为 `queued` 或 `accepted` 的请求，并备份数据库和节点身份文件。新版保留历史记录，停止解密和回放这些请求，接管主站时也不会补写。
+升级前备份数据库、节点身份和配置。`private 22 → 23` 会直接删除 `private.mirror_outbox` 表及全部历史记录，包括 `queued` 和 `accepted` 请求，不会自动回放。若旧版本仍有未处理请求，请先处理。
 
 ## HTTP 协议 v3
 

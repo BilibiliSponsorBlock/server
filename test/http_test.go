@@ -61,7 +61,7 @@ func TestGoHTTP(t *testing.T) {
 			runCLI(t, f.binary, f.dir, map[string]string{"mode": "init-db-and-exit"}, true, "-config", f.configPath)
 		}
 		equal(t, f.scalar(t, `SELECT value::int FROM public.config WHERE key='version'`), 48)
-		equal(t, f.scalar(t, `SELECT value::int FROM private.config WHERE key='version'`), 22)
+		equal(t, f.scalar(t, `SELECT value::int FROM private.config WHERE key='version'`), 23)
 	})
 	p := f.start(t)
 	t.Run("health_and_routing", func(t *testing.T) {

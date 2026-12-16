@@ -15,7 +15,8 @@
     "backupSchedule": "0 6 * * *",
     "backupDays": 7,
     "cleanupManagedBackups": false,
-    "logDays": 30,
+    "logDays": 7,
+    "receiptDays": 31,
     "requestMaxBytes": 1048576
   },
   "statistics": {

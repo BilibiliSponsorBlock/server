@@ -231,6 +231,31 @@ func TestMirrorConfigOmitsPrimarySettings(t *testing.T) {
 	}
 }
 
+func TestMirrorRetentionDefaults(t *testing.T) {
+	c := Defaults()
+	if c.Mirror.LogDays != 7 || c.Mirror.ReceiptDays != 31 {
+		t.Fatalf("unexpected retention defaults: log=%d receipt=%d", c.Mirror.LogDays, c.Mirror.ReceiptDays)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c.Mirror.LogDays = 0
+	if err := c.Validate(); err == nil {
+		t.Fatal("zero mirror log retention accepted")
+	}
+	c = Defaults()
+	c.Mirror.ReceiptDays = 30
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "mirror.receiptDays") {
+		t.Fatalf("unsafe receipt retention accepted: %v", err)
+	}
+	t.Setenv("mirror_logDays", "14")
+	t.Setenv("mirror_receiptDays", "45")
+	t.Chdir(t.TempDir())
+	if c, err := Load(""); err != nil || c.Mirror.LogDays != 14 || c.Mirror.ReceiptDays != 45 {
+		t.Fatalf("retention overrides: log=%d receipt=%d err=%v", c.Mirror.LogDays, c.Mirror.ReceiptDays, err)
+	}
+}
+
 func TestConfigurationJSON5Examples(t *testing.T) {
 	for _, path := range []string{
 		"../../config/ci.json5",

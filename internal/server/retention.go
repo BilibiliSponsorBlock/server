@@ -13,6 +13,55 @@ import (
 
 const managedPrefix = "go.snapshot."
 
+const (
+	// Keep receipts beyond the 30-day replay window and its allowed clock skew.
+	minReceiptRetentionDays = mirrorReplayDays + 1
+	receiptCleanupBatch     = 1000
+	receiptCleanupBatches   = 10
+)
+
+// cleanupReceipts removes expired idempotency receipts in bounded batches.
+// It runs only on the primary; mirror_operation_receipts deletes replicate normally.
+func (m *mirrorService) cleanupReceipts(ctx context.Context, now time.Time) error {
+	return guard(func() error {
+		cutoff := now.UTC().AddDate(0, 0, -m.s.C.Mirror.ReceiptDays)
+		for _, target := range []struct{ table, timestamp string }{
+			{"private.mirror_operation_receipts", "created_at"},
+			{"private.statistics_view_receipts", "applied_at"},
+		} {
+			query := `WITH expired AS (
+				SELECT node_id, operation_id FROM ` + target.table + `
+				WHERE ` + target.timestamp + ` < $1 ORDER BY ` + target.timestamp + `
+				LIMIT $2 FOR UPDATE SKIP LOCKED
+			)
+			DELETE FROM ` + target.table + ` AS r USING expired AS e
+			WHERE r.node_id=e.node_id AND r.operation_id=e.operation_id`
+			for range receiptCleanupBatches {
+				if exec(ctx, m.s.db, query, cutoff, receiptCleanupBatch) < receiptCleanupBatch {
+					break
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func (m *mirrorService) receiptCleanupLoop() {
+	ctx := m.s.ctx
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		if err := m.cleanupReceipts(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			slog.Warn("mirror receipt retention failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 // Only track complete artifacts created by this node. Never discover removal
 // candidates by scanning backup directories or by their modification times.
 func (m *mirrorService) recordSnapshot(ctx context.Context, db executor, snap manifest, dumpHash string) {

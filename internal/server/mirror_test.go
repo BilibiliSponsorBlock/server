@@ -180,6 +180,9 @@ func TestMirrorTLS(t *testing.T) {
 	}
 	mirror.C.Mirror.Token = secret
 	k := seed(t, primary, "BV9999999999")
+	oldReceipt := uuid()
+	exec(ctx, primary.db, `INSERT INTO private.mirror_operation_receipts(node_id,operation_id,digest,result,created_at)
+		VALUES($1,$2,'digest','result',now()-interval '32 days')`, id, oldReceipt)
 	exec(ctx, primary.db, `INSERT INTO public."videoInfo" ("videoID",cid,"channelID",title,part,"partTitle",published) VALUES ('bv','1','owner','video',1,'snapshot',120)`)
 	if e := primary.mirror.backup(ctx); e != nil {
 		t.Fatal(e)
@@ -190,10 +193,17 @@ func TestMirrorTLS(t *testing.T) {
 	if one(ctx, mirror.db, `SELECT "partTitle" FROM public."videoInfo" WHERE "videoID"='bv'`)["partTitle"] != "snapshot" {
 		t.Fatal("snapshot lost part title")
 	}
+	const receiptQuery = `SELECT 1 FROM private.mirror_operation_receipts WHERE node_id=$1 AND operation_id=$2`
+	if one(ctx, mirror.db, receiptQuery, id, oldReceipt) == nil {
+		t.Fatal("snapshot lost operation receipt")
+	}
+	if err := primary.mirror.cleanupReceipts(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	exec(ctx, primary.db, `UPDATE public."videoInfo" SET "partTitle"='incremental' WHERE "videoID"='bv'`)
 	// Older manifests must never be relabeled or served by direct download.
 	snap := parsed[manifest](t, string(encode(state(ctx, primary.db, "snapshot"))))
-	for _, v := range []schemaVersions{{"47", "22"}, {"48", "21"}} {
+	for _, v := range []schemaVersions{{"47", "23"}, {"48", "22"}} {
 		stale := snap
 		stale.Versions = v
 		store(ctx, primary.db, "snapshot", stale)
@@ -245,6 +255,9 @@ func TestMirrorTLS(t *testing.T) {
 		}
 	}
 	for _, s := range []*Server{primary, mirror} {
+		if one(ctx, s.db, receiptQuery, id, oldReceipt) != nil {
+			t.Fatalf("%s retained expired operation receipt after sync", s.C.Mode)
+		}
 		if v := num(one(ctx, s.db, `SELECT views FROM "sponsorTimes" WHERE "UUID"=$1`, k)["views"]); v != 145 {
 			t.Fatalf("%s views %v", s.C.Mode, v)
 		}

@@ -117,7 +117,7 @@
 
 ### videoInfo
 
-新库直接创建 `public 48` 和 `private 22`。已有 `47/22` 数据库通过[第 48 号迁移](../databases/_upgrade_sponsorTimes_48.sql)原地重命名分 P 标题列，保留原值。
+新库直接创建 `public 48` 和 `private 23`。已有 `public 47` 数据库通过[第 48 号迁移](../databases/_upgrade_sponsorTimes_48.sql)原地重命名分 P 标题列，保留原值。
 
 | Name | Type | |
 | -- | :--: | -- |
@@ -206,11 +206,13 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 public HTTPS URL, verification/heartbeat timestamps, service state and acknowledged cursor.
 A pending invitation uses a temporary UUID, `enabled=false`, a unique token digest, a null public key and `status.invited=true`.
 The first verified report atomically replaces the temporary UUID with the node UUID, stores the public key, enables the node and replaces the pending status. Only invitation tokens are accepted. The primary must revoke old credentials before enrolling the same node with a new invitation.
-`mirror_capture`, `mirror_log` and `mirror_state` are local replication state.
-`mirror_operation_receipts` is replicated with business data so retries remain idempotent after promotion.
-The server leaves historical `private.mirror_outbox` records untouched. Resolve any `queued` or `accepted` requests before upgrading because synchronization and promotion no longer replay them.
+`mirror_capture`, `mirror_log` and `mirror_state` are local replication state. The primary retains published changes for `mirror.logDays` (default 7 days).
 
-Credentials, node registration and outbox contents are excluded from mirror downloads.
+`mirror_operation_receipts` is replicated with business data so retries remain idempotent after promotion. `statistics_view_receipts` is local to the primary. The primary expires both by their respective `created_at` and `applied_at` timestamps after `mirror.receiptDays` (default and minimum 31 days). This does not expire daily statistics.
+
+[Private migration 23](../databases/_upgrade_private_23.sql) adds receipt expiration indexes and drops `private.mirror_outbox` including all legacy rows. Back up the database and resolve any outstanding legacy requests before upgrading.
+
+Credentials, node registration and online view receipts are excluded from mirror downloads.
 See [Mirror protocol and operations](Mirror.md).
 
 ### segment_daily_stats

@@ -97,6 +97,8 @@
         ],
         cleanupManagedBackups: false, // 是否清理系统登记的旧镜像快照。
         backupDays: 7, // 开启快照清理后的保留天数，仅适用于 mirror 快照。
+        logDays: 7, // 同步日志保留天数，至少 1。
+        receiptDays: 31, // 镜像操作与观看回执保留天数，至少 31，需覆盖 30 天操作重试窗口。
     },
     dumpDatabase: {
         enabled: false, // 启用 S3 备份；需同时启用并配置下方 s3Upload。

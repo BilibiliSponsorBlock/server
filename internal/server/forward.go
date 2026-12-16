@@ -13,6 +13,8 @@ import (
 
 var kinds = map[string]string{"skipsegments": "skipSegments", "voteonsponsortime": "voteOnSponsorTime", "viewedvideosponsortime": "viewedVideoSponsorTime", "setusername": "setUsername", "portvideo": "portVideo", "voteport": "votePort", "updateportedsegments": "updatePortedSegments"}
 
+const mirrorReplayDays = 30
+
 type operation struct {
 	ID       string `json:"id"`
 	Kind     string `json:"kind"`
@@ -213,7 +215,7 @@ func (m *mirrorService) replay(ctx context.Context, node string, ops []json.RawM
 		name := strings.ToLower(op.Kind)
 		_, adminQ := op.Query["adminUserID"]
 		_, adminB := op.Body["adminUserID"]
-		if !uuidPattern.MatchString(op.ID) || kinds[name] == "" || kinds[name] != op.Kind || views && name != "viewedvideosponsortime" || op.Received < now-30*dayMS || op.Received > now+300000 || adminQ || adminB || op.Query == nil || op.Body == nil || len(op.IP) > 64 || len(op.Agent) > 1024 {
+		if !uuidPattern.MatchString(op.ID) || kinds[name] == "" || kinds[name] != op.Kind || views && name != "viewedvideosponsortime" || op.Received < now-mirrorReplayDays*dayMS || op.Received > now+300000 || adminQ || adminB || op.Query == nil || op.Body == nil || len(op.IP) > 64 || len(op.Agent) > 1024 {
 			results = append(results, receipt{op.ID, 400, "Invalid mirror operation"})
 			continue
 		}

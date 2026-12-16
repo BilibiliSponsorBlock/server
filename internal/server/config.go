@@ -52,7 +52,7 @@ type MirrorConfig struct {
 	CleanupManagedBackups                                                               bool
 	Enabled, BackupOnStartup, DirectoryEnabled                                          bool
 	PrimaryURL, PublicURL, Name, Token, StateDirectory, BackupDirectory, BackupSchedule string
-	IntervalMs, BackupDays, LogDays, RequestMaxBytes                                    int
+	IntervalMs, BackupDays, LogDays, ReceiptDays, RequestMaxBytes                       int
 }
 type Config struct {
 	publishKey                                                                                                                 string
@@ -264,6 +264,9 @@ func (c Config) Validate() error {
 	}
 	if c.Mirror.RequestMaxBytes < 16384 || c.Mirror.IntervalMs < 1 || c.Mirror.LogDays < 1 || c.Mirror.BackupDays < 1 {
 		return errors.New("invalid mirror limits")
+	}
+	if c.Mirror.ReceiptDays < minReceiptRetentionDays {
+		return fmt.Errorf("mirror.receiptDays must be at least %d", minReceiptRetentionDays)
 	}
 	for i, raw := range c.Mirror.PrimaryURLs {
 		if mirrorOrigin(raw) == nil || !validServiceURL(raw) {

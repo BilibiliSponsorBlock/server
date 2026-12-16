@@ -42,7 +42,7 @@ func TestSchema(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		for k, want := range map[string]string{"public": "48", "private": "22"} {
+		for k, want := range map[string]string{"public": "48", "private": "23"} {
 			v := one(ctx, db, "select value from "+k+".config where key='version'")
 			if str(v, "value") != want {
 				t.Fatal(v)
@@ -91,10 +91,53 @@ func TestUpgradePublic47(t *testing.T) {
 	}
 }
 
+func TestUpgradePrivate22(t *testing.T) {
+	s := fixture(t)
+	ctx := s.ctx
+	node, operation := uuid(), uuid()
+	exec(ctx, s.db, `CREATE TABLE private.mirror_outbox (
+		"position" bigint GENERATED ALWAYS AS IDENTITY,
+		id uuid NOT NULL,
+		payload text NOT NULL,
+		PRIMARY KEY ("position")
+	)`)
+	exec(ctx, s.db, `INSERT INTO private.mirror_outbox(id,payload) VALUES($1,'queued')`, uuid())
+	exec(ctx, s.db, `INSERT INTO private.mirror_operation_receipts(node_id,operation_id,digest,result) VALUES($1,$2,'digest','result')`, node, operation)
+	exec(ctx, s.db, `DROP INDEX private.mirror_operation_receipts_created;
+		DROP INDEX private.statistics_view_receipts_applied;
+		UPDATE private.config SET value='22' WHERE key='version';
+		ALTER TABLE private.config ADD CONSTRAINT block_upgrade CHECK (key <> 'version' OR value = '22')`)
+	if err := migrate(ctx, s.db, s.C); err == nil || !strings.Contains(err.Error(), "block_upgrade") {
+		t.Fatalf("expected private version update to fail, got %v", err)
+	}
+	if one(ctx, s.db, `SELECT payload FROM private.mirror_outbox`)["payload"] != "queued" {
+		t.Fatal("failed migration lost outbox contents")
+	}
+	exec(ctx, s.db, `ALTER TABLE private.config DROP CONSTRAINT block_upgrade`)
+	for range 2 {
+		if err := migrate(ctx, s.db, s.C); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if one(ctx, s.db, `SELECT to_regclass('private.mirror_outbox') IS NULL AS removed`)["removed"] != true {
+		t.Fatal("legacy mirror_outbox was not removed")
+	}
+	if one(ctx, s.db, `SELECT to_regclass('private.mirror_operation_receipts_created') IS NOT NULL
+		AND to_regclass('private.statistics_view_receipts_applied') IS NOT NULL AS ok`)["ok"] != true {
+		t.Fatal("receipt retention indexes were not created")
+	}
+	if str(one(ctx, s.db, `SELECT value FROM private.config WHERE key='version'`), "value") != "23" {
+		t.Fatal("private schema version was not updated")
+	}
+	if num(one(ctx, s.db, `SELECT count(*) n FROM private.mirror_operation_receipts WHERE node_id=$1 AND operation_id=$2`, node, operation)["n"]) != 1 {
+		t.Fatal("migration removed an existing receipt")
+	}
+}
+
 func TestUnsupportedSchema(t *testing.T) {
 	s := fixture(t)
 	for _, tc := range []struct{ public, private, invalid string }{
-		{"46", "22", "public"}, {"47", "21", "private"}, {"49", "22", "public"}, {"47", "23", "private"},
+		{"46", "23", "public"}, {"47", "21", "private"}, {"49", "23", "public"}, {"47", "24", "private"},
 	} {
 		exec(s.ctx, s.db, `UPDATE public.config SET value=$1 WHERE key='version'`, tc.public)
 		exec(s.ctx, s.db, `UPDATE private.config SET value=$1 WHERE key='version'`, tc.private)

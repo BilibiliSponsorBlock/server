@@ -68,7 +68,7 @@ var integers = regexp.MustCompile(`(?i)integer`)
 
 const (
 	publicVersion  = 48
-	privateVersion = 22
+	privateVersion = 23
 )
 
 func migrate(ctx context.Context, db *sql.DB, c Config) error {

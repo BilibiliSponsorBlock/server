@@ -385,5 +385,6 @@ func (s *Server) background() error {
 			})
 		}
 	}
+	s.run(m.receiptCleanupLoop)
 	return nil
 }

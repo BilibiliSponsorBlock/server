@@ -1,4 +1,4 @@
--- private schema, version 22. New databases only.
+-- private schema, version 23. New databases only.
 
 CREATE TABLE private."categoryVotes" (
     "UUID" text NOT NULL,
@@ -129,19 +129,6 @@ CREATE TABLE private.mirror_operation_receipts (
     result text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     PRIMARY KEY (node_id, operation_id)
-);
-
-CREATE TABLE private.mirror_outbox (
-    "position" bigint GENERATED ALWAYS AS IDENTITY,
-    id uuid NOT NULL,
-    payload text CONSTRAINT mirror_outbox_encrypted_not_null NOT NULL,
-    bytes bigint NOT NULL,
-    status text DEFAULT 'queued' NOT NULL,
-    result jsonb,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT mirror_outbox_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'accepted'::text, 'applied'::text, 'rejected'::text]))),
-    UNIQUE (id),
-    PRIMARY KEY ("position")
 );
 
 CREATE TABLE private.mirror_state (
@@ -278,9 +265,9 @@ CREATE TABLE private.votes (
 
 CREATE INDEX contributor_daily_date ON private.contributor_daily_stats USING btree (stat_date);
 
-CREATE INDEX mirror_capture_transaction ON private.mirror_capture USING btree (transaction_id, id);
+CREATE INDEX mirror_operation_receipts_created ON private.mirror_operation_receipts USING btree (created_at);
 
-CREATE INDEX mirror_outbox_pending ON private.mirror_outbox USING btree ("position") WHERE (status = 'queued'::text);
+CREATE INDEX mirror_capture_transaction ON private.mirror_capture USING btree (transaction_id, id);
 
 CREATE INDEX mirror_pending_views ON private.mirror_capture USING btree (view_uuid, id DESC) WHERE (view_uuid IS NOT NULL);
 
@@ -289,6 +276,8 @@ CREATE INDEX segment_daily_stats_contributor_date ON private.segment_daily_stats
 CREATE INDEX statistics_due ON private.statistics_dirty_targets USING btree (due_at, id);
 
 CREATE INDEX statistics_owner ON private.statistics_dirty_targets USING btree (owner_id);
+
+CREATE INDEX statistics_view_receipts_applied ON private.statistics_view_receipts USING btree (applied_at);
 
 CREATE FUNCTION private.mark_statistics_dirty() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -377,4 +366,4 @@ END $$;
 
 INSERT INTO private.mirror_state (key, value) VALUES ('captureDisabled', 'true');
 
-INSERT INTO private.config (key, value) VALUES ('version', '22');
+INSERT INTO private.config (key, value) VALUES ('version', '23');
