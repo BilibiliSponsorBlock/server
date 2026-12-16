@@ -420,15 +420,18 @@ func (m *mirrorService) handle(q *request) result {
 		health := M{"healthy": q.healthy(), "ready": m.ready.Load(), "role": m.status()["role"], "protocol": 3}
 		return ok(M{"id": m.node.ID, "health": health, "signature": base64.StdEncoding.EncodeToString(ed25519.Sign(m.node.key, encode([]any{nonce, m.node.ID, health})))})
 	}
-	if q.C.Mode == "mirror" {
-		return status(404)
-	}
 	if route == "GET list" {
 		if !c.DirectoryEnabled {
 			return status(404)
 		}
+		if q.C.Mode == "mirror" {
+			return m.proxy(q, nil)
+		}
 		return ok(M{"mirrors": q.all(`SELECT id::text,name,url,last_seen AS "lastSeen",status->>'commit' AS commit
 			FROM private.mirror WHERE ` + mirrorOnlineSQL + ` ORDER BY name,id`), "updatedAt": iso(q.now)})
+	}
+	if q.C.Mode == "mirror" {
+		return status(404)
 	}
 	id := q.r.Header.Get("X-Mirror-ID")
 	if !uuidPattern.MatchString(id) {

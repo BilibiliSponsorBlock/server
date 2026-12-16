@@ -27,6 +27,30 @@ export function isLeaderboard(value: unknown): value is Leaderboard {
     && ["page", "limit", "total", "totalPages"].every(key => count((value.pagination as Record<string, unknown>)[key]))
     && Array.isArray(value.rows) && value.rows.every(row => record(row) && typeof row.publicUserID === "string" && typeof row.userName === "string" && ["rank", "submissions", "skips", "savedMs"].every(key => count(row[key])));
 }
+export interface MirrorList {
+  updatedAt: string;
+  mirrors: { id: string; name: string; url: string; lastSeen: string }[];
+}
+
+function isMirrorOrigin(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password &&
+      url.pathname === "/" && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+export function isMirrorList(value: unknown): value is MirrorList {
+  return record(value) && typeof value.updatedAt === "string" &&
+    Array.isArray(value.mirrors) && value.mirrors.every(node =>
+      record(node) && typeof node.id === "string" && typeof node.name === "string" &&
+      isMirrorOrigin(node.url) && typeof node.lastSeen === "string",
+    );
+}
+
 export const GITHUB_ORG = "https://github.com/BilibiliSponsorBlock/";
 export const GITHUB_PLUGIN = "https://github.com/BilibiliSponsorBlock/plugin";
 export const RELEASE_URL = `${GITHUB_PLUGIN}/releases/latest`;

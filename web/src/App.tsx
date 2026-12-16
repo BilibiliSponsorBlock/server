@@ -6,4 +6,21 @@ import { RankPage } from "@/pages/rank";
 const CommunityPage = lazy(() => import("@/pages/community").then(module => ({ default: module.CommunityPage })));
 const InstallPage = lazy(() => import("@/pages/install").then(module => ({ default: module.InstallPage })));
 const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={<div className="page-width py-24 text-muted-foreground" role="status">正在加载页面…</div>}>{children}</Suspense>;
-export function App() { return <BrowserRouter><Routes><Route element={<Layout />}><Route path="/" element={<HomePage />} /><Route path="/rank" element={<RankPage />} /><Route path="/community" element={<Lazy><CommunityPage /></Lazy>} /><Route path="/install" element={<Lazy><InstallPage /></Lazy>} /><Route path="*" element={<Navigate to="/" replace />} /></Route></Routes></BrowserRouter>; }
+const MirrorsPage = lazy(() => import("@/pages/mirrors"));
+
+export function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/rank" element={<RankPage />} />
+          <Route path="/community" element={<Lazy><CommunityPage /></Lazy>} />
+          <Route path="/install" element={<Lazy><InstallPage /></Lazy>} />
+          <Route path="/mirrors" element={<Lazy><MirrorsPage /></Lazy>} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}

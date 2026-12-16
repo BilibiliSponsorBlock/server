@@ -265,7 +265,11 @@ func (m *mirrorService) proxy(q *request, params map[string]string) result {
 	if q.r.Header.Get("X-BSB-Statistics-Proxy") == "1" {
 		return status(503)
 	}
-	path := map[string]string{"overview": "overview", "leaderboard": "leaderboard", "communitystats": "communityStats", "contributionstats": "contributionStats"}[q.name]
+	path := map[string]string{
+		"overview": "overview", "leaderboard": "leaderboard",
+		"communitystats": "communityStats", "contributionstats": "contributionStats",
+		"mirror": "mirror/list",
+	}[q.name]
 	v := url.Values{}
 	for k, val := range params {
 		v.Set(k, val)

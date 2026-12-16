@@ -243,8 +243,20 @@ func TestMirrorTLS(t *testing.T) {
 		directory.Nodes[2]["url"] != edgeAPI.URL || directory.Nodes[2]["online"] != true {
 		t.Fatalf("anonymous node directory after sync: %v %v", directory, err)
 	}
+	const list = "/api/mirror/list"
+	mirrors := parsed[struct{ Mirrors []M }](t, fetch(t, mirror, "GET", list, nil, 200))
+	if len(mirrors.Mirrors) != 1 || mirrors.Mirrors[0]["url"] != edgeAPI.URL {
+		t.Fatalf("online mirror list via mirror: %v", mirrors)
+	}
+	fetch(t, mirror, "GET", "/api/mirror/snapshot", nil, 404)
+	mirror.C.Mirror.DirectoryEnabled = false
+	fetch(t, mirror, "GET", list, nil, 404)
+	mirror.C.Mirror.DirectoryEnabled = true
 	fetch(t, mirror, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)
 	exec(ctx, primary.db, `UPDATE private.mirror SET enabled=false WHERE id=$1`, id)
+	if got := parsed[struct{ Mirrors []M }](t, fetch(t, mirror, "GET", list, nil, 200)); len(got.Mirrors) != 0 {
+		t.Fatal("revoked mirror remained in the public list")
+	}
 	if e := mirror.mirror.sync(ctx); e != upstreamError(401) {
 		t.Fatalf("expected 401, got %v", e)
 	}

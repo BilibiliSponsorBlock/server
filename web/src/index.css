@@ -1492,6 +1492,15 @@ a.demo-bvid:hover {
 }
 
 @media (max-width: 900px) {
+  .header-inner {
+    gap: 16px;
+  }
+
+  .nav-link {
+    padding-inline: 9px;
+    white-space: nowrap;
+  }
+
   .feature-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

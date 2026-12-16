@@ -393,7 +393,7 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := strings.TrimSuffix(r.URL.Path, "/")
-	if p == "" || p == "/rank" || p == "/community" || p == "/install" {
+	if p == "" || p == "/rank" || p == "/community" || p == "/install" || p == "/mirrors" {
 		p = "/index.html"
 	}
 	if strings.Contains(p, "/.") || strings.Contains(p, "\\") || path.Clean(p) != p || strings.EqualFold(p, "/api") {

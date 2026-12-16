@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestInstallPage(t *testing.T) {
+func TestPublicPageRoutes(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.MkdirAll("web/dist", 0755); err != nil {
 		t.Fatal(err)
@@ -28,6 +28,11 @@ func TestInstallPage(t *testing.T) {
 		{"HEAD", "/install", 200, ""},
 		{"POST", "/install", 404, ""},
 		{"GET", "/install/missing", 404, ""},
+		{"GET", "/mirrors", 200, index},
+		{"GET", "/mirrors/", 200, index},
+		{"HEAD", "/mirrors", 200, ""},
+		{"POST", "/mirrors", 404, ""},
+		{"GET", "/mirrors/missing", 404, ""},
 	} {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))

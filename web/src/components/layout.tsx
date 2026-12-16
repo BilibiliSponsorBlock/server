@@ -23,6 +23,7 @@ const navigation = [
   { to: "/rank", label: "排行" },
   { to: "/community", label: "社区数据" },
   { to: "/install", label: "获取" },
+  { to: "/mirrors", label: "镜像列表" },
 ];
 
 function applyTheme(isDark: boolean) {
