@@ -29,7 +29,7 @@ export function isLeaderboard(value: unknown): value is Leaderboard {
 }
 export interface MirrorList {
   updatedAt: string;
-  mirrors: { id: string; name: string; url: string; lastSeen: string }[];
+  mirrors: { id: string; type?: "primary" | "mirror"; name: string; url: string; lastSeen: string }[];
 }
 
 function isMirrorOrigin(value: unknown): value is string {
@@ -47,6 +47,7 @@ export function isMirrorList(value: unknown): value is MirrorList {
   return record(value) && typeof value.updatedAt === "string" &&
     Array.isArray(value.mirrors) && value.mirrors.every(node =>
       record(node) && typeof node.id === "string" && typeof node.name === "string" &&
+      (node.type === undefined || node.type === "primary" || node.type === "mirror") &&
       isMirrorOrigin(node.url) && typeof node.lastSeen === "string",
     );
 }

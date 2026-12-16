@@ -57,7 +57,28 @@ func TestPublicNodes(t *testing.T) {
 		}
 		return data.Nodes
 	}
-	if len(read()) != 1 {
+	const list = "/api/mirror/list"
+	readList := func() []M {
+		t.Helper()
+		r := parsed[struct {
+			Mirrors   []M
+			UpdatedAt string
+		}](t, fetch(t, s, "GET", list, nil, 200))
+		if len(r.Mirrors) == 0 || r.UpdatedAt == "" {
+			t.Fatal("missing primary or update time in mirror list")
+		}
+		ids := map[string]bool{}
+		for _, node := range r.Mirrors {
+			id := str(node, "id")
+			if !uuidPattern.MatchString(id) || ids[id] || node["lastSeen"] == nil {
+				t.Fatalf("invalid list entry: %v", node)
+			}
+			ids[id] = true
+		}
+		return r.Mirrors
+	}
+	initial := readList()
+	if len(read()) != 1 || len(initial) != 1 || initial[0]["type"] != "primary" || initial[0]["url"] != "https://main.example.org" {
 		t.Fatal("disabled replication must return only the primary")
 	}
 	s.C.Mirror.Enabled = true
@@ -105,15 +126,24 @@ func TestPublicNodes(t *testing.T) {
 	if nodes[2]["domain"] != "alias.example.org" || nodes[len(want)]["type"] != "mirror" || nodes[len(want)]["name"] != "serving" {
 		t.Fatalf("unexpected domains or mirror order: %v", nodes)
 	}
-	exec(s.ctx, s.db, `UPDATE private.mirror SET enabled=false WHERE name='main'`)
-	legacy := parsed[struct{ Mirrors []M }](t, fetch(t, s, "GET", "/api/mirror/list", nil, 200))
-	if len(legacy.Mirrors) != 1 || legacy.Mirrors[0]["name"] != "serving" {
-		t.Fatalf("wrong online-only list: %v", legacy)
+	entries := readList()
+	if len(entries) != len(want)+1 || entries[0]["id"] != initial[0]["id"] {
+		t.Fatalf("expected stable primary IDs and one online mirror: %v", entries)
+	}
+	for i, addr := range want {
+		if entries[i]["type"] != "primary" || entries[i]["url"] != addr || entries[i]["domain"] != nodes[i]["domain"] {
+			t.Fatalf("incorrect primary list entry %d: %v", i, entries[i])
+		}
+	}
+	if edge := entries[len(want)]; edge["type"] != "mirror" || edge["name"] != "serving" || edge["commit"] != "ab123" {
+		t.Fatalf("incorrect online mirror: %v", edge)
 	}
 	s.C.Mirror.PrimaryURL = "https://user:password@invalid.example.org"
 	fetch(t, s, "GET", path, nil, 503)
+	fetch(t, s, "GET", list, nil, 503)
 	s.C.Mirror.DirectoryEnabled = false
 	fetch(t, s, "GET", path, nil, 404)
+	fetch(t, s, "GET", list, nil, 404)
 	s.C.Mirror.DirectoryEnabled = true
 	s.C.Mode = "mirror"
 	fetch(t, s, "GET", path, nil, 404)
@@ -245,7 +275,8 @@ func TestMirrorTLS(t *testing.T) {
 	}
 	const list = "/api/mirror/list"
 	mirrors := parsed[struct{ Mirrors []M }](t, fetch(t, mirror, "GET", list, nil, 200))
-	if len(mirrors.Mirrors) != 1 || mirrors.Mirrors[0]["url"] != edgeAPI.URL {
+	if len(mirrors.Mirrors) != 3 || mirrors.Mirrors[0]["url"] != mainAPI.URL || mirrors.Mirrors[1]["url"] != "https://alias.example.org" ||
+		mirrors.Mirrors[2]["url"] != edgeAPI.URL || mirrors.Mirrors[2]["id"] != id {
 		t.Fatalf("online mirror list via mirror: %v", mirrors)
 	}
 	fetch(t, mirror, "GET", "/api/mirror/snapshot", nil, 404)
@@ -254,8 +285,9 @@ func TestMirrorTLS(t *testing.T) {
 	mirror.C.Mirror.DirectoryEnabled = true
 	fetch(t, mirror, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)
 	exec(ctx, primary.db, `UPDATE private.mirror SET enabled=false WHERE id=$1`, id)
-	if got := parsed[struct{ Mirrors []M }](t, fetch(t, mirror, "GET", list, nil, 200)); len(got.Mirrors) != 0 {
-		t.Fatal("revoked mirror remained in the public list")
+	remaining := parsed[struct{ Mirrors []M }](t, fetch(t, mirror, "GET", list, nil, 200))
+	if len(remaining.Mirrors) != 2 || remaining.Mirrors[0]["url"] != mainAPI.URL || remaining.Mirrors[1]["url"] != "https://alias.example.org" {
+		t.Fatal("expected only the two primary addresses after revocation")
 	}
 	if e := mirror.mirror.sync(ctx); e != upstreamError(401) {
 		t.Fatalf("expected 401, got %v", e)

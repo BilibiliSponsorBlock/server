@@ -126,7 +126,7 @@ X-Mirror-Operation-ID: 操作UUID
 
 普通业务写入成功后，主站异步调度发布，镜像触发异步增量同步。浏览量每批最多转发 50 个原始操作，保留逐条限流和操作 ID，等待主站事务提交后返回，不等待本地增量同步。上游响应丢失时，503 表示提交结果尚未确认。客户端重新请求会获得新 ID，不能承诺跨请求去重。镜像管理接口返回 403。
 
-镜像代理四个公开面板 `overview`、`leaderboard`、`communityStats`、`contributionStats`，只传递白名单中的公开参数，按原始缓存窗口缓存结果。网站的 `/mirrors` 页面通过 `GET /api/mirror/list` 展示在线镜像。镜像站向主站匿名请求该列表，不转发访客参数或凭据，也不缓存列表。其他业务读取继续在镜像本地完成。见 [Go 统计运行说明](Go-Server.md#计数与汇总)。
+镜像代理四个公开面板 `overview`、`leaderboard`、`communityStats`、`contributionStats`，只传递白名单中的公开参数，按原始缓存窗口缓存结果。网站的 `/mirrors` 页面通过 `GET /api/mirror/list` 展示主站地址和在线镜像。镜像站向主站匿名请求该列表，不转发访客参数或凭据，也不缓存列表。其他业务读取继续在镜像本地完成。见 [Go 统计运行说明](Go-Server.md#计数与汇总)。
 
 主站执行转发请求时重新进行完整业务校验、权限计算以及按客户端的访问限流/VIP 例外（包括超额跳过统计沿用原接口 HTTP 200 行为）；不能从镜像直接设置 VIP、封禁、锁定字段或票数。业务写入与操作回执在同一事务提交，网络重试导致的重复 `operation_id` 返回原回执。超过 30 天的操作将被拒绝。
 
@@ -148,14 +148,19 @@ X-Mirror-Operation-ID: 操作UUID
 | `GET /changes?epoch=...&cursor=...&offset=...&highWater=...` | 固定高水位，普通页使用 `events` 数组，大事务使用 `event` 分块，需重建时 409 |
 | `POST /upload` | `{operations:[...]}`，在线计数批次附带 `viewBatch=true`，返回按序逐项操作结果 |
 | `POST /ack` | `{epoch,cursor}`，确认落库游标 |
-| `GET /list` | 仅列出在线镜像，保留原有 `mirrors` 数组格式 |
+| `GET /list` | `mirrors` 数组先列出全部主站地址，再列出在线镜像，镜像站也可请求 |
 | `GET /nodes` | 公开返回主站及已绑定镜像的地址、名称与测活状态，包含离线镜像 |
 
 除基础状态、挑战和可选公开目录外，请求包含 `Authorization: Bearer <邀请 token>`、`X-Mirror-ID`、`X-Mirror-Time`、`X-Mirror-Signature`。签名原文为 JSON 数组 `[method, pathWithQuery, timestamp, bodyOrNull]`，使用节点 Ed25519 私钥。时间窗口五分钟，操作重放再由数据库回执去重。
 
 ### 公开节点列表
 
-向主站发送 `GET /api/mirror/nodes`，无需登录或签名。`nodes[0]` 始终为 `mirror.primaryURL`，默认为 `https://bsb.prts.cc`。在主站的 `config.json5` 中可用 `mirror.primaryURLs` 数组列出同一主站的其他 HTTPS 地址，默认空数组。镜像同步、签名请求和写入转发仍只使用 `mirror.primaryURL`。
+`GET /api/mirror/list` 和 `GET /api/mirror/nodes` 都无需登录或签名。两者使用相同的主站地址顺序和去重规则。
+
+- `/list` 返回 `mirrors` 数组和 `updatedAt`，包含所有主站地址与在线镜像。每项包含 `id`、`type`、`name`、`url`、`domain`、`lastSeen` 和 `commit`。每个主站地址有独立稳定的目录 ID，镜像保留节点 UUID。没有在线镜像时仍返回主站地址。
+- `/nodes` 由主站提供，返回 `nodes` 数组和 `updatedAt`，还包含离线镜像和测活详情。
+
+两个列表的首项始终为 `mirror.primaryURL`，默认为 `https://bsb.prts.cc`。在主站的 `config.json5` 中可用 `mirror.primaryURLs` 数组列出同一主站的其他 HTTPS 地址，默认空数组。镜像同步、签名请求和写入转发仍只使用 `mirror.primaryURL`。
 
 ```json5
 {
@@ -172,7 +177,7 @@ X-Mirror-Operation-ID: 操作UUID
 
 所有主站地址的 `type` 均为 `"primary"`。按 `primaryURL`、`primaryURLs` 的顺序保留第一次出现的地址，去重时忽略域名大小写、末尾斜杠和默认端口 `:443`。其他端口分别列出。主站地址优先于同址镜像。地址只能包含 HTTPS 协议、域名和可选端口，不能包含账号、路径、查询参数或片段。
 
-主站地址之后是 `type` 为 `"mirror"` 的镜像，在线镜像优先。待领取的邀请、未通过验证的节点和已撤销节点不会出现在列表里。以下为只配置一个主站地址时的响应示例。
+主站地址之后是 `type` 为 `"mirror"` 的镜像，在线镜像优先。待领取的邀请、未通过验证的节点和已撤销节点不会出现在列表里。以下为只配置一个主站地址时的 `/api/mirror/nodes` 响应示例。
 
 ```json
 {
@@ -193,7 +198,7 @@ X-Mirror-Operation-ID: 操作UUID
 - 所有主站地址共用本机健康状态，`online` 取决于本机就绪状态和数据库、已启用 Redis 的健康检查。接口不单独探测各域名的 DNS、证书或可达性。`lastSeen` 为本次请求时间，`verifiedAt` 为 `null`。
 - 镜像 `online` 与管理端一致，要求上次验证时已就绪（`ready`）、最近 10 分钟内通过 HTTPS 回源验证（`verifiedAt`），且最近 15 分钟内上报或确认同步（`lastSeen`）。查询目录不会触发新的回源请求。选择可用节点时应检查 `online`。
 - `updatedAt` 为响应生成时间。`domain` 不带端口，`url` 保留显式端口。镜像缺少有效版本标识时 `commit` 为 `null`。
-- 关闭 `mirror.directoryEnabled` 或向镜像站请求本接口会返回 404。主站开启目录但未启用镜像同步时只返回主站。主站地址不是有效的 HTTPS 源时返回 503。
+- 关闭 `mirror.directoryEnabled` 时本机两个目录接口都返回 404。镜像站只代理 `/list`，请求 `/nodes` 会返回 404。主站开启目录但未启用镜像同步时，两个列表都只返回主站地址。主站地址不是有效的 HTTPS 源时返回 503。
 
 HTTPS 回源校验证书并固定 DNS 解析结果，拒绝内网、回环、保留地址和重定向。目录不会暴露 token、公钥、数据库凭据或内部健康细节。公网入口需要允许初始化阶段的挑战访问。
 

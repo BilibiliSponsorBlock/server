@@ -357,12 +357,19 @@ func mirrorOriginKey(u *url.URL) string {
 // Never derive the primary domain from request headers.
 func (m *mirrorService) publicNodes(q *request) result {
 	c := q.C.Mirror
-	if q.C.Mode == "mirror" || !c.DirectoryEnabled {
+	if !c.DirectoryEnabled {
+		return status(404)
+	}
+	list := q.tail == "list"
+	if q.C.Mode == "mirror" {
+		if list {
+			return m.proxy(q, nil)
+		}
 		return status(404)
 	}
 	now := iso(q.now)
 	ready := m.ready.Load()
-	online := ready && q.healthy()
+	online := !list && ready && q.healthy()
 	nodes := make([]M, 0, 1+len(c.PrimaryURLs))
 	primaryHosts := make(map[string]bool, 1+len(c.PrimaryURLs))
 	for _, raw := range append([]string{c.PrimaryURL}, c.PrimaryURLs...) {
@@ -375,15 +382,22 @@ func (m *mirrorService) publicNodes(q *request) result {
 			continue
 		}
 		primaryHosts[key] = true
-		nodes = append(nodes, M{
-			"type": "primary", "name": "主站", "url": primary.String(), "domain": primary.Hostname(),
-			"ready": ready, "online": online, "lastSeen": now, "verifiedAt": nil, "commit": Commit,
-		})
+		node := M{"type": "primary", "name": "主站", "url": primary.String(), "domain": primary.Hostname(), "lastSeen": now, "commit": Commit}
+		if list {
+			// Give each address a stable directory ID, independent of the signing identity.
+			node["id"] = nodeID("primary:" + key)
+		} else {
+			node["ready"], node["online"], node["verifiedAt"] = ready, online, nil
+		}
+		nodes = append(nodes, node)
 	}
 	if c.Enabled && m.node.ID != "" {
-		for _, node := range q.all(`SELECT name,url,last_seen AS "lastSeen",verified_at AS "verifiedAt",` + mirrorStatusColumns + `
-			FROM private.mirror WHERE enabled AND public_key IS NOT NULL AND verified_at IS NOT NULL AND url IS NOT NULL
-			ORDER BY online DESC,name,id`) {
+		const directory = ` FROM private.mirror WHERE enabled AND public_key IS NOT NULL AND verified_at IS NOT NULL AND url IS NOT NULL`
+		query := `SELECT name,url,last_seen AS "lastSeen",verified_at AS "verifiedAt",` + mirrorStatusColumns + directory + ` ORDER BY online DESC,name,id`
+		if list {
+			query = `SELECT id::text,name,url,last_seen AS "lastSeen",status->>'commit' AS commit` + directory + ` AND ` + mirrorOnlineSQL + ` ORDER BY name,id`
+		}
+		for _, node := range q.all(query) {
 			origin := mirrorOrigin(str(node, "url"))
 			if origin == nil || primaryHosts[mirrorOriginKey(origin)] {
 				continue
@@ -393,6 +407,9 @@ func (m *mirrorService) publicNodes(q *request) result {
 			node["domain"] = origin.Hostname()
 			nodes = append(nodes, node)
 		}
+	}
+	if list {
+		return ok(M{"mirrors": nodes, "updatedAt": now})
 	}
 	return ok(M{"nodes": nodes, "updatedAt": now})
 }
@@ -406,7 +423,7 @@ func (m *mirrorService) handle(q *request) result {
 		v["healthy"] = q.healthy()
 		return ok(v)
 	}
-	if route == "GET nodes" {
+	if route == "GET nodes" || route == "GET list" {
 		return m.publicNodes(q)
 	}
 	if !c.Enabled || m.node.ID == "" {
@@ -419,16 +436,6 @@ func (m *mirrorService) handle(q *request) result {
 		}
 		health := M{"healthy": q.healthy(), "ready": m.ready.Load(), "role": m.status()["role"], "protocol": 3}
 		return ok(M{"id": m.node.ID, "health": health, "signature": base64.StdEncoding.EncodeToString(ed25519.Sign(m.node.key, encode([]any{nonce, m.node.ID, health})))})
-	}
-	if route == "GET list" {
-		if !c.DirectoryEnabled {
-			return status(404)
-		}
-		if q.C.Mode == "mirror" {
-			return m.proxy(q, nil)
-		}
-		return ok(M{"mirrors": q.all(`SELECT id::text,name,url,last_seen AS "lastSeen",status->>'commit' AS commit
-			FROM private.mirror WHERE ` + mirrorOnlineSQL + ` ORDER BY name,id`), "updatedAt": iso(q.now)})
 	}
 	if q.C.Mode == "mirror" {
 		return status(404)
