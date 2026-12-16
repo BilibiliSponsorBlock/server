@@ -47,7 +47,8 @@ type Category struct {
 	FullVideoPriority                          int
 }
 type MirrorConfig struct {
-	AdminUserID                                                                         string // Local WebUI identity, never the upstream administrator.
+	PrimaryURLs                                                                         []string // Additional public directory entries, never used for synchronization.
+	AdminUserID                                                                         string   // Local WebUI identity, never the upstream administrator.
 	CleanupManagedBackups                                                               bool
 	Enabled, BackupOnStartup, DirectoryEnabled                                          bool
 	PrimaryURL, PublicURL, Name, Token, StateDirectory, BackupDirectory, BackupSchedule string
@@ -263,6 +264,11 @@ func (c Config) Validate() error {
 	}
 	if c.Mirror.RequestMaxBytes < 16384 || c.Mirror.IntervalMs < 1 || c.Mirror.LogDays < 1 || c.Mirror.BackupDays < 1 {
 		return errors.New("invalid mirror limits")
+	}
+	for i, raw := range c.Mirror.PrimaryURLs {
+		if mirrorOrigin(raw) == nil || !validServiceURL(raw) {
+			return fmt.Errorf("mirror.primaryURLs[%d] requires an HTTPS origin", i)
+		}
 	}
 	if c.Mode == "mirror" {
 		if !c.Mirror.Enabled {

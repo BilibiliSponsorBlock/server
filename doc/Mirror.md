@@ -149,7 +149,24 @@ X-Mirror-Operation-ID: 操作UUID
 
 ### 公开节点列表
 
-向主站发送 `GET /api/mirror/nodes`，无需登录或签名。主站始终在 `nodes[0]`，`type` 固定为字符串 `"primary"`，地址取自 `mirror.primaryURL`，默认为 `https://bsb.prts.cc`。镜像的 `type` 为 `"mirror"`，在线镜像排在其他镜像之前。待领取的邀请、未通过验证的节点和已撤销节点不会出现在列表里。
+向主站发送 `GET /api/mirror/nodes`，无需登录或签名。`nodes[0]` 始终为 `mirror.primaryURL`，默认为 `https://bsb.prts.cc`。在主站的 `config.json5` 中可用 `mirror.primaryURLs` 数组列出同一主站的其他 HTTPS 地址，默认空数组。镜像同步、签名请求和写入转发仍只使用 `mirror.primaryURL`。
+
+```json5
+{
+    mirror: {
+        primaryURL: 'https://bsb.prts.cc',
+        primaryURLs: [
+            'https://bsb.prts.cc',
+            'https://bsb.example.com',
+            'https://bsb.example.org',
+        ],
+    },
+}
+```
+
+所有主站地址的 `type` 均为 `"primary"`。按 `primaryURL`、`primaryURLs` 的顺序保留第一次出现的地址，去重时忽略域名大小写、末尾斜杠和默认端口 `:443`。其他端口分别列出。主站地址优先于同址镜像。地址只能包含 HTTPS 协议、域名和可选端口，不能包含账号、路径、查询参数或片段。
+
+主站地址之后是 `type` 为 `"mirror"` 的镜像，在线镜像优先。待领取的邀请、未通过验证的节点和已撤销节点不会出现在列表里。以下为只配置一个主站地址时的响应示例。
 
 ```json
 {
@@ -167,7 +184,7 @@ X-Mirror-Operation-ID: 操作UUID
 }
 ```
 
-- 主站 `online` 取决于本机就绪状态和数据库、已启用 Redis 的健康检查。`lastSeen` 为本次请求时间，`verifiedAt` 为 `null`。
+- 所有主站地址共用本机健康状态，`online` 取决于本机就绪状态和数据库、已启用 Redis 的健康检查。接口不单独探测各域名的 DNS、证书或可达性。`lastSeen` 为本次请求时间，`verifiedAt` 为 `null`。
 - 镜像 `online` 与管理端一致，要求上次验证时已就绪（`ready`）、最近 10 分钟内通过 HTTPS 回源验证（`verifiedAt`），且最近 15 分钟内上报或确认同步（`lastSeen`）。查询目录不会触发新的回源请求。选择可用节点时应检查 `online`。
 - `updatedAt` 为响应生成时间。`domain` 不带端口，`url` 保留显式端口。镜像缺少有效版本标识时 `commit` 为 `null`。
 - 关闭 `mirror.directoryEnabled` 或向镜像站请求本接口会返回 404。主站开启目录但未启用镜像同步时只返回主站。主站地址不是有效的 HTTPS 源时返回 503。

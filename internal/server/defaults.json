@@ -4,6 +4,7 @@
     "enabled": false,
     "backupOnStartup": true,
     "primaryURL": "https://bsb.prts.cc",
+    "primaryURLs": [],
     "publicURL": "",
     "name": "Mirror",
     "token": "",

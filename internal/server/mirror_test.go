@@ -87,6 +87,24 @@ func TestPublicNodes(t *testing.T) {
 			t.Fatalf("wrong status: %v", node)
 		}
 	}
+	s.C.Mirror.PrimaryURLs = []string{
+		"https://alias.example.org/", "https://MAIN.example.org:443", "https://ALIAS.example.org",
+		"https://alias.example.org:8443", "https://silent.example.org", "https://main.example.org",
+	}
+	nodes = read()
+	want := []string{"https://main.example.org", "https://alias.example.org", "https://alias.example.org:8443", "https://silent.example.org"}
+	if len(nodes) != len(want)+3 {
+		t.Fatalf("expected unique primary addresses and three remaining mirrors: %v", nodes)
+	}
+	for i, addr := range want {
+		n := nodes[i]
+		if n["type"] != "primary" || n["url"] != addr || n["online"] != nodes[0]["online"] || n["lastSeen"] != nodes[0]["lastSeen"] {
+			t.Fatalf("primary address %d: %v", i, n)
+		}
+	}
+	if nodes[2]["domain"] != "alias.example.org" || nodes[len(want)]["type"] != "mirror" || nodes[len(want)]["name"] != "serving" {
+		t.Fatalf("unexpected domains or mirror order: %v", nodes)
+	}
 	exec(s.ctx, s.db, `UPDATE private.mirror SET enabled=false WHERE name='main'`)
 	legacy := parsed[struct{ Mirrors []M }](t, fetch(t, s, "GET", "/api/mirror/list", nil, 200))
 	if len(legacy.Mirrors) != 1 || legacy.Mirrors[0]["name"] != "serving" {
@@ -115,6 +133,7 @@ func TestMirrorTLS(t *testing.T) {
 		s.C.Mirror.RequestMaxBytes = 16384
 		s.C.Mirror.Name = "test"
 		s.C.Mirror.PrimaryURL = mainAPI.URL
+		s.C.Mirror.PrimaryURLs = []string{mainAPI.URL, "https://alias.example.org"}
 		s.C.Mirror.PublicURL = edgeAPI.URL
 		if e := s.mirror.init(); e != nil {
 			t.Fatal(e)
@@ -219,7 +238,9 @@ func TestMirrorTLS(t *testing.T) {
 	var directory struct{ Nodes []M }
 	err = json.NewDecoder(resp.Body).Decode(&directory)
 	resp.Body.Close()
-	if err != nil || resp.StatusCode != 200 || len(directory.Nodes) != 2 || directory.Nodes[0]["url"] != mainAPI.URL || directory.Nodes[1]["url"] != edgeAPI.URL || directory.Nodes[1]["online"] != true {
+	if err != nil || resp.StatusCode != 200 || len(directory.Nodes) != 3 ||
+		directory.Nodes[0]["url"] != mainAPI.URL || directory.Nodes[1]["url"] != "https://alias.example.org" ||
+		directory.Nodes[2]["url"] != edgeAPI.URL || directory.Nodes[2]["online"] != true {
 		t.Fatalf("anonymous node directory after sync: %v %v", directory, err)
 	}
 	fetch(t, mirror, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)

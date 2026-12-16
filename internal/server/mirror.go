@@ -350,28 +350,42 @@ const mirrorStatusColumns = `coalesce(status->>'ready'='true',false) AS ready,
 	` + mirrorOnlineSQL + ` AS online,
 	CASE WHEN status->>'commit' ~ '^[A-Za-z0-9_.+-]{1,80}$' THEN status->>'commit' END AS commit`
 
+func mirrorOriginKey(u *url.URL) string {
+	return strings.TrimSuffix(strings.ToLower(u.Host), ":443")
+}
+
 // Never derive the primary domain from request headers.
 func (m *mirrorService) publicNodes(q *request) result {
 	c := q.C.Mirror
 	if q.C.Mode == "mirror" || !c.DirectoryEnabled {
 		return status(404)
 	}
-	primary := mirrorOrigin(c.PrimaryURL)
-	if primary == nil {
-		return problem(503, "Invalid primary URL")
-	}
 	now := iso(q.now)
 	ready := m.ready.Load()
-	nodes := []M{{
-		"type": "primary", "name": "主站", "url": primary.String(), "domain": primary.Hostname(),
-		"ready": ready, "online": ready && q.healthy(), "lastSeen": now, "verifiedAt": nil, "commit": Commit,
-	}}
+	online := ready && q.healthy()
+	nodes := make([]M, 0, 1+len(c.PrimaryURLs))
+	primaryHosts := make(map[string]bool, 1+len(c.PrimaryURLs))
+	for _, raw := range append([]string{c.PrimaryURL}, c.PrimaryURLs...) {
+		primary := mirrorOrigin(raw)
+		if primary == nil {
+			return problem(503, "Invalid primary URL")
+		}
+		key := mirrorOriginKey(primary)
+		if primaryHosts[key] {
+			continue
+		}
+		primaryHosts[key] = true
+		nodes = append(nodes, M{
+			"type": "primary", "name": "主站", "url": primary.String(), "domain": primary.Hostname(),
+			"ready": ready, "online": online, "lastSeen": now, "verifiedAt": nil, "commit": Commit,
+		})
+	}
 	if c.Enabled && m.node.ID != "" {
 		for _, node := range q.all(`SELECT name,url,last_seen AS "lastSeen",verified_at AS "verifiedAt",` + mirrorStatusColumns + `
 			FROM private.mirror WHERE enabled AND public_key IS NOT NULL AND verified_at IS NOT NULL AND url IS NOT NULL
 			ORDER BY online DESC,name,id`) {
 			origin := mirrorOrigin(str(node, "url"))
-			if origin == nil || strings.EqualFold(origin.Host, primary.Host) {
+			if origin == nil || primaryHosts[mirrorOriginKey(origin)] {
 				continue
 			}
 			node["type"] = "mirror"

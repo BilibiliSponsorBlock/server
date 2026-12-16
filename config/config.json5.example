@@ -90,6 +90,11 @@
     // 镜像同步默认关闭；镜像节点的地址与身份配置参见 doc/Mirror.md。
     mirror: {
         enabled: false,
+        primaryURL: 'https://bsb.prts.cc', // 公开目录的首个主站地址，也是镜像同步的唯一上游。
+        primaryURLs: [ // 可选，仅在公开目录中列出同一主站的其他 HTTPS 地址，自动去重。
+            // 'https://bsb.example.com',
+            // 'https://bsb.example.org',
+        ],
         cleanupManagedBackups: false, // 是否清理系统登记的旧镜像快照。
         backupDays: 7, // 开启快照清理后的保留天数，仅适用于 mirror 快照。
     },

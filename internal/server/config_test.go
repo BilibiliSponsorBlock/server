@@ -154,6 +154,32 @@ func TestRemovedConfigFields(t *testing.T) {
 	}
 }
 
+func TestMirrorPrimaryURLs(t *testing.T) {
+	t.Setenv("mode", "test")
+	t.Setenv("mirror_primaryURL", "")
+	path := filepath.Join(t.TempDir(), "config.json5")
+	if err := os.WriteFile(path, []byte(`{mirror:{
+		primaryURL: 'https://main.example.org',
+		primaryURLs: ['https://main.example.org', 'https://alias.example.org/', 'https://alias.example.org:8443'],
+	}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://main.example.org", "https://alias.example.org/", "https://alias.example.org:8443"}
+	if c.Mirror.PrimaryURL != want[0] || !reflect.DeepEqual(c.Mirror.PrimaryURLs, want) {
+		t.Fatalf("unexpected primary settings: %q %v", c.Mirror.PrimaryURL, c.Mirror.PrimaryURLs)
+	}
+	for _, invalid := range []string{"", "http://example.org", "https://example.org/api", "https://example.org:99999", "https://user@example.org", "https://example.org?q=1", "https://example.org/#test"} {
+		c.Mirror.PrimaryURLs = []string{want[0], invalid}
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "mirror.primaryURLs[1]") {
+			t.Errorf("invalid primary alias %q: %v", invalid, err)
+		}
+	}
+}
+
 func TestMirrorConfigOmitsPrimarySettings(t *testing.T) {
 	t.Setenv("mode", "")
 	t.Setenv("mirror_enabled", "true")
