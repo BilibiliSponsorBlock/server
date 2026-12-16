@@ -32,10 +32,7 @@ func (q *request) adminNodes() result {
 		verified_at AS "verifiedAt",acknowledged_cursor AS cursor,enabled,public_key IS NOT NULL AS bound,
 		public_key IS NULL AND coalesce(status->>'invited'='true',false) AS invited,
 		NOT enabled AND public_key IS NULL AND token IS NOT NULL AND coalesce(status->>'invited'='true',false) AS pending,
-		coalesce(status->>'ready'='true',false) AS ready,
-		coalesce(enabled AND verified_at>now()-interval '10 minutes' AND last_seen>now()-interval '15 minutes'
-			AND status->>'ready'='true',false) AS online,
-		CASE WHEN status->>'commit' ~ '^[A-Za-z0-9_.+-]{1,80}$' THEN status->>'commit' END AS commit,
+		`+mirrorStatusColumns+`,
 		CASE WHEN status->>'phase' ~ '^[A-Za-z0-9_.-]{1,40}$' THEN status->>'phase' END AS phase`+filter+`
 		ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`, search, limit, (page-1)*limit)
 	return ok(M{"items": items, "total": total, "page": page, "limit": limit})

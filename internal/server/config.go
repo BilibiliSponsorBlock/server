@@ -220,6 +220,14 @@ func Load(path string) (Config, error) {
 	}
 	return c, c.Validate()
 }
+func mirrorOrigin(raw string) *url.URL {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+		return nil
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}
+}
+
 func (c Config) Validate() error {
 	if !slices.Contains([]string{"", "production", "mirror", "development", "test", "init-db-and-exit"}, c.Mode) {
 		return errors.New("invalid mode")
@@ -264,8 +272,7 @@ func (c Config) Validate() error {
 			return errors.New("mirror.token requires a valid invitation from the primary")
 		}
 		for _, field := range []struct{ name, value string }{{"primaryURL", c.Mirror.PrimaryURL}, {"publicURL", c.Mirror.PublicURL}} {
-			u, e := url.Parse(field.value)
-			if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+			if mirrorOrigin(field.value) == nil {
 				return fmt.Errorf("mirror.%s requires an HTTPS origin", field.name)
 			}
 		}

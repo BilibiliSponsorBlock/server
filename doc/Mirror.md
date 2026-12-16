@@ -142,9 +142,35 @@ X-Mirror-Operation-ID: 操作UUID
 | `GET /changes?epoch=...&cursor=...&offset=...&highWater=...` | 固定高水位，普通页使用 `events` 数组，大事务使用 `event` 分块，需重建时 409 |
 | `POST /upload` | `{operations:[...]}`，在线计数批次附带 `viewBatch=true`，返回按序逐项操作结果 |
 | `POST /ack` | `{epoch,cursor}`，确认落库游标 |
-| `GET /list` | 可用镜像地址及名称；关闭时 404 |
+| `GET /list` | 仅列出在线镜像，保留原有 `mirrors` 数组格式 |
+| `GET /nodes` | 公开返回主站及已绑定镜像的地址、名称与测活状态，包含离线镜像 |
 
-除基础状态、挑战和可选公开目录外，请求包含 `Authorization: Bearer <邀请 token>`、`X-Mirror-ID`、`X-Mirror-Time`、`X-Mirror-Signature`。签名原文为 JSON 数组 `[method, pathWithQuery, timestamp, bodyOrNull]`，使用节点 Ed25519 私钥。时间窗口五分钟；操作重放再由数据库回执去重。健康验证有效十分钟，目录仅包含已就绪且最近十五分钟在线的节点。
+除基础状态、挑战和可选公开目录外，请求包含 `Authorization: Bearer <邀请 token>`、`X-Mirror-ID`、`X-Mirror-Time`、`X-Mirror-Signature`。签名原文为 JSON 数组 `[method, pathWithQuery, timestamp, bodyOrNull]`，使用节点 Ed25519 私钥。时间窗口五分钟，操作重放再由数据库回执去重。
+
+### 公开节点列表
+
+向主站发送 `GET /api/mirror/nodes`，无需登录或签名。主站始终在 `nodes[0]`，`type` 固定为字符串 `"primary"`，地址取自 `mirror.primaryURL`，默认为 `https://bsb.prts.cc`。镜像的 `type` 为 `"mirror"`，在线镜像排在其他镜像之前。待领取的邀请、未通过验证的节点和已撤销节点不会出现在列表里。
+
+```json
+{
+  "nodes": [
+    {
+      "type": "primary", "name": "主站", "domain": "bsb.prts.cc", "url": "https://bsb.prts.cc",
+      "online": true, "ready": true, "lastSeen": "2026-12-16T01:00:00.000Z", "verifiedAt": null, "commit": "abc1234"
+    },
+    {
+      "type": "mirror", "name": "示例镜像", "domain": "mirror.example.org", "url": "https://mirror.example.org",
+      "online": false, "ready": true, "lastSeen": "2026-12-16T00:40:00Z", "verifiedAt": "2026-12-16T00:40:00Z", "commit": "abc1234"
+    }
+  ],
+  "updatedAt": "2026-12-16T01:00:00.000Z"
+}
+```
+
+- 主站 `online` 取决于本机就绪状态和数据库、已启用 Redis 的健康检查。`lastSeen` 为本次请求时间，`verifiedAt` 为 `null`。
+- 镜像 `online` 与管理端一致，要求上次验证时已就绪（`ready`）、最近 10 分钟内通过 HTTPS 回源验证（`verifiedAt`），且最近 15 分钟内上报或确认同步（`lastSeen`）。查询目录不会触发新的回源请求。选择可用节点时应检查 `online`。
+- `updatedAt` 为响应生成时间。`domain` 不带端口，`url` 保留显式端口。镜像缺少有效版本标识时 `commit` 为 `null`。
+- 关闭 `mirror.directoryEnabled` 或向镜像站请求本接口会返回 404。主站开启目录但未启用镜像同步时只返回主站。主站地址不是有效的 HTTPS 源时返回 503。
 
 HTTPS 回源校验证书并固定 DNS 解析结果，拒绝内网、回环、保留地址和重定向。目录不会暴露 token、公钥、数据库凭据或内部健康细节。公网入口需要允许初始化阶段的挑战访问。
 

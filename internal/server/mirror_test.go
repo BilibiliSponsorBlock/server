@@ -33,6 +33,74 @@ func TestMirrorSkipsShadowHiddenSegments(t *testing.T) {
 	fetch(t, s, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)
 }
 
+func TestPublicNodes(t *testing.T) {
+	s := fixture(t)
+	const path = "/api/mirror/nodes"
+	s.C.Mirror.DirectoryEnabled = true
+	s.C.Mirror.PrimaryURL = "https://main.example.org/"
+	read := func() []M {
+		t.Helper()
+		w := call(s, "GET", "https://untrusted.example.org"+path, nil)
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Fatalf("public nodes: %d %v", w.Code, w.Header())
+		}
+		var data struct {
+			Nodes     []M
+			UpdatedAt string
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || data.UpdatedAt == "" || len(data.Nodes) == 0 {
+			t.Fatalf("missing node directory: %v", err)
+		}
+		main := data.Nodes[0]
+		if main["type"] != "primary" || main["url"] != "https://main.example.org" || main["domain"] != "main.example.org" || main["name"] != "主站" || main["online"] != true {
+			t.Fatalf("wrong primary: %v", main)
+		}
+		return data.Nodes
+	}
+	if len(read()) != 1 {
+		t.Fatal("disabled replication must return only the primary")
+	}
+	s.C.Mirror.Enabled = true
+	s.mirror.node.ID = uuid()
+	if _, err := createMirrorInvitation(s.db, "pending"); err != nil {
+		t.Fatal(err)
+	}
+	if len(read()) != 1 {
+		t.Fatal("unclaimed invitation was listed")
+	}
+	exec(s.ctx, s.db, `INSERT INTO private.mirror(id,name,url,public_key,enabled,verified_at,last_seen,status,token)
+		SELECT gen_random_uuid(),label,'https://'||label||'.example.org','key-private',label<>'revoked',
+			CASE WHEN label='stale' THEN now()-interval '11 minutes' WHEN label<>'unverified' THEN now() END,
+			CASE WHEN label='silent' THEN now()-interval '16 minutes' ELSE now() END,
+			jsonb_build_object('ready',label<>'loading','commit',CASE WHEN label='loading' THEN 'bad value' ELSE 'ab123' END,'extra','private'),label||'-secret'
+		FROM unnest(ARRAY['serving','silent','loading','stale','revoked','unverified','main']) AS label`)
+	nodes := read()
+	if len(nodes) != 5 || nodes[1]["name"] != "serving" || strings.Contains(string(encode(nodes)), "private") || strings.Contains(string(encode(nodes)), "secret") {
+		t.Fatalf("wrong public projection: %v", nodes)
+	}
+	for _, node := range nodes[1:] {
+		name := str(node, "name")
+		if node["type"] != "mirror" || node["domain"] != name+".example.org" || node["url"] != "https://"+name+".example.org" || node["lastSeen"] == nil || node["verifiedAt"] == nil || len(node) != 9 {
+			t.Fatalf("wrong mirror fields: %v", node)
+		}
+		if node["online"] != (name == "serving") || node["ready"] != (name != "loading") || (name == "loading" && node["commit"] != nil) {
+			t.Fatalf("wrong status: %v", node)
+		}
+	}
+	exec(s.ctx, s.db, `UPDATE private.mirror SET enabled=false WHERE name='main'`)
+	legacy := parsed[struct{ Mirrors []M }](t, fetch(t, s, "GET", "/api/mirror/list", nil, 200))
+	if len(legacy.Mirrors) != 1 || legacy.Mirrors[0]["name"] != "serving" {
+		t.Fatalf("wrong online-only list: %v", legacy)
+	}
+	s.C.Mirror.PrimaryURL = "https://user:password@invalid.example.org"
+	fetch(t, s, "GET", path, nil, 503)
+	s.C.Mirror.DirectoryEnabled = false
+	fetch(t, s, "GET", path, nil, 404)
+	s.C.Mirror.DirectoryEnabled = true
+	s.C.Mode = "mirror"
+	fetch(t, s, "GET", path, nil, 404)
+}
+
 func TestMirrorTLS(t *testing.T) {
 	ctx := context.Background()
 	primary := fixture(t)
@@ -143,6 +211,16 @@ func TestMirrorTLS(t *testing.T) {
 	}
 	if got := str(one(ctx, mirror.db, `SELECT "userName" FROM "userNames" WHERE "userID"='unicode'`), "userName"); got != strings.Repeat("镜像👍", 3000) {
 		t.Fatal("chunk mismatch")
+	}
+	resp, err := mainAPI.Client().Get(mainAPI.URL + "/api/mirror/nodes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var directory struct{ Nodes []M }
+	err = json.NewDecoder(resp.Body).Decode(&directory)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 200 || len(directory.Nodes) != 2 || directory.Nodes[0]["url"] != mainAPI.URL || directory.Nodes[1]["url"] != edgeAPI.URL || directory.Nodes[1]["online"] != true {
+		t.Fatalf("anonymous node directory after sync: %v %v", directory, err)
 	}
 	fetch(t, mirror, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)
 	exec(ctx, primary.db, `UPDATE private.mirror SET enabled=false WHERE id=$1`, id)

@@ -341,6 +341,48 @@ func (q *request) currentSnapshot() (manifest, bool) {
 	return snap, snap.Epoch == state(q.ctx, q.d, "epoch") && state(q.ctx, q.d, "requiresSnapshot") != true
 }
 
+// Keep the public directory and the admin views on the same freshness windows.
+const mirrorOnlineSQL = `coalesce(enabled AND verified_at>now()-interval '10 minutes'
+	AND last_seen>now()-interval '15 minutes' AND status->>'ready'='true',false)`
+
+// Only expose these scalar fields from the node's report.
+const mirrorStatusColumns = `coalesce(status->>'ready'='true',false) AS ready,
+	` + mirrorOnlineSQL + ` AS online,
+	CASE WHEN status->>'commit' ~ '^[A-Za-z0-9_.+-]{1,80}$' THEN status->>'commit' END AS commit`
+
+// Never derive the primary domain from request headers.
+func (m *mirrorService) publicNodes(q *request) result {
+	c := q.C.Mirror
+	if q.C.Mode == "mirror" || !c.DirectoryEnabled {
+		return status(404)
+	}
+	primary := mirrorOrigin(c.PrimaryURL)
+	if primary == nil {
+		return problem(503, "Invalid primary URL")
+	}
+	now := iso(q.now)
+	ready := m.ready.Load()
+	nodes := []M{{
+		"type": "primary", "name": "主站", "url": primary.String(), "domain": primary.Hostname(),
+		"ready": ready, "online": ready && q.healthy(), "lastSeen": now, "verifiedAt": nil, "commit": Commit,
+	}}
+	if c.Enabled && m.node.ID != "" {
+		for _, node := range q.all(`SELECT name,url,last_seen AS "lastSeen",verified_at AS "verifiedAt",` + mirrorStatusColumns + `
+			FROM private.mirror WHERE enabled AND public_key IS NOT NULL AND verified_at IS NOT NULL AND url IS NOT NULL
+			ORDER BY online DESC,name,id`) {
+			origin := mirrorOrigin(str(node, "url"))
+			if origin == nil || strings.EqualFold(origin.Host, primary.Host) {
+				continue
+			}
+			node["type"] = "mirror"
+			node["url"] = origin.String()
+			node["domain"] = origin.Hostname()
+			nodes = append(nodes, node)
+		}
+	}
+	return ok(M{"nodes": nodes, "updatedAt": now})
+}
+
 func (m *mirrorService) handle(q *request) result {
 	c := q.C.Mirror
 	method := q.r.Method
@@ -349,6 +391,9 @@ func (m *mirrorService) handle(q *request) result {
 		v := m.status()
 		v["healthy"] = q.healthy()
 		return ok(v)
+	}
+	if route == "GET nodes" {
+		return m.publicNodes(q)
 	}
 	if !c.Enabled || m.node.ID == "" {
 		return problem(503, "Mirror service is disabled")
@@ -368,7 +413,8 @@ func (m *mirrorService) handle(q *request) result {
 		if !c.DirectoryEnabled {
 			return status(404)
 		}
-		return ok(M{"mirrors": q.all(`SELECT id::text,name,url,last_seen AS "lastSeen",status->>'commit' AS commit FROM private.mirror WHERE enabled AND verified_at>now()-interval '10 minutes' AND last_seen>now()-interval '15 minutes' AND status->>'ready'='true' ORDER BY name,id`), "updatedAt": iso(q.now)})
+		return ok(M{"mirrors": q.all(`SELECT id::text,name,url,last_seen AS "lastSeen",status->>'commit' AS commit
+			FROM private.mirror WHERE ` + mirrorOnlineSQL + ` ORDER BY name,id`), "updatedAt": iso(q.now)})
 	}
 	id := q.r.Header.Get("X-Mirror-ID")
 	if !uuidPattern.MatchString(id) {

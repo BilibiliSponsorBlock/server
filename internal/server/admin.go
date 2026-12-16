@@ -195,7 +195,7 @@ func (q *request) adminOverview() result {
 		}
 	} else {
 		st["nodes"] = q.one(`SELECT count(*) FILTER (WHERE enabled) AS enabled,
-			count(*) FILTER (WHERE enabled AND verified_at>now()-interval '10 minutes' AND last_seen>now()-interval '15 minutes' AND status->>'ready'='true') AS online FROM private.mirror`)
+			count(*) FILTER (WHERE ` + mirrorOnlineSQL + `) AS online FROM private.mirror`)
 		st["published"] = text(state(q.ctx, q.d, "published"))
 		st["snapshot"] = q.one(`SELECT value->>'createdAt' AS created, value->>'cursor' AS cursor FROM private.mirror_state WHERE key='snapshot'`)
 		st["backingUp"] = q.mirror.backingUp.Load()
