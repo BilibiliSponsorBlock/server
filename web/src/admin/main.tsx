@@ -123,8 +123,25 @@ function App() {
   }, [refresh]);
   useEffect(() => {
     if (!session?.authenticated) return;
+    let nextActivity = 0;
+    let pending = false;
+    const activity = (event: Event) => {
+      if (!event.isTrusted || document.visibilityState !== "visible" || pending || Date.now() < nextActivity) return;
+      pending = true;
+      api<{ retryAfterMs: number }>("activity", {}).then(({ retryAfterMs }) => {
+        nextActivity = Date.now() + retryAfterMs;
+      }).catch(() => {
+        // A 401 already triggers admin:expired. Retry transient failures only on new input.
+        nextActivity = Date.now() + 30_000;
+      }).finally(() => { pending = false; });
+    };
+    const events = ["pointerdown", "keydown", "wheel", "click"];
+    for (const type of events) window.addEventListener(type, activity, { capture: true, passive: true });
     const timer = window.setInterval(refresh, 60_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      for (const type of events) window.removeEventListener(type, activity, true);
+    };
   }, [session?.authenticated, refresh]);
   if (!session) return <Gate>{error ? <><Feedback kind="error">{error}</Feedback><Button onClick={refresh}>重新连接</Button></> : <Loading>正在检查登录状态…</Loading>}</Gate>;
   if (!session.authenticated) return <Login session={session} refresh={refresh} />;

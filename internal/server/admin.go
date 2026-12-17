@@ -120,6 +120,8 @@ func (q *request) adminAPI() result {
 		return q.adminAuthenticate(a)
 	case "POST logout":
 		return q.adminLogout(a)
+	case "POST activity":
+		return q.adminActivity(a)
 	}
 	authenticated, err := q.adminSession(a)
 	if err != nil {

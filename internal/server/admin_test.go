@@ -96,8 +96,7 @@ func TestAdminRequestBoundary(t *testing.T) {
 	adminCall(t, s, "session", nil, nil, 503)
 }
 
-func adminCall(t *testing.T, s *Server, path string, body M, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
-	t.Helper()
+func adminRequest(path string, body M, cookie *http.Cookie) *http.Request {
 	method := "GET"
 	if body != nil {
 		method = "POST"
@@ -110,10 +109,16 @@ func adminCall(t *testing.T, s *Server, path string, body M, cookie *http.Cookie
 	if cookie != nil {
 		r.AddCookie(cookie)
 	}
+	return r
+}
+
+func adminCall(t *testing.T, s *Server, path string, body M, cookie *http.Cookie, want int) *httptest.ResponseRecorder {
+	t.Helper()
+	r := adminRequest(path, body, cookie)
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
 	if w.Code != want {
-		t.Fatalf("%s %s: got HTTP %d, expected %d", method, path, w.Code, want)
+		t.Fatalf("%s %s: got HTTP %d, expected %d", r.Method, path, w.Code, want)
 	}
 	return w
 }
@@ -181,6 +186,118 @@ func TestAdminLogin(t *testing.T) {
 	call("login", M{}, nil, 429)
 }
 
+func TestAdminSessionActivity(t *testing.T) {
+	s := redisFixture(t)
+	raw, digest := NewAdminID()
+	s.C.AdminUserID = digest
+	grant := adminGrantCookie(t, adminCall(t, s, "verify", M{"adminUserID": raw}, nil, 200), "bsb_primary_setup", 5*time.Minute)
+	before := time.Now()
+	cookie := adminGrantCookie(t, adminCall(t, s, "setup", M{"password": adminSecret()}, grant, 200), "bsb_primary_session", 48*time.Hour)
+	a := (&request{Server: s}).adminIdentity()
+	key := a.prefix + "session:" + sha(cookie.Value)
+	value, err := s.redis.Get(s.ctx, key).Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline, next, found := strings.Cut(value, ":")
+	issued := time.UnixMilli(sequence(deadline)).Add(-30 * 24 * time.Hour)
+	if !found || issued.UnixMilli() < before.UnixMilli() || issued.After(time.Now()) || sequence(next) != issued.Add(time.Hour).UnixMilli() {
+		t.Fatal("incorrect absolute deadline or renewal interval")
+	}
+	reset := func(value string, ttl time.Duration) {
+		t.Helper()
+		if err := s.redis.Set(s.ctx, key, value, ttl).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkTTL := func(want time.Duration) {
+		t.Helper()
+		ttl, err := s.redis.PTTL(s.ctx, key).Result()
+		if err != nil || ttl <= want-5*time.Second || ttl > want+time.Second {
+			t.Fatalf("expected TTL near %v, got %v (%v)", want, ttl, err)
+		}
+	}
+	activity := func(code int) *httptest.ResponseRecorder {
+		t.Helper()
+		return adminCall(t, s, "activity", M{}, cookie, code)
+	}
+	noRenew := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Header().Get("Set-Cookie") != "" {
+			t.Fatal("unexpected session cookie update")
+		}
+	}
+	checkTTL(48 * time.Hour)
+	noRenew(activity(200))
+	adminCall(t, s, "activity", M{}, nil, 401)
+	adminCall(t, s, "activity", M{}, grant, 401)
+	// Simulate a session due for renewal. Passive status checks must not extend it.
+	reset(deadline+":0", time.Minute)
+	for _, path := range []string{"session", "overview", "nodes", "backups", "videos"} {
+		noRenew(adminCall(t, s, path, nil, cookie, 200))
+	}
+	checkTTL(time.Minute)
+	// Several tabs may send the first eligible activity at the same time.
+	responses := make(chan *httptest.ResponseRecorder, 8)
+	for range cap(responses) {
+		go func() {
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, adminRequest("activity", M{}, cookie))
+			responses <- w
+		}()
+	}
+	var w *httptest.ResponseRecorder
+	for range cap(responses) {
+		response := <-responses
+		if response.Code != 200 {
+			t.Errorf("concurrent activity returned HTTP %d", response.Code)
+		}
+		if response.Header().Get("Set-Cookie") != "" {
+			if w != nil {
+				t.Error("concurrent tabs renewed more than once")
+			}
+			w = response
+		}
+	}
+	if w == nil {
+		t.Fatal("eligible activity did not renew the session")
+	}
+	renewed := adminGrantCookie(t, w, cookie.Name, 48*time.Hour)
+	if renewed.Value != cookie.Value || num(parsed[M](t, w.Body.String())["retryAfterMs"]) != 3600000 {
+		t.Fatal("renewal changed the token or returned the wrong retry interval")
+	}
+	checkTTL(48 * time.Hour)
+	noRenew(activity(200))
+	if v := s.redis.Get(s.ctx, key).Val(); !strings.HasPrefix(v, deadline+":") {
+		t.Fatal("renewal moved the absolute deadline")
+	}
+	// Final renewal is capped by the original login, even with a valid Redis key.
+	reset(text(time.Now().Add(2*time.Hour).UnixMilli())+":0", time.Minute)
+	cookies := activity(200).Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge < 7195 || cookies[0].MaxAge > 7200 {
+		t.Fatal("cookie not capped at absolute deadline")
+	}
+	checkTTL(2 * time.Hour)
+	noRenew(activity(200))
+	for _, invalid := range []string{"1000:0", deadline + ":invalid", deadline + ":" + deadline + "0"} {
+		reset(invalid, time.Minute)
+		noRenew(activity(401))
+		adminCall(t, s, "overview", nil, cookie, 401)
+		if parsed[M](t, adminCall(t, s, "session", nil, cookie, 200).Body.String())["authenticated"] != false {
+			t.Fatal("accepted an expired or malformed session")
+		}
+	}
+	reset("1", time.Minute)
+	adminCall(t, s, "overview", nil, cookie, 200)
+	noRenew(activity(200))
+	checkTTL(time.Minute)
+	adminCall(t, s, "logout", M{}, cookie, 200)
+	noRenew(activity(401))
+	if s.redis.Exists(s.ctx, key).Val() != 0 {
+		t.Fatal("revoked session was recreated")
+	}
+}
+
 func TestAdminMirror(t *testing.T) {
 	primary := redisFixture(t)
 	control := &Server{C: primary.C, db: primary.db, redis: primary.redis, started: primary.started}
@@ -213,7 +330,14 @@ func TestAdminMirror(t *testing.T) {
 	for _, path := range []string{"user", "node", "segment", "backup"} {
 		adminCall(t, control, path, M{}, cookie, 403)
 	}
+	a := (&request{Server: control}).adminIdentity()
+	key := a.prefix + "session:" + sha(cookie.Value)
+	if err := primary.redis.Set(primary.ctx, key, text(time.Now().Add(adminMaxLifetime).UnixMilli())+":0", time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	adminGrantCookie(t, adminCall(t, control, "activity", M{}, cookie, 200), cookie.Name, 48*time.Hour)
 	primary.C.AdminUserID = digest
 	cookie.Name = "bsb_primary_session"
+	adminCall(t, primary, "activity", M{}, cookie, 401)
 	adminCall(t, primary, "users", nil, cookie, 401)
 }

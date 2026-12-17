@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,8 +18,10 @@ import (
 )
 
 const (
-	adminLifetime = 8 * time.Hour
-	setupLifetime = 5 * time.Minute
+	adminLifetime      = 48 * time.Hour
+	adminRenewInterval = time.Hour
+	adminMaxLifetime   = 30 * 24 * time.Hour
+	setupLifetime      = 5 * time.Minute
 )
 
 // Bound Argon2 memory independently of the network rate limits.
@@ -84,13 +87,69 @@ func (q *request) adminSession(a adminIdentity) (bool, error) {
 	if key == "" {
 		return false, nil
 	}
-	n, err := q.redis.Exists(q.ctx, key).Result()
-	return n == 1, err
+	value, err := q.redis.Get(q.ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if value == "1" { // Legacy session: its original Redis TTL still applies.
+		return true, nil
+	}
+	deadline, next, ok := strings.Cut(value, ":")
+	expires, deadlineErr := strconv.ParseUint(deadline, 10, 53)
+	renewAt, nextErr := strconv.ParseUint(next, 10, 53)
+	return ok && deadlineErr == nil && nextErr == nil && renewAt <= expires && int64(expires) > q.now, nil
+}
+
+// Only explicit activity renews a session. Check and update atomically so concurrent
+// tabs cannot renew twice, and a late request cannot recreate a revoked session.
+// Return the new cookie lifetime (0 if unchanged, -1 if invalid) and retry delay in ms.
+var adminActivityScript = redis.NewScript(`
+local value = redis.call('GET', KEYS[1])
+if not value then return {-1, 0} end
+local now, idle, interval = tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3])
+-- Old sessions lack an issuance time. Honor their original TTL without extending it.
+if value == '1' then return {0, interval} end
+local deadline, nextRenew = string.match(value, '^(%d+):(%d+)$')
+deadline, nextRenew = tonumber(deadline), tonumber(nextRenew)
+if not deadline or not nextRenew or deadline >= 2^53 or nextRenew > deadline or deadline <= now then return {-1, 0} end
+if now < nextRenew then return {0, nextRenew - now} end
+local expires = math.min(now + idle, deadline)
+nextRenew = expires == deadline and deadline or now + interval
+redis.call('SET', KEYS[1], deadline .. ':' .. nextRenew, 'PXAT', expires, 'XX')
+return {expires - now, nextRenew - now}
+`)
+
+func (q *request) adminActivity(a adminIdentity) result {
+	key := q.adminKey(a, "session")
+	if key == "" {
+		return problem(401, "登录已过期，请重新登录")
+	}
+	times, err := adminActivityScript.Run(q.ctx, q.redis, []string{key}, q.now, adminLifetime.Milliseconds(), adminRenewInterval.Milliseconds()).Int64Slice()
+	if err != nil {
+		return problem(503, "管理会话服务不可用")
+	}
+	if times[0] < 0 {
+		return problem(401, "登录已过期，请重新登录")
+	}
+	// MaxAge is in whole seconds. Zero would create a browser-session cookie.
+	if times[0] >= time.Second.Milliseconds() {
+		cookie, _ := q.r.Cookie(a.cookie("session")) // already validated by adminKey
+		q.adminCookie(a, "session", cookie.Value, time.Duration(times[0])*time.Millisecond)
+	}
+	return ok(M{"retryAfterMs": times[1]})
 }
 
 func (q *request) adminGrant(a adminIdentity, kind string, lifetime time.Duration) result {
 	secret := adminSecret()
-	if err := q.redis.Set(q.ctx, a.prefix+kind+":"+sha(secret), "1", lifetime).Err(); err != nil {
+	value := "1"
+	if kind == "session" {
+		now := time.Now()
+		value = text(now.Add(adminMaxLifetime).UnixMilli()) + ":" + text(now.Add(adminRenewInterval).UnixMilli())
+	}
+	if err := q.redis.Set(q.ctx, a.prefix+kind+":"+sha(secret), value, lifetime).Err(); err != nil {
 		return problem(503, "无法创建管理会话，请检查 Redis 后重试")
 	}
 	q.adminCookie(a, kind, secret, lifetime)
