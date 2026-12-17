@@ -38,6 +38,38 @@ func TestOptionalDefaultConfig(t *testing.T) {
 	}
 }
 
+func TestListenHost(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("listenHost", "")
+	check := func(want string) {
+		t.Helper()
+		c, err := Load("")
+		if err != nil || c.ListenHost != want {
+			t.Fatalf("listenHost = %q, want %q, error: %v", c.ListenHost, want, err)
+		}
+	}
+	check("")
+	if err := os.WriteFile("config.json5", []byte(`{listenHost: 'localhost'}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("localhost")
+	if err := os.WriteFile(".env", []byte("listenHost=127.0.0.1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Unsetenv("listenHost"); err != nil {
+		t.Fatal(err)
+	}
+	check("127.0.0.1")
+	t.Setenv("listenHost", "::1")
+	check("::1")
+	for _, host := range []string{"127.0.0.1:8080", "[::1]", "http://localhost", "bad host"} {
+		t.Setenv("listenHost", host)
+		if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "listenHost") {
+			t.Errorf("listenHost %q: %v", host, err)
+		}
+	}
+}
+
 func TestConfigurationJSON5(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("postgres_max", "8")

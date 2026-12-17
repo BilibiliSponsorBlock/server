@@ -205,6 +205,23 @@ func TestCLIConfiguration(t *testing.T) {
 		}
 		runCLI(t, binary, dir, nil, false, "-config", filepath.Join(dir, "missing.json5"))
 	})
+	t.Run("healthcheck_ipv6", func(t *testing.T) {
+		ln, err := net.Listen("tcp6", "[::1]:0")
+		if err != nil {
+			t.Skipf("IPv6 loopback unavailable: %v", err)
+		}
+		probe := &httptest.Server{Listener: ln, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/ready" {
+				t.Errorf("unexpected health probe %s", r.URL.Path)
+			}
+			w.WriteHeader(http.StatusOK)
+		})}}
+		probe.Start()
+		defer probe.Close()
+		for _, host := range []string{"::1", "::"} {
+			runCLI(t, binary, dir, map[string]string{"listenHost": host, "port": strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)}, true, "-healthcheck")
+		}
+	})
 	t.Run("healthcheck_exit_status", func(t *testing.T) {
 		for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
 			probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

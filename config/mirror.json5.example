@@ -3,6 +3,8 @@
 // 镜像不需要主站的 IP 哈希盐值或管理员身份，请勿复制主站配置或环境文件。
 {
     mode: 'mirror',
+    // 容器内默认监听所有网卡，宿主机访问范围由 Compose 端口映射控制。
+    listenHost: '',
     port: 9876,
     // 默认连接此主站，连接其他主站时可用 MIRROR_PRIMARY_URL 覆盖。
     mirror: {

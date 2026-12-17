@@ -10,9 +10,23 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 )
+
+// Keep the default dual-stack listener, but honor explicitly selected IP families.
+func listenHTTP(host, port string) (net.Listener, error) {
+	network := "tcp"
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.To4() != nil {
+			network = "tcp4"
+		} else {
+			network = "tcp6"
+		}
+	}
+	return net.Listen(network, net.JoinHostPort(host, port))
+}
 
 func main() {
 	path := flag.String("config", "", "JSON5 or JSON file (default: use config.json5 if present)")
@@ -30,9 +44,17 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	port := strconv.Itoa(c.Port)
 	if *health {
-		client := http.Client{Timeout: 4 * time.Second}
-		r, e := client.Get(fmt.Sprintf("http://127.0.0.1:%d/api/ready", c.Port))
+		host := c.ListenHost
+		if ip := net.ParseIP(host); host == "" || ip.IsUnspecified() {
+			host = "127.0.0.1"
+			if ip != nil && ip.To4() == nil {
+				host = "::1"
+			}
+		}
+		client := http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{Proxy: nil}}
+		r, e := client.Get("http://" + net.JoinHostPort(host, port) + "/api/ready")
 		if e != nil || r.StatusCode != 200 {
 			os.Exit(1)
 		}
@@ -53,7 +75,7 @@ func main() {
 	if c.Mode == "init-db-and-exit" {
 		return
 	}
-	ln, e := net.Listen("tcp", fmt.Sprintf(":%d", c.Port))
+	ln, e := listenHTTP(c.ListenHost, port)
 	if e != nil {
 		log.Fatal(e)
 	}

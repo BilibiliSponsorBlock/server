@@ -3,7 +3,8 @@
 // 未填写的选项使用应用默认值；已知标量可用同名环境变量覆盖，嵌套键用下划线连接。
 // 例如 postgres_password、redis_socket_port。配置中不要保留示例密码或测试盐值。
 {
-    // HTTP 监听端口。Go 服务监听所有网卡，通常由反向代理转发请求。
+    // 留空监听所有网卡。本机调试可设为 '127.0.0.1' 或 '::1'，端口单独填写。
+    listenHost: '',
     port: 80,
     // development：本地开发；production：主站；mirror：镜像节点；test：测试；
     // init-db-and-exit：初始化或升级数据库后退出，不启动 HTTP 服务。

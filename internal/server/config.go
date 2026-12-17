@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -59,7 +60,7 @@ type Config struct {
 	PostgresPrivateMax                                                                                                         int
 	RedisRead                                                                                                                  RedisConfig
 	YoutubeDataAPIKey                                                                                                          string
-	Mode, GlobalSalt, AdminUserID, SchemaFolder, BilibiliAPIURL, BilibiliFallbackAPIURL                                        string
+	Mode, ListenHost, GlobalSalt, AdminUserID, SchemaFolder, BilibiliAPIURL, BilibiliFallbackAPIURL                            string
 	Port, MinUserIDLength, MaximumPrefix, MaxNumberOfActiveWarnings, HoursAfterWarningExpires, MaxConnections, MaxResponseTime int
 	MaxRewardTimePerSegmentInSeconds, PoiMinimumStartTime                                                                      float64
 	CreateDatabaseIfNotExist, RedisRateLimit                                                                                   bool
@@ -229,6 +230,8 @@ func mirrorOrigin(raw string) *url.URL {
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}
 }
 
+var listenHostname = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.?$`)
+
 func (c Config) Validate() error {
 	if !slices.Contains([]string{"", "production", "mirror", "development", "test", "init-db-and-exit"}, c.Mode) {
 		return errors.New("invalid mode")
@@ -293,6 +296,9 @@ func (c Config) Validate() error {
 		if err := c.DumpDatabase.S3Upload.validate(); err != nil {
 			return err
 		}
+	}
+	if c.ListenHost != "" && net.ParseIP(c.ListenHost) == nil && !listenHostname.MatchString(c.ListenHost) {
+		return errors.New("invalid listenHost: use an IP address or hostname without a port")
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		return errors.New("invalid port")

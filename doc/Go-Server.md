@@ -32,7 +32,11 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 ./dist/bsb -config config.json5
 ```
 
-仅使用 API 时可省略 `make web`。网页入口为 `/`、`/rank`、`/community` 和 `/install`，均支持直接访问和刷新。端口绑定所有接口，开发环境应限制入站访问。另一个终端可运行 `./dist/bsb -config config.json5 -healthcheck`，该命令访问回环地址 `/api/ready`，仅 HTTP 200 表示成功。SIGTERM 和 SIGINT 触发 HTTP 优雅退出，最长等待活动 HTTP 请求 15 秒，然后停止后台任务并关闭依赖连接。
+仅使用 API 时可省略 `make web`。网页入口为 `/`、`/rank`、`/community` 和 `/install`，均支持直接访问和刷新。
+
+`listenHost` 默认值为空，监听所有网络接口。本机调试可在 `.env` 中设置 `listenHost=127.0.0.1`，或在 JSON5 中设置 `listenHost: '::1'` 仅允许本机 IPv6 访问。只填写 IP 地址或主机名，端口由 `port` 单独设置。使用 Docker 端口映射时，容器内应保持默认监听地址，在宿主机侧限制映射范围。
+
+另一个终端可运行 `./dist/bsb -config config.json5 -healthcheck`。该命令访问监听地址的 `/api/ready`，监听所有接口时使用对应的回环地址，仅 HTTP 200 表示成功。SIGTERM 和 SIGINT 触发 HTTP 优雅退出，最长等待活动 HTTP 请求 15 秒，然后停止后台任务并关闭依赖连接。
 
 ### 配置
 
