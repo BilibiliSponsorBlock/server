@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, useMatch } from "react-router-dom";
-import { ArrowUpRight, Clapperboard, KeyRound, LayoutDashboard, LogOut, Network, ShieldCheck, UsersRound } from "lucide-react";
+import { ArrowUpRight, ChartColumn, Clapperboard, KeyRound, LayoutDashboard, LogOut, Network, ShieldCheck, UsersRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
@@ -18,10 +18,12 @@ import { ThemeToggle } from "./ThemeToggle";
 import "./admin.css";
 
 const Nodes = lazy(() => import("./Nodes"));
+const Statistics = lazy(() => import("./Statistics"));
 
 type Session = { authenticated: boolean; setup: boolean; role: "primary" | "mirror" };
 const pages = [
   { path: "", title: "运行概览", icon: LayoutDashboard },
+  { path: "statistics", title: "统计数据", icon: ChartColumn },
   { path: "videos", title: "视频管理", icon: Clapperboard },
   { path: "users", title: "用户管理", icon: UsersRound },
   { path: "nodes", title: "镜像节点", icon: Network },
@@ -146,7 +148,7 @@ function App() {
   if (!session) return <Gate>{error ? <><Feedback kind="error">{error}</Feedback><Button onClick={refresh}>重新连接</Button></> : <Loading>正在检查登录状态…</Loading>}</Gate>;
   if (!session.authenticated) return <Login session={session} refresh={refresh} />;
   const mirror = session.role === "mirror";
-  const links = mirror ? pages.slice(0, 2) : pages;
+  const links = mirror ? pages.filter(({ path }) => path !== "users" && path !== "nodes") : pages;
   const page = links.find(item => item.path === section) ?? pages[0];
   const title = mirror && page.path === "videos" ? "视频查询" : page.title;
   async function logout() {
@@ -182,7 +184,9 @@ function App() {
       {logoutError && <Feedback kind="error">{logoutError}</Feedback>}
       <div key={page.path} className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 motion-safe:ease-out">
         <Suspense fallback={<Loading>正在加载页面…</Loading>}>
-          {page.path === "videos" ? <Videos mirror={mirror} /> : page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
+          {page.path === "statistics" ? <Statistics mirror={mirror} /> :
+            page.path === "videos" ? <Videos mirror={mirror} /> :
+            page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
         </Suspense>
       </div>
     </main>

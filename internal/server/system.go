@@ -269,6 +269,7 @@ func (s *Server) start() error {
 	if e := s.configureStats(); e != nil {
 		return e
 	}
+	s.run(s.collectTraffic)
 	if s.C.rolls() {
 		s.run(s.rollupWorker)
 	}

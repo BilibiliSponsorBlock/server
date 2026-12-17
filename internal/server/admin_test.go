@@ -54,7 +54,7 @@ func TestAdminPages(t *testing.T) {
 	}
 	for _, role := range []string{"production", "mirror"} {
 		s.C.Mode = role
-		for _, path := range []string{"", "videos", "assets/app.js", "assets/app.css", "users/", "nodes"} {
+		for _, path := range []string{"", "statistics", "videos", "assets/app.js", "assets/app.css", "users/", "nodes"} {
 			w := call(s, "GET", "/admin/"+path, nil)
 			if role == "mirror" && (path == "users/" || path == "nodes") {
 				if w.Code != 404 {

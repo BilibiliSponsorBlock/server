@@ -200,6 +200,10 @@ Index: `cidMigrationLog_video_pair(videoID, oldCid, newCid, migratedAt)`. Failed
 
 [管理端](Admin.md)按节点角色 `role` 与管理员 ID 哈希 `id_hash` 的联合主键保存随机盐 `salt`、Argon2id 密码哈希 `password_hash` 和创建时间 `created_at`。服务启动时检查并创建本地表。该表不参与镜像快照和增量复制，镜像恢复时保留本地记录。首次验证凭据和登录会话只存入 Redis。
 
+### 管理端小时统计
+
+`private.admin_traffic` 按节点和整点毫秒时间保存本地 API 请求计数及该小时首次采集时间，不记录 IP、请求参数或用户标识。`private.admin_vote_activity` 按小时和已哈希的用户 ID 汇总投票写入次数，供主站统计跨小时去重的活跃人数。两表启动时自动创建，每小时清理超过 7 天的小时记录。完整私有备份包含这两张表，镜像业务快照、恢复和增量复制均不涉及它们。详见[管理端统计口径](Admin.md#统计数据)。
+
 ### 镜像复制表
 
 `private.mirror` stores `id`, `name`, token digest, `created_at`, enablement, public key,

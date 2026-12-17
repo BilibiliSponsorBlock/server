@@ -97,6 +97,7 @@ func (q *request) vote() result {
 			} else {
 				q.exec(`INSERT INTO private.votes ("UUID","userID","hashedIP",type,"normalUserID","originalType") VALUES($1,$2,$3,$4,$5,$6)`, id, anon, ip, stored, u, t)
 			}
+			q.recordVote(u)
 			duration := num(s["videoDuration"])
 			if d := meta.duration(str(s, "cid")); d > 0 && vip && delta > 0 && math.Abs(duration-d) > 2 {
 				duration = d
@@ -144,6 +145,7 @@ func (q *request) categoryVote(s M, cat, u, ip string, priv, vip, own bool) resu
 	} else {
 		q.exec(`INSERT INTO private."categoryVotes" ("UUID","userID","hashedIP",category,"timeSubmitted") VALUES($1,$2,$3,$4,$5)`, id, u, ip, cat, q.now)
 	}
+	q.recordVote(u)
 	cur := q.one(`SELECT votes FROM public."categoryVotes" WHERE "UUID"=$1 AND category=$2`, id, s["category"])
 	base := num(cur["votes"])
 	if cur == nil {

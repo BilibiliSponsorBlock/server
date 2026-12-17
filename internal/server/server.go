@@ -93,6 +93,7 @@ type Server struct {
 	views                   *viewQueue
 	mirror                  *mirrorService
 	stats                   *statistics
+	traffic                 nodeTraffic
 	ota                     otaCache
 }
 
@@ -318,6 +319,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "script-src 'none'; object-src 'none'")
 	name, tail, _ := strings.Cut(strings.Trim(r.URL.Path[5:], "/"), "/")
 	name = strings.ToLower(name)
+	s.traffic.record(start.UnixMilli(), r.Method, name)
 	if name == "mirror" || name == "update" || isPanel(name) {
 		h.Set("Cache-Control", "no-store")
 	}

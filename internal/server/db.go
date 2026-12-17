@@ -133,7 +133,17 @@ func migrate(ctx context.Context, db *sql.DB, c Config) error {
 			return err
 		}
 	}
-	// Local credentials are not part of the replicated schema or snapshot protocol.
+	// Local credentials and operational statistics are outside the snapshot protocol.
+	if err := do(`CREATE TABLE IF NOT EXISTS private.admin_traffic (
+		node text NOT NULL, hour_ms bigint NOT NULL, first_ms bigint NOT NULL,
+		requests bigint NOT NULL, skips bigint NOT NULL, labels bigint NOT NULL,
+		views bigint NOT NULL, submissions bigint NOT NULL, votes bigint NOT NULL,
+		PRIMARY KEY (node, hour_ms));
+		CREATE TABLE IF NOT EXISTS private.admin_vote_activity (
+		hour_ms bigint NOT NULL, user_id text NOT NULL, votes bigint NOT NULL,
+		PRIMARY KEY (hour_ms, user_id))`); err != nil {
+		return err
+	}
 	if err := do(`CREATE TABLE IF NOT EXISTS private.admin_credentials (
 		role text NOT NULL, id_hash text NOT NULL, salt bytea NOT NULL,
 		password_hash bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),

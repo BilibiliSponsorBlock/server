@@ -294,6 +294,7 @@ func (q *request) portVote(video, key string, t int) result {
 		} else {
 			q.exec(`INSERT INTO private."portVideoVotes"("bvID","UUID",type,"originalVotes","userID","hashedIP","timeSubmitted") VALUES($1,$2,$3,$4,$5,$6,$7)`, video, key, t, before, u, ip, q.now)
 		}
+		q.recordVote(u)
 		q.exec(`UPDATE public."portVideo" SET votes=$1 WHERE "UUID"=$2`, next, key)
 		if next <= -2 {
 			q.exec(`UPDATE "sponsorTimes" SET hidden=2 WHERE "portUUID"=$1`, key)

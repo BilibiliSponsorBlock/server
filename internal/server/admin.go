@@ -32,7 +32,7 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch strings.TrimSuffix(p, "/") {
-		case "", "videos":
+		case "", "videos", "statistics":
 		case "users", "nodes":
 			if s.C.Mode == "mirror" {
 				http.NotFound(w, r)
@@ -139,6 +139,8 @@ func (q *request) adminAPI() result {
 	switch route {
 	case "GET overview":
 		return q.adminOverview()
+	case "GET statistics":
+		return q.adminStatistics()
 	case "GET videos":
 		if a.role == "mirror" && !q.mirror.ready.Load() {
 			return problem(503, "镜像正在初始化，请等待首次同步完成")
