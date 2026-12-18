@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, useMatch } from "react-router-dom";
-import { ArrowUpRight, ChartColumn, Clapperboard, KeyRound, LayoutDashboard, LogOut, Network, ShieldCheck, UsersRound } from "lucide-react";
+import { ArrowUpRight, ChartColumn, Clapperboard, KeyRound, LayoutDashboard, LogOut, MonitorSmartphone, Network, ShieldCheck, UsersRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
@@ -19,6 +19,7 @@ import "./admin.css";
 
 const Nodes = lazy(() => import("./Nodes"));
 const Statistics = lazy(() => import("./Statistics"));
+const Sessions = lazy(() => import("./Sessions"));
 
 type Session = { authenticated: boolean; setup: boolean; role: "primary" | "mirror" };
 const pages = [
@@ -27,6 +28,7 @@ const pages = [
   { path: "videos", title: "视频管理", icon: Clapperboard },
   { path: "users", title: "用户管理", icon: UsersRound },
   { path: "nodes", title: "镜像节点", icon: Network },
+  { path: "sessions", title: "登录会话", icon: MonitorSmartphone },
 ];
 
 function Brand() {
@@ -131,7 +133,8 @@ function App() {
       if (!event.isTrusted || document.visibilityState !== "visible" || pending || Date.now() < nextActivity) return;
       pending = true;
       api<{ retryAfterMs: number }>("activity", {}).then(({ retryAfterMs }) => {
-        nextActivity = Date.now() + retryAfterMs;
+        // At the 30-day cap, keep activity timestamps useful without extending the session.
+        nextActivity = Date.now() + Math.min(retryAfterMs, 3_600_000);
       }).catch(() => {
         // A 401 already triggers admin:expired. Retry transient failures only on new input.
         nextActivity = Date.now() + 30_000;
@@ -160,7 +163,7 @@ function App() {
       <Brand />
       <Separator className="hidden lg:block" />
       <nav aria-label="控制台导航" className="col-span-2 row-start-2">
-        <SidebarMenu>
+        <SidebarMenu className={mirror ? undefined : "max-[400px]:grid max-[400px]:grid-cols-3"}>
           {links.map(({ path, title, icon: Icon }) => <SidebarMenuItem key={path}>
             <SidebarMenuButton asChild isActive={page.path === path}>
               <Link to={`/${path}`}><Icon />{mirror && path === "videos" ? "视频查询" : title}</Link>
@@ -184,7 +187,8 @@ function App() {
       {logoutError && <Feedback kind="error">{logoutError}</Feedback>}
       <div key={page.path} className="motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1 motion-safe:duration-150 motion-safe:ease-out">
         <Suspense fallback={<Loading>正在加载页面…</Loading>}>
-          {page.path === "statistics" ? <Statistics mirror={mirror} /> :
+          {page.path === "sessions" ? <Sessions /> :
+            page.path === "statistics" ? <Statistics mirror={mirror} /> :
             page.path === "videos" ? <Videos mirror={mirror} /> :
             page.path === "users" ? <Users /> : page.path === "nodes" ? <Nodes /> : <Overview mirror={mirror} />}
         </Suspense>

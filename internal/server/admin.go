@@ -32,7 +32,7 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch strings.TrimSuffix(p, "/") {
-		case "", "videos", "statistics":
+		case "", "videos", "statistics", "sessions":
 		case "users", "nodes":
 			if s.C.Mode == "mirror" {
 				http.NotFound(w, r)
@@ -139,6 +139,8 @@ func (q *request) adminAPI() result {
 	switch route {
 	case "GET overview":
 		return q.adminOverview()
+	case "GET sessions", "POST sessions/revoke":
+		return q.adminSessions(a)
 	case "GET statistics":
 		return q.adminStatistics()
 	case "GET videos":

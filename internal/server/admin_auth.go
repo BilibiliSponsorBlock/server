@@ -94,13 +94,19 @@ func (q *request) adminSession(a adminIdentity) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if value == "1" { // Legacy session: its original Redis TTL still applies.
-		return true, nil
+	_, valid := adminSessionDeadline(value, q.now)
+	return valid, nil
+}
+
+// Sessions issued before sliding expiration only have a Redis TTL.
+func adminSessionDeadline(value string, now int64) (int64, bool) {
+	if value == "1" {
+		return 0, true
 	}
 	deadline, next, ok := strings.Cut(value, ":")
 	expires, deadlineErr := strconv.ParseUint(deadline, 10, 53)
 	renewAt, nextErr := strconv.ParseUint(next, 10, 53)
-	return ok && deadlineErr == nil && nextErr == nil && renewAt <= expires && int64(expires) > q.now, nil
+	return int64(expires), ok && deadlineErr == nil && nextErr == nil && renewAt <= expires && int64(expires) > now
 }
 
 // Only explicit activity renews a session. Check and update atomically so concurrent
@@ -115,10 +121,16 @@ if value == '1' then return {0, interval} end
 local deadline, nextRenew = string.match(value, '^(%d+):(%d+)$')
 deadline, nextRenew = tonumber(deadline), tonumber(nextRenew)
 if not deadline or not nextRenew or deadline >= 2^53 or nextRenew > deadline or deadline <= now then return {-1, 0} end
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    redis.call('HSET', KEYS[2], 'activity', now)
+end
 if now < nextRenew then return {0, nextRenew - now} end
 local expires = math.min(now + idle, deadline)
 nextRenew = expires == deadline and deadline or now + interval
 redis.call('SET', KEYS[1], deadline .. ':' .. nextRenew, 'PXAT', expires, 'XX')
+redis.call('PEXPIREAT', KEYS[2], expires)
+redis.call('ZADD', KEYS[3], expires, KEYS[1])
+redis.call('PEXPIRE', KEYS[3], ARGV[4])
 return {expires - now, nextRenew - now}
 `)
 
@@ -127,7 +139,8 @@ func (q *request) adminActivity(a adminIdentity) result {
 	if key == "" {
 		return problem(401, "登录已过期，请重新登录")
 	}
-	times, err := adminActivityScript.Run(q.ctx, q.redis, []string{key}, q.now, adminLifetime.Milliseconds(), adminRenewInterval.Milliseconds()).Int64Slice()
+	times, err := adminActivityScript.Run(q.ctx, q.redis, []string{key, key + ":info", a.prefix + "sessions"},
+		q.now, adminLifetime.Milliseconds(), adminRenewInterval.Milliseconds(), adminMaxLifetime.Milliseconds()).Int64Slice()
 	if err != nil {
 		return problem(503, "管理会话服务不可用")
 	}
@@ -144,12 +157,14 @@ func (q *request) adminActivity(a adminIdentity) result {
 
 func (q *request) adminGrant(a adminIdentity, kind string, lifetime time.Duration) result {
 	secret := adminSecret()
-	value := "1"
+	key := a.prefix + kind + ":" + sha(secret)
+	var err error
 	if kind == "session" {
-		now := time.Now()
-		value = text(now.Add(adminMaxLifetime).UnixMilli()) + ":" + text(now.Add(adminRenewInterval).UnixMilli())
+		err = q.createAdminSession(a, key, lifetime)
+	} else {
+		err = q.redis.Set(q.ctx, key, "1", lifetime).Err()
 	}
-	if err := q.redis.Set(q.ctx, a.prefix+kind+":"+sha(secret), value, lifetime).Err(); err != nil {
+	if err != nil {
 		return problem(503, "无法创建管理会话，请检查 Redis 后重试")
 	}
 	q.adminCookie(a, kind, secret, lifetime)
@@ -157,12 +172,20 @@ func (q *request) adminGrant(a adminIdentity, kind string, lifetime time.Duratio
 }
 
 func (q *request) adminLogout(a adminIdentity) result {
-	for _, kind := range []string{"session", "setup"} {
-		if key := q.adminKey(a, kind); key != "" {
-			if err := q.redis.Del(q.ctx, key).Err(); err != nil {
-				return problem(503, "退出失败，请重试")
-			}
+	_, err := q.redis.TxPipelined(q.ctx, func(p redis.Pipeliner) error {
+		if key := q.adminKey(a, "session"); key != "" {
+			p.Del(q.ctx, key, key+":info")
+			p.ZRem(q.ctx, a.prefix+"sessions", key)
 		}
+		if key := q.adminKey(a, "setup"); key != "" {
+			p.Del(q.ctx, key)
+		}
+		return nil
+	})
+	if err != nil {
+		return problem(503, "退出失败，请重试")
+	}
+	for _, kind := range []string{"session", "setup"} {
 		q.adminCookie(a, kind, "", -time.Second)
 	}
 	return ok(M{"ok": true})
@@ -233,11 +256,6 @@ func (q *request) adminAuthenticate(a adminIdentity) result {
 		must(err)
 		if len(salt) != 16 || subtle.ConstantTimeCompare(digest, adminPassword(password, salt)) != 1 {
 			return invalid
-		}
-	}
-	if old := q.adminKey(a, "session"); old != "" {
-		if err := q.redis.Del(q.ctx, old).Err(); err != nil {
-			return problem(503, "管理会话服务不可用")
 		}
 	}
 	return q.adminGrant(a, "session", adminLifetime)
