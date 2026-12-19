@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, useMatch } from "react-router-dom";
 import { ArrowUpRight, ChartColumn, Clapperboard, KeyRound, LayoutDashboard, LogOut, MonitorSmartphone, Network, ShieldCheck, UsersRound } from "lucide-react";
@@ -113,18 +113,35 @@ function App() {
   const [session, setSession] = useState<Session>();
   const [error, setError] = useState("");
   const [logoutError, setLogoutError] = useState("");
+  const checking = useRef<AbortController | null>(null);
   const refresh = useCallback(async () => {
+    checking.current?.abort();
+    const controller = new AbortController();
+    checking.current = controller;
     setError("");
-    try { setSession(await api<Session>("session")); }
-    catch (e) { setSession(undefined); setError(e instanceof Error ? e.message : "无法获取登录状态"); }
+    try {
+      const next = await api<Session>("session", undefined, controller.signal);
+      if (!controller.signal.aborted) setSession(next);
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      setSession(undefined);
+      setError(e instanceof Error ? e.message : "无法获取登录状态");
+    }
   }, []);
   useEffect(() => {
     void refresh();
     const expired = () => { setSession(undefined); void refresh(); };
     const restore = (event: PageTransitionEvent) => { if (event.persisted) expired(); };
+    const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("bsb-admin-session") : null;
+    if (channel) channel.onmessage = event => { if (event.data === "logout") expired(); };
     window.addEventListener("admin:expired", expired);
     window.addEventListener("pageshow", restore);
-    return () => { window.removeEventListener("admin:expired", expired); window.removeEventListener("pageshow", restore); };
+    return () => {
+      checking.current?.abort();
+      channel?.close();
+      window.removeEventListener("admin:expired", expired);
+      window.removeEventListener("pageshow", restore);
+    };
   }, [refresh]);
   useEffect(() => {
     if (!session?.authenticated) return;
@@ -143,9 +160,19 @@ function App() {
     };
     const events = ["pointerdown", "keydown", "wheel", "click"];
     for (const type of events) window.addEventListener(type, activity, { capture: true, passive: true });
-    const timer = window.setInterval(refresh, 60_000);
+    let timer: number | undefined;
+    const visibility = () => {
+      window.clearInterval(timer);
+      if (document.visibilityState === "visible") {
+        void refresh();
+        timer = window.setInterval(refresh, 60_000);
+      }
+    };
+    if (document.visibilityState === "visible") timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", visibility);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibility);
       for (const type of events) window.removeEventListener(type, activity, true);
     };
   }, [session?.authenticated, refresh]);
