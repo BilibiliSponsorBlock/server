@@ -32,7 +32,7 @@ func (c Config) rolls() bool {
 	return c.Mode == "production" && c.Statistics.RollupEnabled
 }
 func (c Config) rollupID() string {
-	return text(c.MaxRewardTimePerSegmentInSeconds)
+	return "owners-v2:" + text(c.MaxRewardTimePerSegmentInSeconds)
 }
 func (s *Server) configureStats() error {
 	if s.C.Mode != "production" && s.C.Mode != "mirror" {
@@ -87,7 +87,7 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 			q.exec(`SET LOCAL statement_timeout='8s';SET LOCAL max_parallel_workers_per_gather=0;SET LOCAL jit=off`)
 		}
 		if state["identity"] != id {
-			q.exec(`TRUNCATE private.dashboard_daily_stats,private.dashboard_category_stats,private.contributor_daily_stats,private.contributor_daily_category_stats,private.contributor_totals,private.contributor_lifetime,private.dashboard_video_refs`)
+			q.exec(`TRUNCATE private.admin_owner_summary,private.dashboard_daily_stats,private.dashboard_category_stats,private.contributor_daily_stats,private.contributor_daily_category_stats,private.contributor_totals,private.contributor_lifetime,private.dashboard_video_refs`)
 			q.exec(`INSERT INTO private.statistics_rollup_state(id,identity,ready,phase) VALUES(true,$1,false,'owners') ON CONFLICT(id) DO UPDATE SET identity=excluded.identity,ready=false,refreshed_at=0,phase='owners',page_cursor=NULL,seed_until=NULL`, id)
 			phase = "owners"
 			more = true
@@ -157,9 +157,13 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
                         SELECT user_id,stat_date,submissions,public_skips,public_saved_ms,skips,saved_ms
                         FROM private.contributor_daily_stats WHERE user_id=ANY($1::text[])`, owners)
 				}
-				for _, table := range []string{"contributor_totals", "contributor_daily_stats", "contributor_daily_category_stats", "contributor_lifetime"} {
+				for _, table := range []string{"admin_owner_summary", "contributor_totals", "contributor_daily_stats", "contributor_daily_category_stats", "contributor_lifetime"} {
 					q.exec(`DELETE FROM private.`+table+` WHERE user_id=ANY($1::text[])`, owners)
 				}
+				q.exec(`INSERT INTO private.admin_owner_summary(user_id,first_ms,segments,valid)
+                    SELECT "userID",min("timeSubmitted"),count(*),length("userID")=64 AND "userID" COLLATE "C" !~ '[^a-f0-9]'
+                    FROM public."sponsorTimes" WHERE service='YouTube' AND "timeSubmitted"<=$1 AND "userID"=ANY($2::text[])
+                    GROUP BY "userID"`, now, owners)
 				q.exec(query("ownerTotals"), s.C.MaxRewardTimePerSegmentInSeconds, now, owners)
 				q.exec(query("ownerLifetime"), s.C.MaxRewardTimePerSegmentInSeconds, owners)
 				q.exec(query("ownerCategories"), owners)

@@ -1,12 +1,27 @@
 -- The service has no sign-up event. Count contributors by their first stored
 -- submission, including hidden segments but excluding synthetic owners like PORT.
-WITH owners AS (
+-- Use the rollup and recompute only owners with unprocessed changes. The
+-- raw branch also covers non-production servers and initial rollup builds.
+WITH active_rollup AS MATERIALIZED (
+    SELECT 1 FROM private.statistics_rollup_state WHERE id AND ready AND identity LIKE 'owners-v2:%'
+        AND refreshed_at BETWEEN $2::bigint-300000 AND $2::bigint
+), pending AS MATERIALIZED (
+    SELECT DISTINCT owner_id FROM private.statistics_dirty_targets
+    WHERE EXISTS (SELECT FROM active_rollup) AND due_at <= $2::bigint
+        AND view_uuid IS NULL AND usage_day IS NULL
+), owners AS (
     SELECT "userID" AS uid, min("timeSubmitted") AS first_ms, count(*) AS segments
-    FROM public."sponsorTimes" WHERE service='YouTube' AND "timeSubmitted" <= $2::numeric
-    GROUP BY "userID"
+    FROM public."sponsorTimes" WHERE NOT EXISTS (SELECT FROM active_rollup)
+        AND service='YouTube' AND "timeSubmitted" <= $2::numeric GROUP BY "userID"
+    UNION ALL
+    SELECT "userID", min("timeSubmitted"), count(*) FROM pending
+    JOIN public."sponsorTimes" ON "userID"=owner_id
+    WHERE service='YouTube' AND "timeSubmitted" <= $2::numeric GROUP BY "userID"
 ), firsts AS MATERIALIZED (
-    SELECT first_ms, segments, length(uid)=64 AND uid COLLATE "C" !~ '[^a-f0-9]' AS valid
-    FROM owners
+    SELECT first_ms, segments, valid FROM private.admin_owner_summary a
+    WHERE EXISTS (SELECT FROM active_rollup) AND NOT EXISTS (SELECT FROM pending p WHERE p.owner_id=a.user_id)
+    UNION ALL
+    SELECT first_ms, segments, length(uid)=64 AND uid COLLATE "C" !~ '[^a-f0-9]' FROM owners
 ), recent AS MATERIALIZED (
     SELECT floor("timeSubmitted"/3600000)::bigint*3600000 AS hour, "userID" AS uid
     FROM public."sponsorTimes"

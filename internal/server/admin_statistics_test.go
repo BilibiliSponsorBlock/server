@@ -137,3 +137,44 @@ func TestAdminVoteCounts(t *testing.T) {
 		t.Fatal("vote actions, unique voters or stored votes counted incorrectly")
 	}
 }
+
+func TestAdminOwnerRollup(t *testing.T) {
+	s := fixture(t)
+	s.C.Mode = "production"
+	now := time.Now().UnixMilli()
+	if err := s.configureStats(); err != nil {
+		t.Fatal(err)
+	}
+	key := seed(t, s, "admin-owner")
+	check := func(want int) {
+		t.Helper()
+		v := one(s.ctx, s.db, query("adminStatistics"), now/hourMS*hourMS-23*hourMS, now)
+		if num(v["totalSegments"]) != float64(want) || num(v["totalUsers"]) != float64(want) {
+			t.Fatal(v)
+		}
+	}
+	drain := func() {
+		t.Helper()
+		for range 20 {
+			more, err := s.rollup(s.ctx, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !more {
+				return
+			}
+		}
+		t.Fatal("rollup incomplete")
+	}
+	now = time.Now().UnixMilli()
+	check(1)
+	drain()
+	check(1)
+	exec(s.ctx, s.db, `UPDATE public."sponsorTimes" SET hidden=1 WHERE "UUID"=$1`, key)
+	drain()
+	check(1)
+	exec(s.ctx, s.db, `DELETE FROM public."sponsorTimes" WHERE "UUID"=$1`, key)
+	check(0)
+	drain()
+	check(0)
+}
