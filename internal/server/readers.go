@@ -141,7 +141,26 @@ func (s *Server) cacheRead(ctx context.Context, key string) ([]byte, error) {
 	}
 	return data, err
 }
-func (s *Server) cacheWrite(ctx context.Context, key string, data []byte, ttl time.Duration) {
+func fillKey(key string) string { return "go:fill:" + key }
+
+var finishFill = redis.NewScript(`
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('PSETEX', KEYS[2], ARGV[2], ARGV[3])
+redis.call('DEL', KEYS[1])
+return 1`)
+
+func (s *Server) cacheWrite(ctx context.Context, key string, data []byte, ttl time.Duration, token string) {
+	if ttl <= 0 {
+		return
+	}
+	if strings.HasPrefix(key, "sha.hash.") {
+		s.redis.Set(ctx, key, data, ttl)
+		return
+	}
+	if token == "" {
+		return
+	}
+	reservation := fillKey(key)
 	if s.compressed(key) {
 		encoded, err := compressCache(data)
 		if err != nil {
@@ -150,5 +169,5 @@ func (s *Server) cacheWrite(ctx context.Context, key string, data []byte, ttl ti
 		key += compressedSuffix
 		data = encoded
 	}
-	s.redis.Set(ctx, key, data, ttl)
+	finishFill.Run(ctx, s.redis, []string{reservation, key}, token, max(1, ttl.Milliseconds()), data)
 }

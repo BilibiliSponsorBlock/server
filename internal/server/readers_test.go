@@ -132,3 +132,24 @@ func TestReplicaRouting(t *testing.T) {
 	}
 	t.Fatal("Dragonfly invalidation did not reach local cache")
 }
+
+func TestRedisLateFill(t *testing.T) {
+	s := redisFixture(t)
+	for _, compressed := range []bool{false, true} {
+		s.C.Redis.UseCompression = compressed
+		key := "go:video:" + uuid()
+		if err := s.redis.Set(s.ctx, fillKey(key), "old", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		s.invalidate(key)
+		s.cacheWrite(s.ctx, key, []byte("stale"), time.Minute, "old")
+		if b, _ := s.cacheRead(s.ctx, key); b != nil {
+			t.Fatal("invalidated fill survived")
+		}
+		s.cached(s.ctx, key, time.Minute, func() []byte { return []byte("fresh") })
+		s.cacheWrite(s.ctx, key, []byte("stale"), time.Minute, "old")
+		if b, err := s.cacheRead(s.ctx, key); err != nil || string(b) != "fresh" {
+			t.Fatal(string(b), err)
+		}
+	}
+}

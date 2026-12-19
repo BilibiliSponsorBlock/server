@@ -92,6 +92,15 @@ func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load
 				return b, nil
 			}
 		}
+		// Reserve before the DB read. Invalidation removes this token together
+		// with the data, including when the invalidator is another process.
+		var token string
+		if s.redis != nil && !strings.HasPrefix(key, "sha.hash.") {
+			token = uuid()
+			if err := s.redis.Set(ctx, fillKey(key), token, 2*time.Minute).Err(); err != nil {
+				token = ""
+			}
+		}
 		// Let singleflight share database errors without wrapping them as
 		// panics and allocating a stack trace for every waiting request.
 		var b []byte
@@ -103,7 +112,7 @@ func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load
 			if s.redis != nil {
 				_, current := s.cache.get(key)
 				if current == gen {
-					s.cacheWrite(ctx, key, b, ttl)
+					s.cacheWrite(ctx, key, b, ttl, token)
 				}
 			}
 		}
@@ -135,14 +144,9 @@ func (s *Server) invalidate(keys ...string) {
 	}
 	s.cache.del(keys...)
 	if s.redis != nil {
-		physical := keys
-		if s.C.Redis.UseCompression {
-			physical = append([]string{}, keys...)
-			for _, key := range keys {
-				if s.compressed(key) {
-					physical = append(physical, key+compressedSuffix)
-				}
-			}
+		physical := make([]string, 0, 3*len(keys))
+		for _, key := range keys {
+			physical = append(physical, key, fillKey(key), key+compressedSuffix)
 		}
 		pipe := s.redis.Pipeline()
 		pipe.Unlink(s.ctx, physical...)
