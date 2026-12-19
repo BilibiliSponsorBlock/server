@@ -191,6 +191,16 @@ func (q *request) port() result {
 		if !q.lock("port:" + id) {
 			return result{429, "已有正在进行的提交！"}
 		}
+		if update {
+			// The binding may have changed while we waited for both upstreams.
+			current := q.one(`SELECT * FROM public."portVideo" WHERE "UUID"=$1 AND hidden=0 AND votes > -2 FOR UPDATE`, key)
+			if current == nil {
+				return status(404)
+			}
+			if current["bvID"] != id || current["cid"] != cid || current["ytbID"] != ytb || num(current["biliDuration"]) != duration || num(current["ytbDuration"]) != num(port["ytbDuration"]) {
+				return result{409, "搬运绑定已变更，请重新获取"}
+			}
+		}
 		q.invalidateVideo(id)
 		if update {
 			if math.Abs(actual-duration) >= 2 {
