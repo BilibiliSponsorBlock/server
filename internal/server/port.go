@@ -57,6 +57,26 @@ func (q *request) upstreamSegments(id string, required []string) ([]M, error) {
 		return len(v) != 2 || !slices.Contains(cats, str(r, "category")) || !q.C.supports(str(r, "category"), str(r, "actionType")) || str(r, "UUID") == ""
 	}), nil
 }
+func matchingDurations(values ...float64) bool {
+	return slices.Max(values)-slices.Min(values) < 2
+}
+
+func (q *request) portDuration(ytb string, a []M) float64 {
+	var length, count float64
+	for _, r := range a {
+		if d := num(r["videoDuration"]); d > 0 {
+			length += d
+			count++
+		}
+	}
+	if count > 0 {
+		length /= count
+	} else {
+		length = q.youtubeDuration(ytb)
+	}
+	return length
+}
+
 func (q *request) port() result {
 	id, cid, ytb, key := q.v("bvID"), q.v("cid"), q.v("ytbID"), q.v("UUID")
 	if q.name == "voteport" {
@@ -160,31 +180,33 @@ func (q *request) port() result {
 			}
 		}
 	}
-	var length, count float64
-	for _, r := range a {
-		if d := num(r["videoDuration"]); d > 0 {
-			length += d
-			count++
-		}
-	}
-	if count > 0 {
-		length /= count
-	} else {
-		length = q.youtubeDuration(ytb)
-	}
+	length := q.portDuration(ytb, a)
 	if length == 0 {
 		return result{500, "无法获取YouTube视频信息，请重试。"}
 	}
 	if !update && math.Abs(actual-duration) >= 2 {
 		return bad("视频时长异常，请刷新页面重试")
 	}
-	if !update && max(actual, length, duration)-min(actual, length, duration) >= 2 {
+	if !update && !matchingDurations(actual, length, duration) {
 		return bad("与YouTube视频时长不一致，无法绑定")
 	}
 	u, ip := q.user(), q.identity(q.ctx, q.ip+q.C.GlobalSalt)
 	vip := q.vip(u)
 	rep := 0.0
+	stale := map[string]string{}
 	if !update {
+		// Revalidate competing sources before taking the write lock. Keep the old
+		// binding if its upstream cannot establish a current duration.
+		for _, prev := range q.all(`SELECT "UUID","ytbID" FROM public."portVideo" WHERE "bvID"=$1 AND cid=$2 AND hidden=0 AND votes > -2 AND "ytbID"<>$3 AND abs("biliDuration"-$4)<2`, id, cid, ytb, actual) {
+			source := str(prev, "ytbID")
+			segments, err := q.upstreamSegments(source, []string{})
+			if err != nil {
+				continue
+			}
+			if d := q.portDuration(source, segments); d > 0 && !matchingDurations(actual, d) {
+				stale[str(prev, "UUID")] = source
+			}
+		}
 		rep = q.reputations(map[string]bool{u: true})[u]
 	}
 	return q.transaction(func() result {
@@ -207,14 +229,14 @@ func (q *request) port() result {
 				q.exec(`UPDATE "sponsorTimes" SET hidden=2 WHERE "videoID"=$1 AND cid=$2`, id, cid)
 				return status(200)
 			}
-			if math.Abs(num(port["ytbDuration"])-length) >= 2 || math.Abs(actual-length) >= 2 {
+			if !matchingDurations(duration, actual, length, num(port["ytbDuration"])) {
 				q.exec(`UPDATE "sponsorTimes" SET hidden=2 WHERE "portUUID"=$1`, key)
 				q.exec(`UPDATE "portVideo" SET hidden=2 WHERE "UUID"=$1`, key)
 				return status(200)
 			}
 		} else {
 			for _, r := range q.all(`SELECT * FROM "portVideo" WHERE "bvID"=$1 AND cid=$2 ORDER BY "timeSubmitted" DESC FOR UPDATE`, id, cid) {
-				if r["ytbID"] == ytb && math.Abs(num(r["ytbDuration"])-length) < 2 && math.Abs(num(r["biliDuration"])-duration) < 2 {
+				if r["ytbID"] == ytb && matchingDurations(num(r["ytbDuration"]), num(r["biliDuration"]), actual, length, duration) {
 					if num(r["hidden"]) > 0 {
 						return result{409, "此YouTube视频已被标记为错误的搬运视频！"}
 					}
@@ -222,7 +244,7 @@ func (q *request) port() result {
 					return ok(pick(r, "bvID cid ytbID UUID votes locked"))
 				}
 				if num(r["votes"]) > -2 && num(r["hidden"]) == 0 {
-					if math.Abs(num(r["biliDuration"])-actual) < 2 {
+					if matchingDurations(num(r["biliDuration"]), actual) && stale[str(r, "UUID")] != str(r, "ytbID") {
 						return result{409, "已有搬运视频绑定，请先投票，或在QQ群反馈"}
 					}
 					q.exec(`UPDATE "portVideo" SET hidden=1 WHERE "UUID"=$1`, r["UUID"])
@@ -250,10 +272,12 @@ func (q *request) port() result {
 			pair := r["segment"].([]any)
 			vid := hash(string(encode([]any{id, cid, ytb, orig, q.now})), 5000) + "9"
 			votes := 0
+			locked := vip
 			if update {
+				locked = r["locked"] == true || num(r["locked"]) == 1
 				votes = int(num(r["votes"]))
 			}
-			q.exec(`INSERT INTO "sponsorTimes" ("videoID",cid,"startTime","endTime",votes,locked,"UUID","userID","timeSubmitted",views,category,"actionType",service,"videoDuration",reputation,"shadowHidden","hashedVideoID","userAgent",description,"ytbID","ytbSegmentUUID","portUUID") VALUES($1,$2,$3,$4,$5,$6,$7,'PORT',$8,0,$9,$10,'YouTube',$11,$12,0,$13,$14,$15,$16,$17,$18)`, id, cid, pair[0], pair[1], votes, integer(vip), vid, q.now, r["category"], r["actionType"], duration, rep, sha(id), q.agent(), str(r, "description"), ytb, orig, key)
+			q.exec(`INSERT INTO "sponsorTimes" ("videoID",cid,"startTime","endTime",votes,locked,"UUID","userID","timeSubmitted",views,category,"actionType",service,"videoDuration",reputation,"shadowHidden","hashedVideoID","userAgent",description,"ytbID","ytbSegmentUUID","portUUID") VALUES($1,$2,$3,$4,$5,$6,$7,'PORT',$8,0,$9,$10,'YouTube',$11,$12,0,$13,$14,$15,$16,$17,$18)`, id, cid, pair[0], pair[1], votes, integer(locked), vid, q.now, r["category"], r["actionType"], duration, rep, sha(id), q.agent(), str(r, "description"), ytb, orig, key)
 			q.exec(`INSERT INTO private."sponsorTimes" ("videoID",cid,"hashedIP","timeSubmitted",service) VALUES($1,$2,$3,$4,'YouTube')`, id, cid, ip, q.now)
 		}
 		for _, r := range existing {
