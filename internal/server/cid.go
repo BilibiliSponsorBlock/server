@@ -69,6 +69,10 @@ const candidatesSQL = `SELECT "UUID",cid,"startTime","endTime",category,"actionT
 
 func (q *request) cid() result {
 	q.cacheFor(0)
+	read := q.r.Method == "GET" || q.r.Method == "HEAD"
+	if !read && q.r.Method != "POST" {
+		return status(405)
+	}
 	token, bearer := strings.CutPrefix(q.r.Header.Get("Authorization"), "Bearer ")
 	if !bearer && q.r.Method == "POST" && q.r.Header.Get("Authorization") == "" {
 		token = str(q.body, "userID")
@@ -77,7 +81,7 @@ func (q *request) cid() result {
 		return problem(403, "vip_required")
 	}
 	id, old, next := q.v("videoID"), q.v("oldCid"), q.v("newCid")
-	if !bvRE.MatchString(id) || !cidRE.MatchString(old) || !cidRE.MatchString(next) || num(old) > 9007199254740991 || num(next) > 9007199254740991 || old == next || q.r.Method == "POST" && (len(q.query) != 0 || !q.fields("userID videoID oldCid newCid")) || q.r.Method == "GET" && !q.fields("videoID oldCid newCid") {
+	if !bvRE.MatchString(id) || !cidRE.MatchString(old) || !cidRE.MatchString(next) || num(old) > 9007199254740991 || num(next) > 9007199254740991 || old == next || q.r.Method == "POST" && (len(q.query) != 0 || !q.fields("userID videoID oldCid newCid")) || read && !q.fields("videoID oldCid newCid") {
 		return problem(400, "invalid_cid_report")
 	}
 	key := "go:cid:" + id + ":" + old + ":" + next
@@ -102,7 +106,7 @@ func (q *request) cid() result {
 		base["migratedSegments"] = seg
 		return ok(base)
 	}
-	if q.r.Method == "GET" {
+	if read {
 		if prev != nil {
 			return prior()
 		}

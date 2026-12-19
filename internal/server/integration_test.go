@@ -59,6 +59,16 @@ func TestCIDReport(t *testing.T) {
 	}
 	post(M{}, 403)
 	get(404)
+	head := func(want int) {
+		r := httptest.NewRequest("HEAD", endpoint+"?videoID="+id+"&oldCid=1&newCid=2", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != want || w.Body.Len() != 0 {
+			t.Fatalf("HEAD status %d, body length %d", w.Code, w.Body.Len())
+		}
+	}
+	head(404)
 	post(body, 422)
 	q := request{Server: s, d: s.db, ctx: s.ctx}
 	q.saveVideo(videoDetail{ID: id, Pages: []videoPage{{"1", 1, "test", 120}}})
@@ -71,6 +81,7 @@ func TestCIDReport(t *testing.T) {
 	if migrated["status"] != "migrated" || migrated["migrationId"] == nil {
 		t.Fatal(migrated["reason"])
 	}
+	head(200)
 	for _, v := range []M{get(200), parsed[M](t, post(body, 200))} {
 		if v["migrationId"] != migrated["migrationId"] {
 			t.Fatal("replayed migration")
