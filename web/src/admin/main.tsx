@@ -11,12 +11,13 @@ import { Separator } from "@/components/ui/separator";
 import { Sidebar, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { api } from "./api";
-import { Videos, Users } from "./Content";
-import { Overview } from "./Overview";
 import { Feedback, Loading } from "./shared";
 import { ThemeToggle } from "./ThemeToggle";
 import "./admin.css";
 
+const Videos = lazy(() => import("./Content").then(module => ({ default: module.Videos })));
+const Users = lazy(() => import("./Content").then(module => ({ default: module.Users })));
+const Overview = lazy(() => import("./Overview").then(module => ({ default: module.Overview })));
 const Nodes = lazy(() => import("./Nodes"));
 const Statistics = lazy(() => import("./Statistics"));
 const Sessions = lazy(() => import("./Sessions"));
