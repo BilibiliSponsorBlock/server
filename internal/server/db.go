@@ -134,7 +134,14 @@ func migrate(ctx context.Context, db *sql.DB, c Config) error {
 		}
 	}
 	// Local credentials and operational statistics are outside the snapshot protocol.
-	if err := do(`CREATE TABLE IF NOT EXISTS private.admin_owner_summary (
+	if err := do(`CREATE TABLE IF NOT EXISTS private.rank_totals (
+        user_id text COLLATE "C" NOT NULL, category text NOT NULL,
+        submissions numeric NOT NULL, skips numeric NOT NULL, saved_ms numeric NOT NULL,
+        PRIMARY KEY (user_id, category));
+        CREATE INDEX IF NOT EXISTS rank_submissions ON private.rank_totals(category,submissions DESC,user_id);
+        CREATE INDEX IF NOT EXISTS rank_skips ON private.rank_totals(category,skips DESC,user_id);
+        CREATE INDEX IF NOT EXISTS rank_saved ON private.rank_totals(category,saved_ms DESC,user_id);
+        CREATE TABLE IF NOT EXISTS private.admin_owner_summary (
 		user_id text PRIMARY KEY, first_ms numeric NOT NULL, segments bigint NOT NULL, valid boolean NOT NULL);
 		CREATE TABLE IF NOT EXISTS private.admin_traffic (
 		node text NOT NULL, hour_ms bigint NOT NULL, first_ms bigint NOT NULL,

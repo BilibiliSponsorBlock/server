@@ -389,3 +389,9 @@ Current correctness checks use Go tests with isolated PostgreSQL and Redis; foll
 Local artifacts are under `working/load-review/`: `results.json` contains every formal run and environment settings; `summary.json` aggregates them; `report.html` displays charts; `benchmark.log`, `postgres-regression.log`, `build.log` and `lint.log` retain verification output. `preliminary-results.json` belongs to an interrupted pre-fix run and is excluded from this report.
 
 No application deployment or production load test was performed.
+
+### 节点本地统计汇总
+
+主站统计任务增量维护 `private.admin_owner_summary` 和 `private.rank_totals`。前者按投稿人统计首次投稿时间和片段数，包含隐藏片段。后者仅统计公开有效片段，空分类表示全部分类，按提交数、跳过数、节省时间分别建索引。同分时按用户 ID 升序排列。
+
+这些表不参与镜像业务快照。首次启用新版汇总时会自动重建，在完成前公共统计接口可能暂时返回 503，管理后台使用原始数据查询。

@@ -32,7 +32,7 @@ func (c Config) rolls() bool {
 	return c.Mode == "production" && c.Statistics.RollupEnabled
 }
 func (c Config) rollupID() string {
-	return "owners-v2:" + text(c.MaxRewardTimePerSegmentInSeconds)
+	return "owners-v2:rank-v1:" + text(c.MaxRewardTimePerSegmentInSeconds)
 }
 func (s *Server) configureStats() error {
 	if s.C.Mode != "production" && s.C.Mode != "mirror" {
@@ -87,7 +87,7 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 			q.exec(`SET LOCAL statement_timeout='8s';SET LOCAL max_parallel_workers_per_gather=0;SET LOCAL jit=off`)
 		}
 		if state["identity"] != id {
-			q.exec(`TRUNCATE private.admin_owner_summary,private.dashboard_daily_stats,private.dashboard_category_stats,private.contributor_daily_stats,private.contributor_daily_category_stats,private.contributor_totals,private.contributor_lifetime,private.dashboard_video_refs`)
+			q.exec(`TRUNCATE private.rank_totals,private.admin_owner_summary,private.dashboard_daily_stats,private.dashboard_category_stats,private.contributor_daily_stats,private.contributor_daily_category_stats,private.contributor_totals,private.contributor_lifetime,private.dashboard_video_refs`)
 			q.exec(`INSERT INTO private.statistics_rollup_state(id,identity,ready,phase) VALUES(true,$1,false,'owners') ON CONFLICT(id) DO UPDATE SET identity=excluded.identity,ready=false,refreshed_at=0,phase='owners',page_cursor=NULL,seed_until=NULL`, id)
 			phase = "owners"
 			more = true
@@ -149,15 +149,15 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 			}
 			q.exec(query("work"))
 			q.exec(`WITH owners AS (SELECT owner_id FROM private.statistics_dirty_targets WHERE due_at<=$1 AND ($2::bigint IS NULL OR id<=$2) ORDER BY due_at,id LIMIT $3),claimed AS(DELETE FROM private.statistics_dirty_targets WHERE due_at<=$1 AND owner_id IN(SELECT owner_id FROM owners) RETURNING owner_id,video_id,usage_day,view_uuid,amount,first_use) INSERT INTO stats_work SELECT * FROM claimed`, now, state["seed_until"], limit)
-			var days, owners, videos pq.StringArray
-			must(tx.QueryRowContext(ctx, query("claims")).Scan(&n, &days, &owners, &videos))
+			var days, owners, videos, ranked pq.StringArray
+			must(tx.QueryRowContext(ctx, query("claims")).Scan(&n, &days, &owners, &videos, &ranked))
 			if len(owners) > 0 {
 				if !initial {
 					q.exec(`CREATE TEMP TABLE stats_previous_days ON COMMIT DROP AS
                         SELECT user_id,stat_date,submissions,public_skips,public_saved_ms,skips,saved_ms
                         FROM private.contributor_daily_stats WHERE user_id=ANY($1::text[])`, owners)
 				}
-				for _, table := range []string{"admin_owner_summary", "contributor_totals", "contributor_daily_stats", "contributor_daily_category_stats", "contributor_lifetime"} {
+				for _, table := range []string{"rank_totals", "admin_owner_summary", "contributor_totals", "contributor_daily_stats", "contributor_daily_category_stats", "contributor_lifetime"} {
 					q.exec(`DELETE FROM private.`+table+` WHERE user_id=ANY($1::text[])`, owners)
 				}
 				q.exec(`INSERT INTO private.admin_owner_summary(user_id,first_ms,segments,valid)
@@ -181,6 +181,9 @@ func (s *Server) rollupBatch(ctx context.Context, now int64, busy bool) (more bo
 				q.exec(query("usage2"))
 				q.exec(query("usage3"))
 				q.exec(query("usage4"), now)
+			}
+			if len(ranked) > 0 {
+				q.exec(query("rankTotals"), ranked)
 			}
 			if len(videos) > 0 {
 				q.exec(`DELETE FROM private.dashboard_video_refs WHERE video_id=ANY($1::text[])`, videos)

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"fmt"
+	"github.com/lib/pq"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -145,6 +146,11 @@ func TestLargeRankingPages(t *testing.T) {
 	q := request{Server: s, ctx: s.ctx, d: s.db, now: time.Now().UnixMilli()}
 	q.exec(`INSERT INTO private.contributor_totals(user_id,category,submissions,skips,saved_ms)
         SELECT lpad(to_hex(i),64,'0'),category,i,1000-i,i%2 FROM generate_series(1,510) i CROSS JOIN (VALUES('sponsor'),('intro')) c(category)`)
+	ids := make([]string, 510)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%064x", i+1)
+	}
+	q.exec(query("rankTotals"), pq.Array(ids))
 	check := func(sort, category string, page, expected int) {
 		t.Helper()
 		v := q.rankPage(map[string]string{"page": text(page), "sort": sort, "category": category, "limit": "10"})

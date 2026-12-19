@@ -74,6 +74,12 @@ func TestLargeBackfill(t *testing.T) {
 	start = time.Now()
 	rank := parsed[M](t, fetch(t, s, "GET", "/api/leaderboard?sort=skips", nil, 200))
 	t.Log("leaderboard cold", time.Since(start))
+	start = time.Now()
+	admin := one(ctx, s.db, query("adminStatistics"), now/hourMS*hourMS-23*hourMS, now)
+	t.Log("admin statistics cold", time.Since(start))
+	if num(admin["totalUsers"]) != 54000 || num(admin["totalSegments"]) != 483857 {
+		t.Fatal("incorrect admin summary")
+	}
 	if num(rank["pagination"].(M)["total"]) != 54000 {
 		t.Fatal(rank["pagination"])
 	}
