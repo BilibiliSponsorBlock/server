@@ -243,3 +243,20 @@ func TestLocalRateLimitConcurrency(t *testing.T) {
 		t.Fatal("expired rate-limit window did not reset")
 	}
 }
+
+func TestPanelFallbackRetention(t *testing.T) {
+	st := statistics{last: map[string]snapshot{}}
+	now := time.Now().UnixMilli()
+	st.remember("overview", "overview", snapshot{[]byte("home"), now}, now)
+	for i := range maxRankSnapshots + 1 {
+		st.remember("leaderboard", text(i), snapshot{[]byte("rank"), now + int64(i)}, now+int64(i))
+	}
+	if len(st.last) != maxRankSnapshots || st.fallback("leaderboard", "0", now) != nil || string(st.fallback("overview", "overview", now)) != "home" {
+		t.Fatal("wrong eviction")
+	}
+	now += staleWindowMs + 1000
+	st.remember("leaderboard", "next", snapshot{[]byte("new"), now}, now)
+	if len(st.last) != 1 || st.fallback("overview", "overview", now) != nil {
+		t.Fatal("expired snapshot retained")
+	}
+}

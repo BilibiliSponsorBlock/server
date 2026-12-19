@@ -320,22 +320,18 @@ func (m *mirrorService) proxy(q *request, params map[string]string) result {
 	r := res.(response)
 	if q.name == "overview" || q.name == "leaderboard" {
 		st := q.stats
-		st.mu.Lock()
-		defer st.mu.Unlock()
 		if r.Status == 200 && r.Expires > q.now {
 			var ts struct{ GeneratedAt time.Time }
 			if json.Unmarshal(r.Data, &ts) == nil {
-				if len(st.last) >= 128 {
-					clear(st.last)
-				}
-				st.last[key] = snapshot{r.Data, ts.GeneratedAt.UnixMilli()}
+				st.remember(q.name, key, snapshot{r.Data, ts.GeneratedAt.UnixMilli()}, q.now)
 			}
 		} else if r.Status == 0 || r.Status >= 500 {
-			if old := st.last[key]; old.at > q.now-1800000 {
-				return ok(old.data)
+			if old := st.fallback(q.name, key, q.now); len(old) > 0 {
+				return ok(old)
 			}
 		}
 	}
+
 	if r.Status == 0 {
 		return status(503)
 	}

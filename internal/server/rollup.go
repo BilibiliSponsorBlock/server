@@ -19,6 +19,7 @@ type statistics struct {
 	lastSuccess, errors, lastRows, next int64
 	paused                              bool
 	readers                             chan struct{}
+	overview                            snapshot
 	last                                map[string]snapshot
 	retry                               map[string]int64
 }

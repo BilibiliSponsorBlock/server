@@ -18,6 +18,53 @@ type snapshot struct {
 	at   int64
 }
 
+const staleWindowMs = 30 * 60 * 1000
+const maxRankSnapshots = 128
+
+func (st *statistics) remember(name, key string, item snapshot, now int64) {
+	if item.at <= now-staleWindowMs {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if name == "overview" {
+		if item.at >= st.overview.at {
+			st.overview = item
+		}
+		return
+	}
+	if old, ok := st.last[key]; ok && old.at >= item.at {
+		return
+	}
+	var oldest string
+	for k, v := range st.last {
+		if v.at <= now-staleWindowMs {
+			delete(st.last, k)
+			continue
+		}
+		if oldest == "" || v.at < st.last[oldest].at {
+			oldest = k
+		}
+	}
+	if _, exists := st.last[key]; !exists && len(st.last) >= maxRankSnapshots {
+		delete(st.last, oldest)
+	}
+	st.last[key] = item
+}
+
+func (st *statistics) fallback(name, key string, now int64) []byte {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	old := st.last[key]
+	if name == "overview" {
+		old = st.overview
+	}
+	if old.at > now-staleWindowMs {
+		return old.data
+	}
+	return nil
+}
+
 func (q *request) panel() result {
 	today := dayOf(q.now)
 	params := map[string]string{}
@@ -126,11 +173,10 @@ func (q *request) panel() result {
 		return data
 	})
 	if len(data) == 0 {
-		st.mu.Lock()
-		old := st.last[key]
-		st.mu.Unlock()
-		if staleAllowed && q.now-old.at < 1800000 && len(old.data) > 0 {
-			return ok(old.data)
+		if staleAllowed {
+			if old := st.fallback(q.name, key, q.now); len(old) > 0 {
+				return ok(old)
+			}
 		}
 		q.w.Header().Set("Retry-After", "5")
 		return problem(503, errCode)
@@ -139,12 +185,7 @@ func (q *request) panel() result {
 		var meta struct{ GeneratedAt string }
 		if json.Unmarshal(data, &meta) == nil {
 			ts, _ := time.Parse(time.RFC3339Nano, meta.GeneratedAt)
-			st.mu.Lock()
-			if len(st.last) > 128 {
-				clear(st.last)
-			}
-			st.last[key] = snapshot{data, ts.UnixMilli()}
-			st.mu.Unlock()
+			st.remember(q.name, key, snapshot{data, ts.UnixMilli()}, q.now)
 		}
 	}
 	q.cacheFor((end - time.Now().UnixMilli()) / 1000)
