@@ -10,9 +10,10 @@ WITH active_rollup AS MATERIALIZED (
     WHERE EXISTS (SELECT FROM active_rollup) AND due_at <= $2::bigint
         AND view_uuid IS NULL AND usage_day IS NULL
 ), owners AS (
-    SELECT "userID" AS uid, min("timeSubmitted") AS first_ms, count(*) AS segments
-    FROM public."sponsorTimes" WHERE NOT EXISTS (SELECT FROM active_rollup)
-        AND service='YouTube' AND "timeSubmitted" <= $2::numeric GROUP BY "userID"
+    -- Skip the entire aggregate, including parallel worker startup, when ready.
+    (SELECT "userID" AS uid, min("timeSubmitted") AS first_ms, count(*) AS segments
+     FROM public."sponsorTimes" WHERE service='YouTube' AND "timeSubmitted" <= $2::numeric
+     GROUP BY "userID" LIMIT CASE WHEN EXISTS (SELECT FROM active_rollup) THEN 0 END)
     UNION ALL
     SELECT "userID", min("timeSubmitted"), count(*) FROM pending
     JOIN public."sponsorTimes" ON "userID"=owner_id
