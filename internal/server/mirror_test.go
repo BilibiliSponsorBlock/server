@@ -158,6 +158,8 @@ func TestMirrorTLS(t *testing.T) {
 	defer edgeAPI.Close()
 	primary.C.Mode = "production"
 	mirror.C.Mode = "mirror"
+	mirror.C.Mirror.UploadBatchSize = 4
+	mirror.C.Mirror.UploadQueueCapacity = 32
 	for _, s := range []*Server{primary, mirror} {
 		s.C.Mirror.Enabled = true
 		s.C.Mirror.RequestMaxBytes = 16384
@@ -231,6 +233,10 @@ func TestMirrorTLS(t *testing.T) {
 		}()
 	}
 	g.Wait()
+	metrics := &mirror.mirror.uploadStats
+	if cap(mirror.mirror.uploads) != 32 || metrics.events.Load() != 20 || metrics.batches.Load() < 5 || metrics.failed.Load() != 0 || metrics.lastSuccess.Load() == 0 {
+		t.Fatal("incorrect batch size, capacity or upload metrics")
+	}
 	op := operation{uuid(), "viewedVideoSponsorTime", time.Now().UnixMilli(), M{}, M{"UUID": k}, "192.0.2.1", "test"}
 	conflict := op
 	conflict.Agent = "different content"

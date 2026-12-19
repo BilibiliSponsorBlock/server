@@ -17,6 +17,9 @@
     "cleanupManagedBackups": false,
     "logDays": 7,
     "receiptDays": 31,
+    "uploadBatchSize": 50,
+    "uploadQueueCapacity": 1024,
+    "uploadFlushIntervalMs": 50,
     "requestMaxBytes": 1048576
   },
   "statistics": {

@@ -300,3 +300,22 @@ func TestConfigurationJSON5Examples(t *testing.T) {
 		})
 	}
 }
+
+func TestMirrorUploadLimits(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("mirror_uploadBatchSize", "4")
+	t.Setenv("mirror_uploadFlushIntervalMs", "100")
+	t.Setenv("mirror_uploadQueueCapacity", "32")
+	c, e := Load("")
+	if e != nil || c.Mirror.UploadBatchSize != 4 || c.Mirror.UploadFlushIntervalMs != 100 || c.Mirror.UploadQueueCapacity != 32 || c.Statistics.FlushIntervalMs != 50 {
+		t.Fatal(e)
+	}
+	for k, v := range map[string]string{"mirror_uploadBatchSize": "51", "mirror_uploadQueueCapacity": "0", "mirror_uploadFlushIntervalMs": "10001"} {
+		t.Run(k, func(t *testing.T) {
+			t.Setenv(k, v)
+			if _, err := Load(""); err == nil {
+				t.Fatal("invalid setting accepted")
+			}
+		})
+	}
+}

@@ -48,6 +48,7 @@ type Category struct {
 	FullVideoPriority                          int
 }
 type MirrorConfig struct {
+	UploadBatchSize, UploadFlushIntervalMs, UploadQueueCapacity                         int
 	PrimaryURLs                                                                         []string // Additional public directory entries, never used for synchronization.
 	AdminUserID                                                                         string   // Local WebUI identity, never the upstream administrator.
 	CleanupManagedBackups                                                               bool
@@ -267,6 +268,10 @@ func (c Config) Validate() error {
 	}
 	if c.Mirror.RequestMaxBytes < 16384 || c.Mirror.IntervalMs < 1 || c.Mirror.LogDays < 1 || c.Mirror.BackupDays < 1 {
 		return errors.New("invalid mirror limits")
+	}
+	m := c.Mirror
+	if m.UploadBatchSize < 1 || m.UploadBatchSize > maxUploadBatch || m.UploadQueueCapacity < 1 || m.UploadQueueCapacity > 65536 || m.UploadFlushIntervalMs < 1 || m.UploadFlushIntervalMs > 10000 {
+		return errors.New("invalid mirror upload limits: batch 1..50, queue 1..65536, flush interval 1..10000 ms")
 	}
 	if c.Mirror.ReceiptDays < minReceiptRetentionDays {
 		return fmt.Errorf("mirror.receiptDays must be at least %d", minReceiptRetentionDays)

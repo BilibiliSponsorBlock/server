@@ -14,6 +14,7 @@ import (
 var kinds = map[string]string{"skipsegments": "skipSegments", "voteonsponsortime": "voteOnSponsorTime", "viewedvideosponsortime": "viewedVideoSponsorTime", "setusername": "setUsername", "portvideo": "portVideo", "voteport": "votePort", "updateportedsegments": "updatePortedSegments"}
 
 const mirrorReplayDays = 30
+const maxUploadBatch = 50 // Protocol v3 limit, independent of local batching preferences.
 
 type operation struct {
 	ID       string `json:"id"`
@@ -64,6 +65,7 @@ func (m *mirrorService) forward(q *request) result {
 		select {
 		case m.uploads <- pending:
 		default:
+			m.uploadStats.rejected.Add(1)
 			return status(503)
 		}
 		select {
@@ -110,9 +112,9 @@ func (m *mirrorService) forwardLoop() {
 		case f = <-m.uploads:
 		}
 		batch := []forwarded{f}
-		timer := time.NewTimer(time.Duration(m.s.C.Statistics.FlushIntervalMs) * time.Millisecond)
+		timer := time.NewTimer(time.Duration(m.s.C.Mirror.UploadFlushIntervalMs) * time.Millisecond)
 	collect:
-		for len(batch) < 50 {
+		for len(batch) < m.s.C.Mirror.UploadBatchSize {
 			select {
 			case x := <-m.uploads:
 				batch = append(batch, x)
@@ -139,13 +141,27 @@ func (m *mirrorService) forwardLoop() {
 				batch = batch[1:]
 				continue
 			}
+			started := time.Now()
 			ls, e := m.send(ctx, ops, true)
+			st := &m.uploadStats
+			st.durationMs.Store(time.Since(started).Milliseconds())
+			st.events.Add(int64(len(ops)))
+			st.batches.Add(1)
+			success := true
 			for i := range ops {
 				var r receipt
 				if e == nil && len(ls) > i {
 					r = ls[i]
 				}
+				if r.ID != ops[i].ID || r.Status < 200 || r.Status >= 300 {
+					success = false
+				}
 				batch[i].done <- r
+			}
+			if success {
+				st.lastSuccess.Store(time.Now().UnixMilli())
+			} else {
+				st.failed.Add(1)
 			}
 			batch = batch[len(ops):]
 		}
@@ -160,7 +176,7 @@ func (m *mirrorService) upload(q *request, node string) result {
 		Operations []json.RawMessage
 		ViewBatch  bool
 	}
-	if json.Unmarshal(q.raw, &body) != nil || body.Operations == nil || len(body.Operations) > 50 {
+	if json.Unmarshal(q.raw, &body) != nil || body.Operations == nil || len(body.Operations) > maxUploadBatch {
 		return status(400)
 	}
 	results := []receipt{}

@@ -186,6 +186,8 @@ func (q *request) adminOverview() result {
 	st["nodeID"] = q.mirror.node.ID
 	if q.C.Mode == "mirror" {
 		st["upstream"] = q.C.Mirror.PrimaryURL
+		uploads := &q.mirror.uploadStats
+		st["uploads"] = M{"queued": len(q.mirror.uploads), "capacity": cap(q.mirror.uploads), "batches": uploads.batches.Load(), "events": uploads.events.Load(), "failed": uploads.failed.Load(), "rejected": uploads.rejected.Load(), "durationMs": uploads.durationMs.Load(), "lastSuccess": uploads.lastSuccess.Load()}
 		st["downloadSize"] = q.mirror.downloadSize.Load()
 		st["downloaded"] = q.mirror.downloaded.Load()
 		st["name"] = q.C.Mirror.Name

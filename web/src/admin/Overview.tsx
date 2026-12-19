@@ -12,6 +12,7 @@ type Status = {
   error: string | null; lastSuccess: string | null; cursor: string | null; highWater: string | null;
   commit: string; started: string; nodeID: string; name?: string; upstream?: string; epoch?: string;
   intervalMs: number; downloaded: number; downloadSize: number;
+  uploads?: { queued: number; capacity: number; batches: number; events: number; failed: number; rejected: number; durationMs: number; lastSuccess: number };
   lastViewTxMs?: number; lastWriteTxMs?: number;
   published?: string; nodes?: { online: number; enabled: number };
   snapshot?: { created: string | null; cursor: string | null }; backingUp?: boolean;
@@ -32,6 +33,7 @@ function Metric({ label, children, note }: { label: string; children: ReactNode;
 }
 
 function MirrorProgress({ data }: { data: Status }) {
+  const uploads = data.uploads;
   const cursor = data.cursor, high = data.highWater;
   const measured = cursor != null && high != null && /^\d+$/.test(cursor) && /^\d+$/.test(high) && BigInt(high) >= BigInt(cursor);
   const lag = measured ? BigInt(high!) - BigInt(cursor!) : null;
@@ -61,6 +63,13 @@ function MirrorProgress({ data }: { data: Status }) {
           <dt>上游地址</dt><dd>{data.upstream}</dd>
           <dt>最近同步成功</dt><dd>{when(data.lastSuccess)}</dd>
           <dt>同步周期</dt><dd>{data.intervalMs / 1000} 秒</dd>
+          {uploads && <>
+            <dt>跳过上报队列</dt><dd>{uploads.queued} / {uploads.capacity} 条</dd>
+            <dt>平均批次大小</dt><dd>{uploads.batches ? `${(uploads.events / uploads.batches).toFixed(1)} 条` : "—"}</dd>
+            <dt>最近上报耗时</dt><dd>{uploads.batches ? `${uploads.durationMs} ms` : "—"}</dd>
+            <dt>失败批次 / 队满拒绝</dt><dd>{uploads.failed} 批 / {uploads.rejected} 条</dd>
+            <dt>最近上报成功</dt><dd>{uploads.lastSuccess ? when(new Date(uploads.lastSuccess).toISOString()) : "—"}</dd>
+          </>}
           <dt>复制代次</dt><dd className="font-mono">{data.epoch || "—"}</dd>
         </dl>
       </CardContent>

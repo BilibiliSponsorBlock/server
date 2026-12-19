@@ -70,6 +70,9 @@ Watchtower 需要访问 `/var/run/docker.sock`，项目范围和标签只限制�
 | `mirror_cleanupManagedBackups` | `false`，开启后仅回收当前节点登记且内容未变的过期快照 |
 | `mirror_backupDays` / `mirror_logDays` | `7` / `7`；分别控制本地镜像快照和增量日志保留天数 |
 | `mirror_receiptDays` | `31`；主站操作与观看回执的保留天数，至少 31 天 |
+| `mirror_uploadBatchSize` | 跳过统计每批默认 50 条，允许 1 到 50 条，仍受请求字节上限限制 |
+| `mirror_uploadQueueCapacity` | 等待队列默认 1024 条，允许 1 到 65536 条，队满返回 503 |
+| `mirror_uploadFlushIntervalMs` | 每批从第一条起最多等待 50 毫秒，允许 1 到 10000 毫秒，独立于主站写库间隔 |
 | `mirror_requestMaxBytes` | `1048576`；同步请求大小上限 |
 | `mirror_stateDirectory` | 节点签名私钥和恢复中间文件；必须持久化 |
 | `mirror_backupDirectory` | 主站内部备份与可下载业务快照；必须持久化 |

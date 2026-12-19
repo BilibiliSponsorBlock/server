@@ -114,7 +114,12 @@ func verify(pub string, msg, sig []byte) bool {
 	return e == nil && ok && ed25519.Verify(p, msg, sig)
 }
 
+type uploadStats struct {
+	batches, events, failed, rejected, durationMs, lastSuccess atomic.Int64
+}
+
 type mirrorService struct {
+	uploadStats                                  uploadStats
 	s                                            *Server
 	node                                         nodeIdentity
 	keys                                         map[string][]string
@@ -163,7 +168,9 @@ func (m *mirrorService) init() error {
 	m.phase = "disabled"
 	m.syncNow = make(chan struct{}, 1)
 	m.publishNow = make(chan struct{}, 1)
-	m.uploads = make(chan forwarded, 1024)
+	if c.Mode == "mirror" {
+		m.uploads = make(chan forwarded, c.Mirror.UploadQueueCapacity)
+	}
 	m.client = &http.Client{Transport: &http.Transport{DialContext: publicDial, MaxIdleConnsPerHost: 4, MaxConnsPerHost: 12, IdleConnTimeout: time.Minute, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 30 * time.Second}, CheckRedirect: m.s.client.CheckRedirect}
 	if c.Mode != "mirror" && c.Mode != "production" {
 		return nil
