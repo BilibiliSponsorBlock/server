@@ -253,3 +253,20 @@ func TestExternalAdapters(t *testing.T) {
 	fetch(t, s, "POST", "/api/votePort", params, 200)
 	fetch(t, s, "GET", "/api/portVideo?videoID="+video, nil, 404)
 }
+
+func TestBatchSegmentVisibility(t *testing.T) {
+	s := fixture(t)
+	id := "BV1234567890"
+	ip := hash("127.0.0.1"+s.C.GlobalSalt, 5000)
+	for i := range 3 {
+		key := seed(t, s, id+text(i))
+		exec(s.ctx, s.db, `UPDATE public."sponsorTimes" SET "videoID"=$1,"hashedVideoID"=$2,"shadowHidden"=1,"timeSubmitted"=$3,"startTime"=$4,"endTime"=$5 WHERE "UUID"=$6`, id, sha(id), 100+i, 10*i, 10*i+5, key)
+		if i < 2 {
+			exec(s.ctx, s.db, `INSERT INTO private."sponsorTimes" ("videoID",cid,"hashedIP","timeSubmitted",service) VALUES($1,$2,$3,$4,'YouTube')`, id, []string{"1", ""}[i], ip, 100+i)
+		}
+	}
+	r := call(s, "GET", "/api/skipSegments?videoID="+id, nil)
+	if r.Code != 200 || r.Header().Get("Cache-Control") != "no-store" || len(parsed[[]M](t, r.Body.String())) != 2 {
+		t.Fatal(r)
+	}
+}

@@ -194,9 +194,9 @@ func (q *request) readSegments() result {
 	type group struct{ id, cid string }
 	buckets := map[group][]M{}
 	order := []group{}
-	private := false
 	owners := map[string]bool{}
-	ip := ""
+	var idsHidden, videos, cids, times pq.StringArray
+	filtered := candidates[:0]
 	for _, s := range candidates {
 		if !strings.HasPrefix(str(s, "hashedVideoID"), p) || !q.C.supports(str(s, "category"), str(s, "actionType")) {
 			continue
@@ -210,14 +210,29 @@ func (q *request) readSegments() result {
 			if q.C.Mode == "mirror" {
 				continue
 			}
-			private = true
-			if ip == "" {
-				ip = q.identity(q.ctx, q.ip+q.C.GlobalSalt)
-			}
-			if one(q.ctx, q.privateExecutor(), `SELECT 1 FROM private."sponsorTimes" WHERE "videoID"=$1 AND (cid=$2 OR cid IS NULL OR cid='') AND "timeSubmitted"=$3 AND service='YouTube' AND "hashedIP"=$4 LIMIT 1`, g.id, g.cid, s["timeSubmitted"], ip) == nil {
-				continue
-			}
+			idsHidden = append(idsHidden, str(s, "UUID"))
+			videos = append(videos, g.id)
+			cids = append(cids, g.cid)
+			times = append(times, text(s["timeSubmitted"]))
 		}
+		filtered = append(filtered, s)
+	}
+	visible := map[string]bool{}
+	if len(idsHidden) > 0 {
+		ip := q.identity(q.ctx, q.ip+q.C.GlobalSalt)
+		for _, row := range rows(q.ctx, q.privateExecutor(), `SELECT candidate.uuid FROM
+    unnest($1::text[], $2::text[], $3::text[], $4::numeric[]) AS candidate(uuid,video,cid,submitted)
+    WHERE EXISTS (SELECT FROM private."sponsorTimes" p WHERE p."videoID"=candidate.video
+      AND (p.cid=candidate.cid OR p.cid IS NULL OR p.cid='') AND p."timeSubmitted"=candidate.submitted
+      AND p.service='YouTube' AND p."hashedIP"=$5)`, idsHidden, videos, cids, times, ip) {
+			visible[str(row, "uuid")] = true
+		}
+	}
+	for _, s := range filtered {
+		if num(s["shadowHidden"]) != 0 && !visible[str(s, "UUID")] {
+			continue
+		}
+		g := group{str(s, "videoID"), str(s, "cid")}
 		if buckets[g] == nil {
 			order = append(order, g)
 		}
@@ -251,7 +266,7 @@ func (q *request) readSegments() result {
 			out = append(out, M{"videoID": video, "segments": byID[video]})
 		}
 	}
-	if private {
+	if len(idsHidden) > 0 {
 		q.cacheFor(0)
 		return ok(out)
 	}
