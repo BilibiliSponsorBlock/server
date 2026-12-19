@@ -78,6 +78,11 @@ func (c *cache) del(keys ...string) {
 	}
 }
 func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load func() []byte) []byte {
+	return s.cachedResult(ctx, key, ttl, func() ([]byte, bool) { return load(), true })
+}
+
+// Share a degraded result with current waiters without storing it for future requests.
+func (s *Server) cachedResult(ctx context.Context, key string, ttl time.Duration, load func() ([]byte, bool)) []byte {
 	b, gen := s.cache.get(key)
 	if b != nil {
 		return b
@@ -104,10 +109,11 @@ func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load
 		// Let singleflight share database errors without wrapping them as
 		// panics and allocating a stack trace for every waiting request.
 		var b []byte
-		if err := guard(func() error { b = load(); return nil }); err != nil {
+		var store bool
+		if err := guard(func() error { b, store = load(); return nil }); err != nil {
 			return nil, err
 		}
-		if b != nil {
+		if b != nil && store {
 			s.cache.set(key, b, ttl, gen)
 			if s.redis != nil {
 				_, current := s.cache.get(key)

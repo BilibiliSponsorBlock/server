@@ -206,3 +206,30 @@ func TestSubmissionRefreshesChangedVideo(t *testing.T) {
 	check(3)
 	fetch(t, s, "POST", "/api/skipSegments", M{"videoID": "video", "userID": "user", "cid": cid, "videoDuration": 91.5, "segments": []M{{"category": "sponsor", "segment": []int{0, 73}}}}, 403)
 }
+
+func TestVideoFallbackIsTransient(t *testing.T) {
+	s := fixture(t)
+	q := request{Server: s, ctx: s.ctx, d: s.db}
+	calls := 0
+	s.C.BilibiliFallbackAPIURL = ""
+	s.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		pages := []M{{"cid": 1, "duration": 90}}
+		if r.URL.Path == "/x/player/pagelist" {
+			return jsonReply(M{"data": pages}), nil
+		}
+		if calls == 1 {
+			return jsonReply(M{"code": 1}), nil
+		}
+		return jsonReply(M{"data": M{"owner": M{"mid": 321}, "pages": pages}}), nil
+	})
+	for _, owner := range []string{"", "321", "321"} {
+		v, err := q.details("fallback", false)
+		if err != nil || v.AuthorID != owner {
+			t.Fatal(v, err)
+		}
+	}
+	if calls != 3 {
+		t.Fatal(calls)
+	}
+}

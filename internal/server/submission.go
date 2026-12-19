@@ -106,7 +106,7 @@ func (q *request) videoDetails(id string, force bool, acceptCached func(videoDet
 		q.invalidate(key)
 	}
 	fresh := false
-	data := q.cached(q.ctx, key, 5*time.Minute, func() []byte {
+	data := q.cachedResult(q.ctx, key, 5*time.Minute, func() ([]byte, bool) {
 		fresh = true
 		for _, p := range []string{"/x/web-interface/view", "/x/player/pagelist"} {
 			for _, base := range []string{q.C.BilibiliAPIURL, q.C.BilibiliFallbackAPIURL} {
@@ -114,7 +114,7 @@ func (q *request) videoDetails(id string, force bool, acceptCached func(videoDet
 					continue
 				}
 				if q.waitVideo(q.ctx) != nil {
-					return nil
+					return nil, false
 				}
 				var r struct {
 					Code int
@@ -146,15 +146,15 @@ func (q *request) videoDetails(id string, force bool, acceptCached func(videoDet
 				for _, m := range a.Pages {
 					v.Pages = append(v.Pages, videoPage{fmt.Sprintf("%.0f", num(m["cid"])), int(num(m["page"])), str(m, "part"), num(m["duration"])})
 				}
-				return encode(v)
+				return encode(v), v.AuthorID != "" && v.AuthorID != "0"
 			}
 		}
-		return nil
+		return nil, false
 	})
 	if len(data) == 0 || json.Unmarshal(data, &v) != nil {
 		return v, errors.New("video unavailable")
 	}
-	if !fresh && !force && acceptCached != nil && !acceptCached(v) {
+	if !fresh && !force && (v.AuthorID == "" || acceptCached != nil && !acceptCached(v)) {
 		return q.details(id, true)
 	}
 	return v, nil
