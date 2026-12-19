@@ -120,6 +120,7 @@ type mirrorService struct {
 	keys                                         map[string][]string
 	ready, syncing, backingUp                    atomic.Bool
 	downloaded, downloadSize                     atomic.Int64
+	lastViewTxMs, lastWriteTxMs                  atomic.Int64
 	mu                                           sync.Mutex
 	backupJob                                    backupJob
 	phase, lastError, lastSuccess, cursor, water string

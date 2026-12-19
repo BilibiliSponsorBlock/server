@@ -360,3 +360,40 @@ func TestMirrorReceiptRollback(t *testing.T) {
 		t.Fatal("failed retry deduplication")
 	}
 }
+
+func TestMirrorConcurrentReceipts(t *testing.T) {
+	s := fixture(t)
+	node := uuid()
+	key := seed(t, s, "parallel-replay")
+	view := operation{uuid(), "viewedVideoSponsorTime", time.Now().UnixMilli(), M{}, M{"UUID": key}, "192.0.2.5", "test"}
+	raw := []json.RawMessage{encode(view)}
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	// An unrelated operation from the same node must not block this batch.
+	exec(s.ctx, tx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, node+":"+uuid())
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() {
+			if err := guard(func() error {
+				r := s.mirror.replay(s.ctx, node, raw, true)
+				if len(r) != 1 || r[0].Status != 200 {
+					t.Error(r)
+				}
+				return nil
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if num(one(s.ctx, s.db, `SELECT views FROM public."sponsorTimes" WHERE "UUID"=$1`, key)["views"]) != 1 {
+		t.Fatal("duplicate count")
+	}
+	view.Agent = "changed"
+	if s.mirror.replay(s.ctx, node, []json.RawMessage{encode(view)}, false)[0].Status != 409 {
+		t.Fatal("cross-table receipt conflict missed")
+	}
+}

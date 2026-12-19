@@ -12,6 +12,7 @@ type Status = {
   error: string | null; lastSuccess: string | null; cursor: string | null; highWater: string | null;
   commit: string; started: string; nodeID: string; name?: string; upstream?: string; epoch?: string;
   intervalMs: number; downloaded: number; downloadSize: number;
+  lastViewTxMs?: number; lastWriteTxMs?: number;
   published?: string; nodes?: { online: number; enabled: number };
   snapshot?: { created: string | null; cursor: string | null }; backingUp?: boolean;
 };
@@ -137,6 +138,10 @@ export function Overview({ mirror }: { mirror: boolean }) {
             <dt>站点</dt><dd>{mirror ? data.name : "主站"}</dd>
             <dt>版本提交</dt><dd className="font-mono">{data.commit}</dd>
             {data.nodeID && <><dt>节点 ID</dt><dd className="font-mono">{data.nodeID}</dd></>}
+            {!mirror && data.enabled && <>
+              <dt>镜像统计事务</dt><dd>最近一次 {data.lastViewTxMs ?? 0} ms</dd>
+              <dt>镜像写入事务</dt><dd>最近一次 {data.lastWriteTxMs ?? 0} ms</dd>
+            </>}
             <dt>启动时间</dt><dd>{when(data.started)}</dd>
           </dl>
         </CardContent>

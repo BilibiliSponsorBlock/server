@@ -179,16 +179,11 @@ func (m *mirrorService) upload(q *request, node string) result {
 	return ok(M{"results": results})
 }
 func (m *mirrorService) replay(ctx context.Context, node string, ops []json.RawMessage, views bool) []receipt {
-	tx, e := m.s.db.BeginTx(ctx, nil)
-	must(e)
-	defer tx.Rollback()
-	exec(ctx, tx, "SET LOCAL lock_timeout='2s';SET LOCAL statement_timeout='5s'")
-	exec(ctx, tx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, node)
 	results := []receipt{}
 	effects := []func(){}
 	reports := []report{}
 	now := time.Now().UnixMilli()
-	// Resolve all receipts under the node lock. Include freshly staged IDs in
+	// Decode before acquiring a database connection. Include freshly staged IDs in
 	// known so duplicate operations in one upload cannot be counted twice.
 	parsed := make([]operation, len(ops))
 	ids := []string{}
@@ -203,6 +198,17 @@ func (m *mirrorService) replay(ctx context.Context, node string, ops []json.RawM
 			ids = append(ids, parsed[i].ID)
 		}
 	}
+	started := time.Now()
+	tx, e := m.s.db.BeginTx(ctx, nil)
+	must(e)
+	defer tx.Rollback()
+	exec(ctx, tx, "SET LOCAL lock_timeout='2s';SET LOCAL statement_timeout='5s'")
+	// Both receipt tables share one operation ID namespace. Sort the actual
+	// lock keys so overlapping batches acquire locks in the same order.
+	exec(ctx, tx, `SELECT pg_advisory_xact_lock(lock_id) FROM (
+  SELECT DISTINCT hashtextextended($1::text || ':' || op::text,0) AS lock_id
+  FROM unnest($2::uuid[]) AS ids(op) ORDER BY lock_id
+ ) ordered`, node, pq.Array(ids))
 	known := map[string]M{}
 	for _, row := range rows(ctx, tx, `SELECT operation_id::text,digest,result FROM private.mirror_operation_receipts
         WHERE node_id=$1 AND operation_id=ANY($2::uuid[])
@@ -274,6 +280,11 @@ func (m *mirrorService) replay(ctx context.Context, node string, ops []json.RawM
             SELECT $1,* FROM unnest($2::uuid[],$3::text[],$4::text[])`, node, receiptIDs, digests, outcomes)
 	}
 	must(tx.Commit())
+	if views {
+		m.lastViewTxMs.Store(time.Since(started).Milliseconds())
+	} else {
+		m.lastWriteTxMs.Store(time.Since(started).Milliseconds())
+	}
 	m.s.invalidate(changed...)
 	for _, f := range effects {
 		f()

@@ -205,6 +205,8 @@ func (q *request) adminOverview() result {
 		st["published"] = text(state(q.ctx, q.d, "published"))
 		st["snapshot"] = q.one(`SELECT value->>'createdAt' AS created, value->>'cursor' AS cursor FROM private.mirror_state WHERE key='snapshot'`)
 		st["backingUp"] = q.mirror.backingUp.Load()
+		st["lastViewTxMs"] = q.mirror.lastViewTxMs.Load()
+		st["lastWriteTxMs"] = q.mirror.lastWriteTxMs.Load()
 	}
 	return ok(st)
 }
