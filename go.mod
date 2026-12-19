@@ -13,7 +13,7 @@ require (
 	github.com/titanous/json5 v1.0.0
 	github.com/yeka/zip v0.0.0-20231116150916-03d6312748a9
 	golang.org/x/crypto v0.44.0
-	golang.org/x/image v0.32.0
+	golang.org/x/image v0.49.0
 	golang.org/x/sync v0.20.0
 )
 
@@ -30,5 +30,5 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/stretchr/testify v1.11.1 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
-	golang.org/x/sys v0.39.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )
