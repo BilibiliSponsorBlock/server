@@ -85,12 +85,29 @@ func (v videoDetail) duration(cid string) float64 {
 	return 0
 }
 func (q *request) details(id string, force bool) (videoDetail, error) {
+	return q.videoDetails(id, force, nil)
+}
+
+func (q *request) submissionDetails(id, cid string, declared float64) (videoDetail, error) {
+	return q.videoDetails(id, cid == "", func(v videoDetail) bool {
+		for _, p := range v.Pages {
+			if p.CID == cid {
+				return declared == 0 || math.Abs(declared-p.Duration) < 2
+			}
+		}
+		return false
+	})
+}
+
+func (q *request) videoDetails(id string, force bool, acceptCached func(videoDetail) bool) (videoDetail, error) {
 	var v videoDetail
 	key := "go:detail:" + id
 	if force {
 		q.invalidate(key)
 	}
+	fresh := false
 	data := q.cached(q.ctx, key, 5*time.Minute, func() []byte {
+		fresh = true
 		for _, p := range []string{"/x/web-interface/view", "/x/player/pagelist"} {
 			for _, base := range []string{q.C.BilibiliAPIURL, q.C.BilibiliFallbackAPIURL} {
 				if base == "" {
@@ -136,6 +153,9 @@ func (q *request) details(id string, force bool) (videoDetail, error) {
 	})
 	if len(data) == 0 || json.Unmarshal(data, &v) != nil {
 		return v, errors.New("video unavailable")
+	}
+	if !fresh && !force && acceptCached != nil && !acceptCached(v) {
+		return q.details(id, true)
 	}
 	return v, nil
 }
@@ -262,7 +282,7 @@ func (q *request) submit() result {
 	if q.C.Mode != "test" && !bvRE.MatchString(id) {
 		return bad("No valid videoID. 无法提取BVID")
 	}
-	info, e := q.details(id, false)
+	info, e := q.submissionDetails(id, cid, declared)
 	if e != nil {
 		return bad("视频不存在")
 	}
@@ -361,7 +381,11 @@ func (q *request) submit() result {
 			for _, r := range q.all(`SELECT "startTime","endTime" FROM "sponsorTimes" WHERE "userID"=$1 AND "videoID"=$2 AND cid=$3 AND service='YouTube' AND votes > -1 AND category!='padding' AND hidden=0`, u, id, cid) {
 				ranges = append(ranges, [2]float64{num(r["startTime"]), num(r["endTime"])})
 			}
-			if duration > 0 && coverage(ranges) > duration*.8 {
+			coverageDuration := info.duration(cid)
+			if coverageDuration <= 0 {
+				coverageDuration = duration
+			}
+			if coverageDuration > 0 && coverage(ranges) > coverageDuration*.8 {
 				return result{403, "Submissions rejected: 您提交的片段总长度超过了视频的80%。 If this is an issue, contact a moderator."}
 			}
 		}

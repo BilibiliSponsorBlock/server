@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"reflect"
@@ -178,4 +179,30 @@ func TestSubmissionUserAgent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSubmissionRefreshesChangedVideo(t *testing.T) {
+	s := fixture(t)
+	q := request{Server: s, ctx: s.ctx, d: s.db}
+	calls := 0
+	cid := "1"
+	duration := 120
+	s.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return jsonReply(M{"data": M{"owner": M{"mid": 321}, "pages": []M{{"cid": cid, "duration": duration}}}}), nil
+	})
+	check := func(want int) {
+		t.Helper()
+		v, err := q.submissionDetails("video", cid, float64(duration))
+		if err != nil || v.duration(cid) != float64(duration) || calls != want {
+			t.Fatal(v, err, calls)
+		}
+	}
+	check(1)
+	check(1)
+	duration = 90
+	check(2)
+	cid = "2"
+	check(3)
+	fetch(t, s, "POST", "/api/skipSegments", M{"videoID": "video", "userID": "user", "cid": cid, "videoDuration": 91.5, "segments": []M{{"category": "sponsor", "segment": []int{0, 73}}}}, 403)
 }
