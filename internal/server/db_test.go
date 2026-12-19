@@ -42,7 +42,7 @@ func TestSchema(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		for k, want := range map[string]string{"public": "48", "private": "23"} {
+		for k, want := range map[string]string{"public": "49", "private": "23"} {
 			v := one(ctx, db, "select value from "+k+".config where key='version'")
 			if str(v, "value") != want {
 				t.Fatal(v)
@@ -80,7 +80,7 @@ func TestUpgradePublic47(t *testing.T) {
 	if state(ctx, s.db, "captureDisabled") != true || state(ctx, s.db, "replica") != nil || state(ctx, s.db, "snapshot") != nil {
 		t.Fatal("pre-upgrade replication state survived")
 	}
-	if one(ctx, s.db, `SELECT value FROM public.config WHERE key='version'`)["value"] != "48" {
+	if one(ctx, s.db, `SELECT value FROM public.config WHERE key='version'`)["value"] != "49" {
 		t.Fatal("public schema version was not updated")
 	}
 	q := request{Server: s, ctx: ctx, d: s.db}
@@ -137,13 +137,35 @@ func TestUpgradePrivate22(t *testing.T) {
 func TestUnsupportedSchema(t *testing.T) {
 	s := fixture(t)
 	for _, tc := range []struct{ public, private, invalid string }{
-		{"46", "23", "public"}, {"47", "21", "private"}, {"49", "23", "public"}, {"47", "24", "private"},
+		{"46", "23", "public"}, {"47", "21", "private"}, {"50", "23", "public"}, {"47", "24", "private"},
 	} {
 		exec(s.ctx, s.db, `UPDATE public.config SET value=$1 WHERE key='version'`, tc.public)
 		exec(s.ctx, s.db, `UPDATE private.config SET value=$1 WHERE key='version'`, tc.private)
 		err := migrate(s.ctx, s.db, s.C)
 		if err == nil || !strings.Contains(err.Error(), "unsupported "+tc.invalid+" schema") {
 			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestUpgradePublic48(t *testing.T) {
+	s := fixture(t)
+	exec(s.ctx, s.db, `UPDATE public.config SET value='48' WHERE key='version';
+ ALTER TABLE public."archivedSponsorTimes" ADD UNIQUE ("UUID");
+ ALTER TABLE public.config ADD UNIQUE (key);
+ ALTER TABLE public."userNames" ADD UNIQUE ("userID");
+ ALTER TABLE public."sponsorTimes" ADD CONSTRAINT "sqlb_temp_table_19_UUID_key" UNIQUE ("UUID");
+ CREATE INDEX "sponsorTimes_UUID" ON public."sponsorTimes" ("UUID");
+ CREATE INDEX "userFeatures_userID" ON public."userFeatures" ("userID",feature);`)
+	for range 2 {
+		if err := migrate(s.ctx, s.db, s.C); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []string{"archivedSponsorTimes", "config", "userNames", "sponsorTimes", "vipUsers", "shadowBannedUsers", "userFeatures"} {
+		r := one(s.ctx, s.db, `SELECT count(*) AS n FROM pg_index i JOIN pg_index pk ON pk.indrelid=i.indrelid AND pk.indisprimary WHERE i.indrelid=to_regclass(format('public.%I',$1::text)) AND pk.indkey=i.indkey`, table)
+		if num(r["n"]) != 1 {
+			t.Fatalf("%s primary index copies: %v", table, r)
 		}
 	}
 }

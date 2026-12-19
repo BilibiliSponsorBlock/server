@@ -1,9 +1,9 @@
--- public schema, version 48. New databases only.
+-- public schema, version 49. New databases only.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 
--- Keep existing constraint names and unique indexes consistent with upgraded databases.
+-- Primary keys provide the unique indexes for these tables.
 CREATE TABLE public."archivedSponsorTimes" (
     "videoID" text NOT NULL,
     "startTime" real NOT NULL,
@@ -31,7 +31,6 @@ CREATE TABLE public."archivedSponsorTimes" (
     "portUUID" text,
     PRIMARY KEY ("UUID")
 );
-ALTER TABLE public."archivedSponsorTimes" ADD UNIQUE ("UUID");
 
 CREATE TABLE public."categoryVotes" (
     "UUID" text NOT NULL,
@@ -59,7 +58,6 @@ CREATE TABLE public.config (
     value text NOT NULL,
     PRIMARY KEY (key)
 );
-ALTER TABLE public.config ADD UNIQUE (key);
 
 CREATE TABLE public."extensionUpdates" (
     channel text NOT NULL,
@@ -137,7 +135,6 @@ CREATE TABLE public."sponsorTimes" (
     cid text DEFAULT '' NOT NULL,
     PRIMARY KEY ("UUID")
 );
-ALTER TABLE public."sponsorTimes" ADD CONSTRAINT "sqlb_temp_table_19_UUID_key" UNIQUE ("UUID");
 
 CREATE TABLE public."unlistedVideos" (
     "videoID" text NOT NULL,
@@ -164,7 +161,6 @@ CREATE TABLE public."userNames" (
     locked numeric DEFAULT '0' CONSTRAINT sqlb_temp_table_13_locked_not_null NOT NULL,
     PRIMARY KEY ("userID")
 );
-ALTER TABLE public."userNames" ADD UNIQUE ("userID");
 
 CREATE TABLE public."videoInfo" (
     "videoID" text CONSTRAINT "sqlb_temp_table_43_videoID_not_null" NOT NULL,
@@ -194,4 +190,4 @@ CREATE TABLE public.warnings (
 
 CREATE INDEX "cidMigrationLog_video_pair" ON public."cidMigrationLog" USING btree ("videoID", "oldCid", "newCid", "migratedAt");
 
-INSERT INTO public.config (key, value) VALUES ('version', '48');
+INSERT INTO public.config (key, value) VALUES ('version', '49');

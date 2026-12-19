@@ -10,11 +10,6 @@ CREATE INDEX IF NOT EXISTS "sponsorTime_userID"
     ("userID" COLLATE pg_catalog."default" ASC NULLS LAST)
     TABLESPACE pg_default;
 
-CREATE INDEX IF NOT EXISTS "sponsorTimes_UUID"
-    ON public."sponsorTimes" USING btree
-    ("UUID" COLLATE pg_catalog."default" ASC NULLS LAST)
-    TABLESPACE pg_default;
-
 CREATE INDEX IF NOT EXISTS "sponsorTimes_hashedVideoID"
     ON public."sponsorTimes" USING btree
     (service COLLATE pg_catalog."default" ASC NULLS LAST, "hashedVideoID" text_pattern_ops ASC NULLS LAST, "startTime" ASC NULLS LAST)
@@ -37,20 +32,6 @@ CREATE INDEX IF NOT EXISTS "sponsorTimes_description_gin"
 
 CREATE INDEX IF NOT EXISTS "sponsorTimes_portUUID"
     ON "sponsorTimes" USING btree ("portUUID" ASC);
-
--- userNames
-
-CREATE INDEX IF NOT EXISTS "userNames_userID"
-    ON public."userNames" USING btree
-    ("userID" COLLATE pg_catalog."default" ASC NULLS LAST)
-    TABLESPACE pg_default;
-
--- vipUsers
-
-CREATE INDEX IF NOT EXISTS "vipUsers_index"
-    ON public."vipUsers" USING btree
-    ("userID" COLLATE pg_catalog."default" ASC NULLS LAST)
-    TABLESPACE pg_default;
 
 -- warnings
 
@@ -78,13 +59,6 @@ CREATE INDEX IF NOT EXISTS "categoryVotes_UUID_public"
     ("UUID" COLLATE pg_catalog."default" ASC NULLS LAST, category COLLATE pg_catalog."default" ASC NULLS LAST)
     TABLESPACE pg_default;
 
--- shadowBannedUsers
-
-CREATE INDEX IF NOT EXISTS "shadowBannedUsers_index"
-    ON public."shadowBannedUsers" USING btree
-    ("userID" COLLATE pg_catalog."default" ASC NULLS LAST)
-    TABLESPACE pg_default;
-
 -- videoInfo
 CREATE INDEX IF NOT EXISTS "videoInfo_videoID"
     ON public."videoInfo" USING btree
@@ -94,13 +68,6 @@ CREATE INDEX IF NOT EXISTS "videoInfo_videoID"
 CREATE INDEX IF NOT EXISTS "videoInfo_channelID"
     ON public."videoInfo" USING btree
     ("channelID" COLLATE pg_catalog."default" ASC NULLS LAST)
-    TABLESPACE pg_default;
-
---- userFeatures
-
-CREATE INDEX IF NOT EXISTS "userFeatures_userID"
-    ON public."userFeatures" USING btree
-    ("userID" COLLATE pg_catalog."default" ASC NULLS LAST, "feature" ASC NULLS LAST)
     TABLESPACE pg_default;
 
 -- portVideo

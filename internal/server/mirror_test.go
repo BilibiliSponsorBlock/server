@@ -203,7 +203,7 @@ func TestMirrorTLS(t *testing.T) {
 	exec(ctx, primary.db, `UPDATE public."videoInfo" SET "partTitle"='incremental' WHERE "videoID"='bv'`)
 	// Older manifests must never be relabeled or served by direct download.
 	snap := parsed[manifest](t, string(encode(state(ctx, primary.db, "snapshot"))))
-	for _, v := range []schemaVersions{{"47", "23"}, {"48", "22"}} {
+	for _, v := range []schemaVersions{{"47", "23"}, {"48", "23"}, {"49", "22"}} {
 		stale := snap
 		stale.Versions = v
 		store(ctx, primary.db, "snapshot", stale)

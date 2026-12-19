@@ -58,7 +58,7 @@ openssl rand -hex 32
 
 主站使用[主站配置示例](../config/config.json5.example)，镜像节点使用[镜像配置示例](../config/mirror.json5.example)。不要向镜像分发主站的 `globalSalt` 或 `adminUserID`。没有镜像节点时保留 `mirror.enabled=false`，避免首次启动导出全量备份及逐表校验。需要提供镜像同步时设置 `mirror.enabled=true`；若希望等到计划时间才生成初始快照，显式设置 `mirror.backupOnStartup=false`。使用生产 Compose 时对应环境变量是 `MIRROR_ENABLED` 和 `MIRROR_BACKUP_ON_STARTUP`，非空环境覆盖优先于配置文件。配置使用 JSON5，示例中的注释和尾逗号可直接保留，也兼容普通 JSON。主站 Compose 默认仅注入环境变量。已有文件部署需使用[附加 Compose 配置](../README.MD#可选配置文件挂载)，它将 `BSB_CONFIG_PATH` 指向的宿主机文件（默认 `./config.json5`）只读挂载为 `/usr/src/app/config.json5`。
 
-空库首次启动直接初始化 `public 48` 和 `private 23`。已有单库升级前先备份，核对两个 schema 的版本。`47/22` 和 `48/22` 可以直接升级。应用在同一事务中执行所需迁移：`public 47 → 48` 将 `videoInfo` 的分 P 标题列改名为 `partTitle`，保留已有值；`private 22 → 23` 为两张回执表建立时间索引，**删除旧 `private.mirror_outbox` 表及全部记录**。升级前先处理需要保留的旧队列请求。更早的数据库需先用包含原迁移链的版本升到 `47/22`。旧双库部署需先用原版本完成合库和校验。本版本不提供拆库和合库工具。初始化完成后可设置 `createDatabaseIfNotExist=false`。
+`48/23` 可直接升级至 `49/23`，移除重复索引，保留主键。空库首次启动直接初始化 `public 49` 和 `private 23`。已有单库升级前先备份，核对两个 schema 的版本。`47/22` 和 `48/22` 可以直接升级。应用在同一事务中执行所需迁移：`public 47 → 48` 将 `videoInfo` 的分 P 标题列改名为 `partTitle`，保留已有值；`private 22 → 23` 为两张回执表建立时间索引，**删除旧 `private.mirror_outbox` 表及全部记录**。升级前先处理需要保留的旧队列请求。更早的数据库需先用包含原迁移链的版本升到 `47/22`。旧双库部署需先用原版本完成合库和校验。本版本不提供拆库和合库工具。初始化完成后可设置 `createDatabaseIfNotExist=false`。
 
 启用 [Web 管理端](Admin.md) 时，将 `/admin` 和整个 `/admin/` 路径原样转发至 Go 服务，保留 `Host`，由可信代理覆盖 `X-Forwarded-Proto` 与 `X-Forwarded-For`。外部访问使用 HTTPS。勿缓存管理响应或记录请求正文和 Cookie。
 
@@ -66,7 +66,7 @@ openssl rand -hex 32
 
 本版本新增 `mode=mirror`，使用业务快照和 HTTP 增量同步。旧 `community-mirror` 角色仍不支持；旧节点必须按[镜像部署和接管说明](Mirror.md)初始化，不能复用已经删除的旧协议。镜像使用本机数据库，切主沿用原库。
 
-从 `public 47` 升级到 `48` 会重建复制代次；仅升级 `private 22` 到 `23` 不重置游标，但旧快照的结构版本不再匹配。请先升级主站并确认已生成 `48/23` 快照，再升级镜像。镜像使用 Compose 自带的 PostgreSQL 时，先核对[数据库卷布局](Mirror.md#数据库卷升级)。
+从 `public 47` 升级到 `48` 会重建复制代次；仅升级 `private 22` 到 `23` 不重置游标，但旧快照的结构版本不再匹配。请先升级主站并确认已生成 `49/23` 快照，再升级镜像。镜像使用 Compose 自带的 PostgreSQL 时，先核对[数据库卷布局](Mirror.md#数据库卷升级)。
 
 私有库基线包含 `private.mirror` 及同步元数据表。启用镜像功能的主站按配置统一生成 PostgreSQL 一致性备份与镜像数据，默认计划为每日 06:00（Asia/Shanghai）；两者共用一次 `pg_dump`，旧 CSV/ZIP 导出已移除。镜像同步必须使用邀请 token，主站管理员通过 `/admin/nodes` 签发和撤销授权。生产 Compose 持久化节点状态及备份卷，应用镜像按下文 CI 产物流程发布。
 

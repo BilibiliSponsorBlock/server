@@ -15,7 +15,7 @@
 
 | index | field |
 | -- | :--: |
-| vipUsers_index | userID |
+| vipUsers_pkey | userID |
 
 ### sponsorTimes
 
@@ -46,7 +46,7 @@
 | -- | :--: |
 | sponsorTime_timeSubmitted | timeSubmitted |
 | sponsorTime_userID | userID |
-| sponsorTimes_UUID | UUID |
+| sponsorTimes_pkey | UUID |
 | sponsorTimes_hashedVideoID | hashedVideoID, category |
 | sponsorTimes_videoID | videoID, service, category, timeSubmitted |
 
@@ -60,7 +60,7 @@
 
 | index | field |
 | -- | :--: |
-| userNames_userID | userID |
+| userNames_pkey | userID |
 
 ### categoryVotes
 
@@ -113,11 +113,11 @@
 
 | index | field |
 | -- | :--: |
-| shadowBannedUsers_index | userID |
+| shadowBannedUsers_pkey | userID |
 
 ### videoInfo
 
-新库直接创建 `public 48` 和 `private 23`。已有 `public 47` 数据库通过[第 48 号迁移](../databases/_upgrade_sponsorTimes_48.sql)原地重命名分 P 标题列，保留原值。
+[第 49 号迁移](../databases/_upgrade_sponsorTimes_49.sql)移除重复索引，保留主键和唯一性。新库直接创建 `public 49` 和 `private 23`。已有 `public 47` 数据库通过[第 48 号迁移](../databases/_upgrade_sponsorTimes_48.sql)原地重命名分 P 标题列，保留原值。
 
 | Name | Type | |
 | -- | :--: | -- |

@@ -258,7 +258,7 @@ func TestSnapshots(t *testing.T) {
 	if err := source.mirror.backup(ctx); err == nil || !strings.Contains(err.Error(), "current schema") {
 		t.Fatalf("snapshot before schema upgrade: %v", err)
 	}
-	exec(ctx, source.db, `UPDATE public.config SET value='48' WHERE key='version'`)
+	exec(ctx, source.db, `UPDATE public.config SET value='49' WHERE key='version'`)
 	key := seed(t, source, "snapshot")
 	exec(ctx, source.db, `INSERT INTO "userNames" VALUES('test',$1,0)`, "测试\n\\\t")
 	if e := source.mirror.backup(ctx); e != nil {

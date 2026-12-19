@@ -67,7 +67,7 @@ func connect(ctx context.Context, c Config) (*sql.DB, error) {
 var integers = regexp.MustCompile(`(?i)integer`)
 
 const (
-	publicVersion  = 48
+	publicVersion  = 49
 	privateVersion = 23
 )
 
