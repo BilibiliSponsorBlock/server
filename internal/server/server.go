@@ -319,8 +319,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "script-src 'none'; object-src 'none'")
 	name, tail, _ := strings.Cut(strings.Trim(r.URL.Path[5:], "/"), "/")
 	name = strings.ToLower(name)
+	if name == "videolabels" && strings.EqualFold(tail, "batch") {
+		name, tail = "videolabels/batch", ""
+	}
 	s.traffic.record(start.UnixMilli(), r.Method, name)
-	if name == "mirror" || name == "update" || isPanel(name) {
+	if name == "mirror" || name == "update" || name == "videolabels/batch" || isPanel(name) {
 		h.Set("Cache-Control", "no-store")
 	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
@@ -416,6 +419,14 @@ func isPanel(name string) bool {
 	return slices.Contains([]string{"overview", "leaderboard", "contributionstats", "communitystats"}, name)
 }
 func (q *request) dispatch() result {
+	// This POST is a local read on both primary and mirror nodes.
+	if q.name == "videolabels/batch" {
+		if q.r.Method != http.MethodPost {
+			q.w.Header().Set("Allow", "POST, OPTIONS")
+			return status(405)
+		}
+		return q.batchLabels()
+	}
 	method := q.r.Method
 	if method == "HEAD" {
 		method = "GET"

@@ -43,6 +43,10 @@ func (t *nodeTraffic) record(now int64, method, name string) {
 		if method == http.MethodGet {
 			c.labels++
 		}
+	case "videolabels/batch":
+		if method == http.MethodPost {
+			c.labels++
+		}
 	case "viewedvideosponsortime":
 		if method == http.MethodGet || method == http.MethodPost {
 			c.views++

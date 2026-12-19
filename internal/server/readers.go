@@ -112,22 +112,30 @@ func decompressCache(data []byte) ([]byte, error) {
 func (s *Server) compressed(key string) bool {
 	return s.C.Redis.UseCompression && !strings.HasPrefix(key, "sha.hash.")
 }
+func (s *Server) useRedisReplica() bool {
+	return s.redisRead != nil && s.redisRetryAt.Load() <= time.Now().UnixMilli() && useReplica(s.C.RedisRead.Weight)
+}
+
+func (s *Server) redisReadContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ms := s.C.Redis.GetTimeout; ms > 0 {
+		return context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
+	}
+	return ctx, func() {}
+}
+
 func (s *Server) cacheRead(ctx context.Context, key string) ([]byte, error) {
 	compressed := s.compressed(key)
 	if compressed {
 		key += compressedSuffix
 	}
 	get := func(client *redis.Client) ([]byte, error) {
-		if ms := s.C.Redis.GetTimeout; ms > 0 {
-			limited, cancel := context.WithTimeout(ctx, time.Duration(ms)*time.Millisecond)
-			defer cancel()
-			return client.Get(limited, key).Bytes()
-		}
-		return client.Get(ctx, key).Bytes()
+		limited, cancel := s.redisReadContext(ctx)
+		defer cancel()
+		return client.Get(limited, key).Bytes()
 	}
 	var data []byte
 	var err error
-	if s.redisRead != nil && s.redisRetryAt.Load() <= time.Now().UnixMilli() && useReplica(s.C.RedisRead.Weight) {
+	if s.useRedisReplica() {
 		data, err = get(s.redisRead)
 		if err != nil && err != redis.Nil && ctx.Err() == nil {
 			s.redisRetryAt.Store(time.Now().Add(30 * time.Second).UnixMilli())
@@ -141,6 +149,57 @@ func (s *Server) cacheRead(ctx context.Context, key string) ([]byte, error) {
 	}
 	return data, err
 }
+
+// Keep replica hits and ask the primary only about missing or corrupt entries.
+func (s *Server) cacheReadMany(ctx context.Context, keys []string) map[string][]byte {
+	hits := make(map[string][]byte, len(keys))
+	read := func(client *redis.Client) {
+		logical := make([]string, 0, len(keys))
+		physical := make([]string, 0, len(keys))
+		for _, key := range keys {
+			if hits[key] != nil {
+				continue
+			}
+			logical = append(logical, key)
+			if s.compressed(key) {
+				key += compressedSuffix
+			}
+			physical = append(physical, key)
+		}
+		if len(physical) == 0 {
+			return
+		}
+		limited, cancel := s.redisReadContext(ctx)
+		values, err := client.MGet(limited, physical...).Result()
+		cancel()
+		if err != nil {
+			if client == s.redisRead && ctx.Err() == nil {
+				s.redisRetryAt.Store(time.Now().Add(30 * time.Second).UnixMilli())
+			}
+			return
+		}
+		for i, v := range values {
+			value, ok := v.(string)
+			if !ok {
+				continue
+			}
+			key, data := logical[i], []byte(value)
+			if s.compressed(key) {
+				data, err = decompressCache(data)
+				if err != nil {
+					continue
+				}
+			}
+			hits[key] = data
+		}
+	}
+	if s.useRedisReplica() {
+		read(s.redisRead)
+	}
+	read(s.redis)
+	return hits
+}
+
 func fillKey(key string) string { return "go:fill:" + key }
 
 var finishFill = redis.NewScript(`
@@ -157,7 +216,11 @@ func (s *Server) cacheWrite(ctx context.Context, key string, data []byte, ttl ti
 		s.redis.Set(ctx, key, data, ttl)
 		return
 	}
-	if token == "" {
+	s.cacheFill(ctx, nil, key, data, ttl, token)
+}
+
+func (s *Server) cacheFill(ctx context.Context, pipe redis.Pipeliner, key string, data []byte, ttl time.Duration, token string) {
+	if token == "" || ttl <= 0 {
 		return
 	}
 	reservation := fillKey(key)
@@ -169,5 +232,12 @@ func (s *Server) cacheWrite(ctx context.Context, key string, data []byte, ttl ti
 		key += compressedSuffix
 		data = encoded
 	}
-	finishFill.Run(ctx, s.redis, []string{reservation, key}, token, max(1, ttl.Milliseconds()), data)
+	keys := []string{reservation, key}
+	ms := max(1, ttl.Milliseconds())
+	if pipe != nil {
+		// A pipeline cannot retry NOSCRIPT until after Exec, so send EVAL directly.
+		finishFill.Eval(ctx, pipe, keys, token, ms, data)
+		return
+	}
+	finishFill.Run(ctx, s.redis, keys, token, ms, data)
 }

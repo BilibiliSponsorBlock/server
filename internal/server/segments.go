@@ -394,53 +394,70 @@ func (q *request) segmentTTL(prefix string) time.Duration {
 	}
 	return 5 * time.Minute
 }
+
+// Select one public full-video label per part for all three query forms.
+func (q *request) labelRows(where string, arg any) []M {
+	rows := q.segmentRows(`SELECT "videoID",cid,category,"UUID",locked,votes,"videoDuration" FROM public."sponsorTimes" WHERE service='YouTube' AND "actionType"='full' AND hidden=0 AND "shadowHidden"=0 AND votes > -2 AND `+where+` ORDER BY "startTime", "UUID"`, arg)
+	type part struct{ id, cid string }
+	index := map[part]int{}
+	best := []M{}
+	for _, row := range rows {
+		cat := str(row, "category")
+		if !q.C.supports(cat, "full") {
+			continue
+		}
+		key := part{str(row, "videoID"), str(row, "cid")}
+		i, found := index[key]
+		if !found {
+			index[key] = len(best)
+			best = append(best, row)
+			continue
+		}
+		old := best[i]
+		if num(row["locked"]) > num(old["locked"]) || num(row["locked"]) == num(old["locked"]) && q.C.Categories[cat].FullVideoPriority < q.C.Categories[str(old, "category")].FullVideoPriority {
+			best[i] = row
+		}
+	}
+	return best
+}
+
+func (q *request) labelsByID(ids []string) map[string][]M {
+	out := make(map[string][]M, len(ids))
+	for _, id := range ids {
+		out[id] = []M{}
+	}
+	for _, row := range q.labelRows(`"videoID"=ANY($1::text[])`, pq.Array(ids)) {
+		id := str(row, "videoID")
+		out[id] = append(out[id], pick(row, "cid category UUID locked votes videoDuration"))
+	}
+	return out
+}
+
 func (q *request) labels(id, p string) result {
-	where, arg, scope := `"videoID"=$1`, id, "id:"+id
-	if p != "" {
-		where = `"hashedVideoID" LIKE $1`
-		arg = p + "%"
-		scope = "prefix:" + p
+	if p == "" {
+		return q.etag(q.cached(q.ctx, q.labelKey(id), q.segmentTTL(""), func() []byte {
+			return encode(q.labelsByID([]string{id})[id])
+		}))
 	}
 	load := func() []byte {
-		a := q.segmentRows(`SELECT "videoID",cid,category,"UUID",locked,votes,"videoDuration" FROM public."sponsorTimes" WHERE service='YouTube' AND "actionType"='full' AND hidden=0 AND "shadowHidden"=0 AND votes > -2 AND `+where+` ORDER BY "startTime"`, arg)
-		type pair struct{ id, cid string }
-		order := []pair{}
-		best := map[pair]M{}
-		for _, s := range a {
-			cat := str(s, "category")
-			if !q.C.supports(cat, "full") {
-				continue
-			}
-			key := pair{str(s, "videoID"), str(s, "cid")}
-			old := best[key]
-			if old == nil {
-				order = append(order, key)
-			}
-			if old == nil || num(s["locked"]) > num(old["locked"]) || num(s["locked"]) == num(old["locked"]) && q.C.Categories[cat].FullVideoPriority < q.C.Categories[str(old, "category")].FullVideoPriority {
-				best[key] = s
-			}
-		}
 		out := []M{}
 		idx := map[string]int{}
-		for _, g := range order {
-			if p == "" {
-				out = append(out, pick(best[g], "cid category UUID locked votes videoDuration"))
-				continue
-			}
-			i, ok := idx[g.id]
+		for _, row := range q.labelRows(`"hashedVideoID" LIKE $1`, p+"%") {
+			video := str(row, "videoID")
+			i, ok := idx[video]
 			if !ok {
 				i = len(out)
-				idx[g.id] = i
-				out = append(out, M{"videoID": g.id, "segments": []M{}})
+				idx[video] = i
+				out = append(out, M{"videoID": video, "segments": []M{}})
 			}
-			out[i]["segments"] = append(out[i]["segments"].([]M), pick(best[g], "cid category"))
+			out[i]["segments"] = append(out[i]["segments"].([]M), pick(row, "cid category"))
 		}
 		return encode(out)
 	}
 	if len(p) > 4 {
 		return q.etag(load())
 	}
-	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":"+scope, q.segmentTTL(p), load))
+	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":prefix:"+p, q.segmentTTL(p), load))
 }
 func (q *request) portRead(id, p string) result {
 	if p != "" && (len(p) > 64 || !prefixRE.MatchString(p)) {

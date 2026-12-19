@@ -41,6 +41,7 @@ func TestAdminStatistics(t *testing.T) {
 		fetch(t, s, "GET", "/api/skipSegments?videoID=BV1234567890", nil, 200)
 	}
 	fetch(t, s, "GET", "/api/videoLabels/abcd", nil, 200)
+	fetch(t, s, "POST", labelBatchPath, M{"videoIDs": []string{"BV1234567890", "BV1234567891"}}, 200)
 	call(s, "POST", "/api/skipSegments", M{})
 	call(s, "POST", "/api/voteOnSponsorTime", M{})
 	call(s, "OPTIONS", "/api/skipSegments", nil)
@@ -79,7 +80,7 @@ func TestAdminStatistics(t *testing.T) {
 		if size == "7d" && (num(at(38)["newUsers"]) != 0 || num(at(38)["newSegments"]) != 1) {
 			t.Fatal("existing user counted as new")
 		}
-		for k, want := range map[string]int{"requests": 5, "skips": 2, "labels": 1, "votes": 1, "submissions": 1} {
+		for k, want := range map[string]int{"requests": 6, "skips": 2, "labels": 2, "votes": 1, "submissions": 1} {
 			total := 0
 			for _, r := range got.Traffic {
 				total += int(num(r[k]))

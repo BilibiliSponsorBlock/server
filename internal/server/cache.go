@@ -165,9 +165,11 @@ func (s *Server) invalidate(keys ...string) {
 		_, _ = pipe.Exec(s.ctx)
 	}
 }
+func (s *Server) labelKey(id string) string { return "go:label:" + s.version + ":id:" + id }
+
 func (s *Server) videoKeys(id string) []string {
 	prefix := sha(id)[:4]
-	return []string{"go:video:" + id, "go:prefix:" + prefix, "go:label:" + s.version + ":prefix:" + prefix, "go:label:" + s.version + ":id:" + id, "go:port:" + id, "go:port:" + prefix[:3]}
+	return []string{"go:video:" + id, "go:prefix:" + prefix, "go:label:" + s.version + ":prefix:" + prefix, s.labelKey(id), "go:port:" + id, "go:port:" + prefix[:3]}
 }
 func (q *request) invalidateVideo(id string) {
 	fn := func() { q.invalidate(q.videoKeys(id)...) }

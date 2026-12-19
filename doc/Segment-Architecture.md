@@ -30,6 +30,35 @@
 
 含仅投稿者可见内容的响应使用 `Cache-Control: no-store`，不带 ETag。公开响应使用片段 ETag 和缓存策略。写事务提交成功后才触发视频与缓存失效。缓存有效期用于处理读取与失效之间的竞争，不保证代理和客户端立即获得新数据。
 
+### 批量查询整视频标签
+
+主站和已就绪的镜像站均支持 `POST /api/videoLabels/batch`。这是只读接口，镜像使用本地数据，不向主站转发。适用于一次加载多条视频的首页、推荐或搜索列表。
+
+```http
+POST /api/videoLabels/batch
+Content-Type: application/json
+
+{"videoIDs":["BV1xx411c7mD","BV1234567890"]}
+```
+
+请求体只接受 `videoIDs`，不接受 URL 参数。数组长度为 1～100（去重前），每项为 `BV` 后接 10 位英文字母或数字。空数组、超出数量限制或任一 BV 号无效时，整批返回 `400`。需要隐藏完整 BV 号时，仍使用原有 `GET /api/videoLabels/{哈希前缀}`。
+
+成功返回 `200`，按 BV 号首次出现的顺序去重。每个 `segments` 与 `GET /api/videoLabels?videoID=...` 的返回格式相同；没有公开标签时返回 `[]`，不省略该视频。例如：
+
+```json
+[
+  {
+    "videoID": "BV1xx411c7mD",
+    "segments": [
+      {"cid":"1001001","category":"sponsor","UUID":"示例UUID","locked":0,"votes":3,"videoDuration":120}
+    ]
+  },
+  {"videoID":"BV1234567890","segments":[]}
+]
+```
+
+每个分 P 只返回一条有效的 `full` 标记，优先选锁定标记，再选 `fullVideoPriority` 较小的分类。批量和单查共用逐视频缓存及失效规则。先读内存，对未命中的键执行 Redis `MGET`；启用 Redis 读副本时，副本未命中的键再向主库批量查询。只有仍未命中的 BV 号才合并为一次 PostgreSQL 查询。数据库结果（含 `[]`）按视频写回内存，并用 Redis 管道批量回填，缓存时间为 5 分钟。整批 HTTP 响应使用 `Cache-Control: no-store`，不缓存 BV 号组合。
+
 ## 片段投稿
 
 `submission.go` 的 `submit` 解析输入，核实官方视频元数据和 CID，检查权限与审核规则，再写入通过校验的片段。仅单 P 视频允许自动补全缺失的 CID。时间范围、查重和投稿覆盖率检查均限定在所选视频及 CID 内。
