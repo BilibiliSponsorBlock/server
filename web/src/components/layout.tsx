@@ -17,6 +17,9 @@ import {
   RELEASE_URL,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { BuildVersion, type BuildInfo } from "./build-version";
+
+declare const __SERVER_BUILD__: BuildInfo;
 
 const navigation = [
   { to: "/", label: "首页" },
@@ -234,6 +237,7 @@ export function Layout() {
                 nkbe.top
               </a>
             </span>
+            <span>服务端版本 <BuildVersion {...__SERVER_BUILD__} /></span>
             <span className="inline-flex items-center gap-1.5">
               感谢每一位提交片段的贡献者
               <Heart className="size-3.5 text-[var(--brand)]" aria-hidden="true" />

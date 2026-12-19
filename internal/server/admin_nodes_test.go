@@ -80,11 +80,11 @@ func TestAdminNodeLifecycle(t *testing.T) {
 	bound := uuid()
 	exec(s.ctx, s.db, `UPDATE private.mirror SET id=$2,public_key='private-test-marker',url='https://east.example.org',
 		enabled=true,last_seen=now(),verified_at=now(),acknowledged_cursor='9007199254740993',
-		status='{"ready":true,"commit":"0123abc","phase":"serving","extra":"untrusted-test-marker"}' WHERE id=$1`, id, bound)
+		status='{"ready":true,"commit":"0123abc","version":"v1.3.0","phase":"serving","extra":"untrusted-test-marker"}' WHERE id=$1`, id, bound)
 	post(M{"action": "revoke", "id": id}, 404)
 	post(M{"action": "invite", "id": id}, 400)
 	item = list(url.Values{"q": {"EAST.EXAMPLE"}}, 1)[0]
-	if item["id"] != bound || item["bound"] != true || item["pending"] != false || item["ready"] != true || item["online"] != true || item["phase"] != "serving" || item["commit"] != "0123abc" || item["cursor"] != "9007199254740993" || item["lastSeen"] == nil || item["verifiedAt"] == nil {
+	if item["id"] != bound || item["bound"] != true || item["pending"] != false || item["ready"] != true || item["online"] != true || item["phase"] != "serving" || item["commit"] != "0123abc" || item["version"] != "v1.3.0" || item["cursor"] != "9007199254740993" || item["lastSeen"] == nil || item["verifiedAt"] == nil {
 		t.Fatal("bound node status is incorrect")
 	}
 	encoded := string(encode(list(nil, 2)))
@@ -93,7 +93,7 @@ func TestAdminNodeLifecycle(t *testing.T) {
 			t.Fatal("node list exposed a credential or raw status")
 		}
 	}
-	for _, stale := range []string{`verified_at=now()-interval '11 minutes'`, `verified_at=now(),last_seen=now()-interval '16 minutes'`, `last_seen=now(),status='{"ready":false,"commit":{"key":"hidden"},"phase":["hidden"]}'`} {
+	for _, stale := range []string{`verified_at=now()-interval '11 minutes'`, `verified_at=now(),last_seen=now()-interval '16 minutes'`, `last_seen=now(),status='{"ready":false,"commit":{"key":"hidden"},"version":["hidden"],"phase":["hidden"]}'`} {
 		exec(s.ctx, s.db, `UPDATE private.mirror SET `+stale+` WHERE id=$1`, bound)
 		item = list(url.Values{"q": {bound}}, 1)[0]
 		if item["online"] != false || strings.Contains(string(encode(item)), "hidden") {

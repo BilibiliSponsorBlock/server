@@ -10,7 +10,7 @@ import { api } from "./api";
 type Status = {
   role: "mirror" | "primary"; enabled: boolean; ready: boolean; syncing: boolean; phase: string;
   error: string | null; lastSuccess: string | null; cursor: string | null; highWater: string | null;
-  commit: string; started: string; nodeID: string; name?: string; upstream?: string; epoch?: string;
+  version?: string; commit: string; started: string; nodeID: string; name?: string; upstream?: string; epoch?: string;
   intervalMs: number; downloaded: number; downloadSize: number;
   uploads?: { queued: number; capacity: number; batches: number; events: number; failed: number; rejected: number; durationMs: number; lastSuccess: number };
   lastViewTxMs?: number; lastWriteTxMs?: number;
@@ -145,7 +145,8 @@ export function Overview({ mirror }: { mirror: boolean }) {
         <CardContent>
           <dl className="info-grid">
             <dt>站点</dt><dd>{mirror ? data.name : "主站"}</dd>
-            <dt>版本提交</dt><dd className="font-mono">{data.commit}</dd>
+            <dt>服务端版本</dt><dd className="font-mono">{data.version || data.commit}</dd>
+            {data.version && data.version !== data.commit && <><dt>提交号</dt><dd className="font-mono">{data.commit}</dd></>}
             {data.nodeID && <><dt>节点 ID</dt><dd className="font-mono">{data.nodeID}</dd></>}
             {!mirror && data.enabled && <>
               <dt>镜像统计事务</dt><dd>最近一次 {data.lastViewTxMs ?? 0} ms</dd>

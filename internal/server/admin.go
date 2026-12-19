@@ -181,7 +181,6 @@ func (q *request) adminAPI() result {
 
 func (q *request) adminOverview() result {
 	st := q.mirror.status()
-	st["commit"] = Commit
 	st["started"] = iso(q.started.UnixMilli())
 	st["nodeID"] = q.mirror.node.ID
 	if q.C.Mode == "mirror" {

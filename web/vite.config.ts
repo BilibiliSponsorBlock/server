@@ -2,8 +2,22 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
+import { execFileSync } from "node:child_process";
+
+function localCommit() {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+
+const commit = process.env.GIT_COMMIT || localCommit();
 
 export default defineConfig({
+  define: {
+    __SERVER_BUILD__: JSON.stringify({ commit, version: process.env.RELEASE_TAG || commit }),
+  },
   plugins: [react(), tailwindcss(), {
     name: "admin-pages",
     configureServer(server) {

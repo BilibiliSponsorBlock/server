@@ -1,12 +1,14 @@
 GO ?= go
 REVISION ?= $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
+export RELEASE_TAG
 GO_PACKAGES := ./cmd/... ./internal/... ./test/...
 
 .PHONY: build-go run-go check-go test-go web
 build-go:
-	$(GO) build -trimpath -ldflags="-X github.com/BilibiliSponsorBlock/server/internal/server.Commit=$(REVISION)" -o dist/bsb ./cmd/bsb
+	$(GO) build -trimpath -ldflags="-X github.com/BilibiliSponsorBlock/server/internal/server.Commit=$(REVISION) -X github.com/BilibiliSponsorBlock/server/internal/server.ReleaseTag=$${RELEASE_TAG}" -o dist/bsb ./cmd/bsb
 run-go: build-go
 	./dist/bsb
+web: export GIT_COMMIT = $(REVISION)
 web:
 	npm ci --prefix web
 	npm --prefix web run build

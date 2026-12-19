@@ -33,8 +33,28 @@ func TestMirrorSkipsShadowHiddenSegments(t *testing.T) {
 	fetch(t, s, "POST", "/api/addUserAsVIP", M{"userID": "x"}, 403)
 }
 
+func TestBuildVersion(t *testing.T) {
+	commit, tag := Commit, ReleaseTag
+	t.Cleanup(func() { Commit, ReleaseTag = commit, tag })
+	Commit = "b167aee5ad56f603ec3c98b4bc3d958e4e90c9ad"
+	m := &mirrorService{s: &Server{C: Defaults()}}
+	for _, tc := range []struct{ tag, want string }{{"", Commit}, {"v1.4.0-rc.1", "v1.4.0-rc.1"}} {
+		ReleaseTag = tc.tag
+		st := m.status()
+		if st["commit"] != Commit || st["version"] != tc.want {
+			t.Fatalf("tag %q: %v", tc.tag, st)
+		}
+	}
+}
+
 func TestPublicNodes(t *testing.T) {
 	s := fixture(t)
+	for _, endpoint := range []string{"/api/status", "/api/mirror/status"} {
+		st := parsed[M](t, fetch(t, s, "GET", endpoint, nil, 200))
+		if st["commit"] != Commit || st["version"] != buildVersion() {
+			t.Fatalf("missing build information on %s: %v", endpoint, st)
+		}
+	}
 	const path = "/api/mirror/nodes"
 	s.C.Mirror.DirectoryEnabled = true
 	s.C.Mirror.PrimaryURL = "https://main.example.org/"
@@ -78,6 +98,9 @@ func TestPublicNodes(t *testing.T) {
 		return r.Mirrors
 	}
 	initial := readList()
+	if initial[0]["version"] != buildVersion() || initial[0]["commit"] != Commit {
+		t.Fatal("primary build information missing from mirror list")
+	}
 	if len(read()) != 1 || len(initial) != 1 || initial[0]["type"] != "primary" || initial[0]["url"] != "https://main.example.org" {
 		t.Fatal("disabled replication must return only the primary")
 	}
@@ -93,7 +116,8 @@ func TestPublicNodes(t *testing.T) {
 		SELECT gen_random_uuid(),label,'https://'||label||'.example.org','key-private',label<>'revoked',
 			CASE WHEN label='stale' THEN now()-interval '11 minutes' WHEN label<>'unverified' THEN now() END,
 			CASE WHEN label='silent' THEN now()-interval '16 minutes' ELSE now() END,
-			jsonb_build_object('ready',label<>'loading','commit',CASE WHEN label='loading' THEN 'bad value' ELSE 'ab123' END,'extra','private'),label||'-secret'
+			jsonb_build_object('ready',label<>'loading','commit',CASE WHEN label='loading' THEN 'bad value' ELSE 'ab123' END,
+				'version',CASE WHEN label='serving' THEN 'v1.3.0' WHEN label='loading' THEN 'invalid label' END,'extra','private'),label||'-secret'
 		FROM unnest(ARRAY['serving','silent','loading','stale','revoked','unverified','main']) AS label`)
 	nodes := read()
 	if len(nodes) != 5 || nodes[1]["name"] != "serving" || strings.Contains(string(encode(nodes)), "private") || strings.Contains(string(encode(nodes)), "secret") {
@@ -101,8 +125,15 @@ func TestPublicNodes(t *testing.T) {
 	}
 	for _, node := range nodes[1:] {
 		name := str(node, "name")
-		if node["type"] != "mirror" || node["domain"] != name+".example.org" || node["url"] != "https://"+name+".example.org" || node["lastSeen"] == nil || node["verifiedAt"] == nil || len(node) != 9 {
+		if node["type"] != "mirror" || node["domain"] != name+".example.org" || node["url"] != "https://"+name+".example.org" || node["lastSeen"] == nil || node["verifiedAt"] == nil || len(node) != 10 {
 			t.Fatalf("wrong mirror fields: %v", node)
+		}
+		wantVersion := node["commit"]
+		if name == "serving" {
+			wantVersion = "v1.3.0"
+		}
+		if node["version"] != wantVersion {
+			t.Fatalf("wrong release or dev version: %v", node)
 		}
 		if node["online"] != (name == "serving") || node["ready"] != (name != "loading") || (name == "loading" && node["commit"] != nil) {
 			t.Fatalf("wrong status: %v", node)
@@ -135,7 +166,7 @@ func TestPublicNodes(t *testing.T) {
 			t.Fatalf("incorrect primary list entry %d: %v", i, entries[i])
 		}
 	}
-	if edge := entries[len(want)]; edge["type"] != "mirror" || edge["name"] != "serving" || edge["commit"] != "ab123" {
+	if edge := entries[len(want)]; edge["type"] != "mirror" || edge["name"] != "serving" || edge["commit"] != "ab123" || edge["version"] != "v1.3.0" {
 		t.Fatalf("incorrect online mirror: %v", edge)
 	}
 	s.C.Mirror.PrimaryURL = "https://user:password@invalid.example.org"
@@ -291,6 +322,10 @@ func TestMirrorTLS(t *testing.T) {
 		directory.Nodes[0]["url"] != mainAPI.URL || directory.Nodes[1]["url"] != "https://alias.example.org" ||
 		directory.Nodes[2]["url"] != edgeAPI.URL || directory.Nodes[2]["online"] != true {
 		t.Fatalf("anonymous node directory after sync: %v %v", directory, err)
+	}
+	report := one(ctx, primary.db, `SELECT status->>'version' AS version,status->>'commit' AS commit FROM private.mirror WHERE id=$1`, id)
+	if report["version"] != buildVersion() || report["commit"] != Commit || directory.Nodes[2]["version"] != buildVersion() {
+		t.Fatalf("reported build missing from directory: %v %v", report, directory.Nodes[2])
 	}
 	const list = "/api/mirror/list"
 	mirrors := parsed[struct{ Mirrors []M }](t, fetch(t, mirror, "GET", list, nil, 200))

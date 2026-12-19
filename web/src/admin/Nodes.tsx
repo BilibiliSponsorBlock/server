@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, Plus, RefreshCw, Search } from "lucide-react";
+import { BuildVersion } from "@/components/build-version";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,6 +24,7 @@ type MirrorNode = {
   online: boolean;
   ready: boolean;
   phase: string | null;
+  version?: string | null;
   commit: string | null;
   cursor: string;
 };
@@ -190,7 +192,7 @@ export default function Nodes() {
       ) : (
         <Table className="node-table border-y text-[13px] wrap-anywhere" aria-label="节点与邀请列表">
           <TableHeader className="bg-muted">
-            <TableRow>{["节点 / 邀请", "状态", "同步状态", "版本提交", "上次活动 / 验证", "操作"].map(title => <TableHead key={title} scope="col">{title}</TableHead>)}</TableRow>
+            <TableRow>{["节点 / 邀请", "状态", "同步状态", "版本", "上次活动 / 验证", "操作"].map(title => <TableHead key={title} scope="col">{title}</TableHead>)}</TableRow>
           </TableHeader>
           <TableBody>
             {data.items.map(node => (
@@ -205,7 +207,7 @@ export default function Nodes() {
                   <div>{node.ready ? "已就绪" : "未就绪"}{node.phase && ` · ${node.phase}`}</div>
                   <div className="text-muted-foreground">游标 <span className="font-mono">{node.cursor}</span></div>
                 </>}</TableCell>
-                <TableCell className="font-mono @min-[900px]:w-[16%]"><span className="text-muted-foreground @min-[900px]:hidden">版本提交 </span>{node.commit ?? "—"}</TableCell>
+                <TableCell className="font-mono @min-[900px]:w-[16%]"><span className="text-muted-foreground @min-[900px]:hidden">版本 </span><BuildVersion version={node.version} commit={node.commit} /></TableCell>
                 <TableCell className="whitespace-nowrap">{node.invited ? <>签发于 {when(node.createdAt)}</> : <>
                   <div>活动 {when(node.lastSeen)}</div>
                   <div className="text-muted-foreground">验证 {when(node.verifiedAt)}</div>

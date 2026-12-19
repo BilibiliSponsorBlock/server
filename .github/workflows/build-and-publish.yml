@@ -38,9 +38,16 @@ jobs:
         shell: bash
         run: |
           channel=dev
+          release_tag=''
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             channel=latest
+            release_tag="$GITHUB_REF_NAME"
+            if [[ ! "$release_tag" =~ ^[A-Za-z0-9][A-Za-z0-9_./+-]{0,79}$ ]]; then
+              echo 'Unsupported release tag: expected a version identifier of up to 80 characters.' >&2
+              exit 1
+            fi
           fi
+          printf 'release_tag=%s\n' "$release_tag" >> "$GITHUB_OUTPUT"
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           printf 'name=ghcr.io/%s/server-go\n' "$owner" >> "$GITHUB_OUTPUT"
           printf 'channel=%s\n' "$channel" >> "$GITHUB_OUTPUT"
@@ -65,7 +72,9 @@ jobs:
             ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
           build-args: |
             GIT_COMMIT=${{ github.sha }}
+            RELEASE_TAG=${{ steps.image.outputs.release_tag }}
           labels: |
+            org.opencontainers.image.version=${{ steps.image.outputs.release_tag || github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=server-go
@@ -76,10 +85,12 @@ jobs:
           CHANNEL: ${{ steps.image.outputs.channel }}
           DIGEST: ${{ steps.build.outputs.digest }}
           REVISION: ${{ github.sha }}
+          VERSION: ${{ steps.image.outputs.release_tag || github.sha }}
         shell: bash
         run: |
           {
             printf '### Published server-go image\n\n'
+            printf -- '- Version: `%s`\n' "$VERSION"
             printf -- '- Commit: `%s`\n' "$REVISION"
             printf -- '- Tags: `%s:%s`, `%s:sha-%s`\n' "$IMAGE" "$CHANNEL" "$IMAGE" "$REVISION"
             printf -- '- Digest: `%s@%s`\n' "$IMAGE" "$DIGEST"

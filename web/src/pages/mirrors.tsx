@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Gauge, Globe2, LoaderCircle, Mail, RefreshCw, Server } from "lucide-react";
+import { BuildVersion } from "@/components/build-version";
 import { DataError, EmptyState } from "@/components/data-state";
 import { Button } from "@/components/ui/button";
 import { useApi } from "@/hooks/use-api";
@@ -137,7 +138,10 @@ export default function MirrorsPage() {
                     {node.type === "primary" ? <Globe2 className="size-5 text-[var(--brand)]" aria-hidden="true" /> : <Server className="size-5" aria-hidden="true" />}
                   </span>
                   <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                    <strong className="block text-[0.95rem]"><bdi>{node.name}</bdi></strong>
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <strong className="text-[0.95rem]"><bdi>{node.name}</bdi></strong>
+                      <span className="text-xs text-muted-foreground">版本 <BuildVersion version={node.version} commit={node.commit} /></span>
+                    </span>
                     <span className="block text-sm text-muted-foreground">{node.url}</span>
                   </span>
                   {node.type !== "primary" && (

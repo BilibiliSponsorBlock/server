@@ -17,14 +17,12 @@ import (
 
 func (m *mirrorService) report(ctx context.Context) (string, error) {
 	c := m.s.C.Mirror
-	st := m.status()
-	st["commit"] = Commit
 	var r struct {
 		Epoch    string
 		Protocol int
 		Versions schemaVersions
 	}
-	e := m.primary(ctx, "report", M{"id": m.node.ID, "name": c.Name, "url": c.PublicURL, "publicKey": m.node.Public, "status": st}, &r)
+	e := m.primary(ctx, "report", M{"id": m.node.ID, "name": c.Name, "url": c.PublicURL, "publicKey": m.node.Public, "status": m.status()}, &r)
 	if e != nil {
 		return "", e
 	}

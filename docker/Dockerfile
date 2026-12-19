@@ -8,6 +8,8 @@ ARG NPM_REGISTRY=https://registry.npmjs.org
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --registry="$NPM_REGISTRY"
 COPY web/ ./
+ARG GIT_COMMIT=unknown
+ARG RELEASE_TAG=
 RUN npm run build
 
 FROM golang:1.27.5-bookworm AS builder
@@ -17,7 +19,8 @@ RUN go mod download && go mod verify
 COPY cmd/ cmd/
 COPY internal/ internal/
 ARG GIT_COMMIT=unknown
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/BilibiliSponsorBlock/server/internal/server.Commit=${GIT_COMMIT}" -o /out/bsb ./cmd/bsb
+ARG RELEASE_TAG=
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/BilibiliSponsorBlock/server/internal/server.Commit=${GIT_COMMIT} -X github.com/BilibiliSponsorBlock/server/internal/server.ReleaseTag=${RELEASE_TAG}" -o /out/bsb ./cmd/bsb
 
 FROM debian:bookworm-slim AS app
 WORKDIR /usr/src/app

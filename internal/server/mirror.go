@@ -141,7 +141,7 @@ func (m *mirrorService) status() M {
 	if m.s.C.Mode == "mirror" {
 		role = "mirror"
 	}
-	return M{"protocol": 3, "role": role, "enabled": m.s.C.Mirror.Enabled, "ready": m.ready.Load(), "syncing": m.syncing.Load(), "phase": m.phase, "lastSuccess": nullable(m.lastSuccess), "error": nullable(m.lastError), "cursor": nullable(m.cursor), "highWater": nullable(m.water)}
+	return M{"protocol": 3, "role": role, "version": buildVersion(), "commit": Commit, "enabled": m.s.C.Mirror.Enabled, "ready": m.ready.Load(), "syncing": m.syncing.Load(), "phase": m.phase, "lastSuccess": nullable(m.lastSuccess), "error": nullable(m.lastError), "cursor": nullable(m.cursor), "highWater": nullable(m.water)}
 }
 func nullable(s string) any {
 	if s == "" {
@@ -353,10 +353,13 @@ func (q *request) currentSnapshot() (manifest, bool) {
 const mirrorOnlineSQL = `coalesce(enabled AND verified_at>now()-interval '10 minutes'
 	AND last_seen>now()-interval '15 minutes' AND status->>'ready'='true',false)`
 
-// Only expose these scalar fields from the node's report.
+// Reports from older nodes only have a commit. Never expose arbitrary status JSON.
+const mirrorCommitSQL = `CASE WHEN jsonb_typeof(status->'commit')='string' AND status->>'commit' ~ '^[A-Za-z0-9_.+-]{1,80}$' THEN status->>'commit' END`
+const mirrorBuildColumns = mirrorCommitSQL + ` AS commit,
+	CASE WHEN jsonb_typeof(status->'version')='string' AND status->>'version' ~ '^[A-Za-z0-9][A-Za-z0-9_./+-]{0,79}$'
+		THEN status->>'version' ELSE ` + mirrorCommitSQL + ` END AS version`
 const mirrorStatusColumns = `coalesce(status->>'ready'='true',false) AS ready,
-	` + mirrorOnlineSQL + ` AS online,
-	CASE WHEN status->>'commit' ~ '^[A-Za-z0-9_.+-]{1,80}$' THEN status->>'commit' END AS commit`
+	` + mirrorOnlineSQL + ` AS online, ` + mirrorBuildColumns
 
 func mirrorOriginKey(u *url.URL) string {
 	return strings.TrimSuffix(strings.ToLower(u.Host), ":443")
@@ -390,7 +393,7 @@ func (m *mirrorService) publicNodes(q *request) result {
 			continue
 		}
 		primaryHosts[key] = true
-		node := M{"type": "primary", "name": "主站", "url": primary.String(), "domain": primary.Hostname(), "lastSeen": now, "commit": Commit}
+		node := M{"type": "primary", "name": "主站", "url": primary.String(), "domain": primary.Hostname(), "lastSeen": now, "version": buildVersion(), "commit": Commit}
 		if list {
 			// Give each address a stable directory ID, independent of the signing identity.
 			node["id"] = nodeID("primary:" + key)
@@ -403,7 +406,7 @@ func (m *mirrorService) publicNodes(q *request) result {
 		const directory = ` FROM private.mirror WHERE enabled AND public_key IS NOT NULL AND verified_at IS NOT NULL AND url IS NOT NULL`
 		query := `SELECT name,url,last_seen AS "lastSeen",verified_at AS "verifiedAt",` + mirrorStatusColumns + directory + ` ORDER BY online DESC,name,id`
 		if list {
-			query = `SELECT id::text,name,url,last_seen AS "lastSeen",status->>'commit' AS commit` + directory + ` AND ` + mirrorOnlineSQL + ` ORDER BY name,id`
+			query = `SELECT id::text,name,url,last_seen AS "lastSeen",` + mirrorBuildColumns + directory + ` AND ` + mirrorOnlineSQL + ` ORDER BY name,id`
 		}
 		for _, node := range q.all(query) {
 			origin := mirrorOrigin(str(node, "url"))
@@ -479,7 +482,9 @@ func (m *mirrorService) handle(q *request) result {
 			return status(403)
 		}
 		reported, _ := q.body["status"].(M)
-		st := M{"ready": health["ready"] == true, "commit": str(reported, "commit"), "phase": str(reported, "phase")}
+		commit, _ := reported["commit"].(string)
+		version, _ := reported["version"].(string)
+		st := M{"ready": health["ready"] == true, "commit": commit, "version": version, "phase": str(reported, "phase")}
 		return saveMirrorReport(q, id, pub, digest, name, origin, st)
 	}
 	r := q.one(`SELECT enabled,token,public_key,verified_at>now()-interval '10 minutes' AS fresh FROM private.mirror WHERE id=$1`, id)

@@ -119,7 +119,9 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 部署前记录目标完整提交号、成功的 CI 运行链接和镜像 digest。CI 会发布 `sha-<完整提交号>` 标签；拉取后固定 digest，核对镜像的 `org.opencontainers.image.revision` 与目标提交一致。仅镜像可拉取不代表测试已经全部通过。
 
-CI 将提交号作为 `GIT_COMMIT` 传给 Docker 构建。Go 链接器通过 `-ldflags` 将其写入 `server.Commit`，镜像的 `org.opencontainers.image.revision` 标签记录同一提交号。升级时保留 `/var/lib/bsb/node` 和 `/var/lib/bsb/backups` 的持久挂载。
+CI 将完整提交号 `GIT_COMMIT` 和发布标签 `RELEASE_TAG` 同时传给 Go 与前端构建。新 tag 和正式 Release 使用 Git tag 原文（如 `v1.3.0`，最多 80 个字符，以英文字母或数字开头，其余允许英文字母、数字、`_`、`.`、`/`、`+`、`-`）；分支构建不传标签值，即使同一提交已有 tag，`dev` 仍使用提交号。镜像标签 `org.opencontainers.image.version` 记录该版本，`org.opencontainers.image.revision` 始终记录完整提交号。
+
+首页页脚显示本节点的构建版本，开发版显示提交号前七位，悬停可查看完整提交号。`GET /api/status` 和 `GET /api/mirror/status` 的 `version` 与 `commit` 分别对应构建版本和完整提交号。升级时保留 `/var/lib/bsb/node` 和 `/var/lib/bsb/backups` 的持久挂载。
 
 升级已有节点时，从当前容器的 Compose 标签和 `.deploy/` 记录还原实际命令、环境文件、配置路径及挂载。先备份旧镜像引用和配置，准备能直接执行的回滚命令。比较新旧 Compose 解析结果及应用生效配置，排除本次范围之外的变化。
 

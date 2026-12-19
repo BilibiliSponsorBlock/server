@@ -165,7 +165,7 @@ X-Mirror-Operation-ID: 操作UUID
 
 `GET /api/mirror/list` 和 `GET /api/mirror/nodes` 都无需登录或签名。两者使用相同的主站地址顺序和去重规则。
 
-- `/list` 返回 `mirrors` 数组和 `updatedAt`，包含所有主站地址与在线镜像。每项包含 `id`、`type`、`name`、`url`、`domain`、`lastSeen` 和 `commit`。每个主站地址有独立稳定的目录 ID，镜像保留节点 UUID。没有在线镜像时仍返回主站地址。
+- `/list` 返回 `mirrors` 数组和 `updatedAt`，包含所有主站地址与在线镜像。每项包含 `id`、`type`、`name`、`url`、`domain`、`lastSeen`、`version` 和 `commit`。每个主站地址有独立稳定的目录 ID，镜像保留节点 UUID。没有在线镜像时仍返回主站地址。
 - `/nodes` 由主站提供，返回 `nodes` 数组和 `updatedAt`，还包含离线镜像和测活详情。
 
 两个列表的首项始终为 `mirror.primaryURL`，默认为 `https://bsb.prts.cc`。在主站的 `config.json5` 中可用 `mirror.primaryURLs` 数组列出同一主站的其他 HTTPS 地址，默认空数组。镜像同步、签名请求和写入转发仍只使用 `mirror.primaryURL`。
@@ -192,11 +192,11 @@ X-Mirror-Operation-ID: 操作UUID
   "nodes": [
     {
       "type": "primary", "name": "主站", "domain": "bsb.prts.cc", "url": "https://bsb.prts.cc",
-      "online": true, "ready": true, "lastSeen": "2026-12-16T01:00:00.000Z", "verifiedAt": null, "commit": "abc1234"
+      "online": true, "ready": true, "lastSeen": "2026-12-16T01:00:00.000Z", "verifiedAt": null, "version": "v1.3.0", "commit": "abc1234"
     },
     {
       "type": "mirror", "name": "示例镜像", "domain": "mirror.example.org", "url": "https://mirror.example.org",
-      "online": false, "ready": true, "lastSeen": "2026-12-16T00:40:00Z", "verifiedAt": "2026-12-16T00:40:00Z", "commit": "abc1234"
+      "online": false, "ready": true, "lastSeen": "2026-12-16T00:40:00Z", "verifiedAt": "2026-12-16T00:40:00Z", "version": "def5678", "commit": "def5678"
     }
   ],
   "updatedAt": "2026-12-16T01:00:00.000Z"
@@ -205,7 +205,8 @@ X-Mirror-Operation-ID: 操作UUID
 
 - 所有主站地址共用本机健康状态，`online` 取决于本机就绪状态和数据库、已启用 Redis 的健康检查。接口不单独探测各域名的 DNS、证书或可达性。`lastSeen` 为本次请求时间，`verifiedAt` 为 `null`。
 - 镜像 `online` 与管理端一致，要求上次验证时已就绪（`ready`）、最近 10 分钟内通过 HTTPS 回源验证（`verifiedAt`），且最近 15 分钟内上报或确认同步（`lastSeen`）。查询目录不会触发新的回源请求。选择可用节点时应检查 `online`。
-- `updatedAt` 为响应生成时间。`domain` 不带端口，`url` 保留显式端口。镜像缺少有效版本标识时 `commit` 为 `null`。
+- `updatedAt` 为响应生成时间。`domain` 不带端口，`url` 保留显式端口。
+- 镜像通过 `POST /api/mirror/report` 上报自身的 `status.version` 和 `status.commit`。正式构建的 `version` 为 Git tag，开发构建为提交号；`commit` 始终保留原提交号（示例缩写）。公开列表和管理后台按各节点上报的数据展示，版本缺失或无效时回退到 `commit`，两者均无效时为 `null`。版本为节点自报信息，不作为身份验证依据。
 - 关闭 `mirror.directoryEnabled` 时本机两个目录接口都返回 404。镜像站只代理 `/list`，请求 `/nodes` 会返回 404。主站开启目录但未启用镜像同步时，两个列表都只返回主站地址。主站地址不是有效的 HTTPS 源时返回 503。
 
 HTTPS 回源校验证书并固定 DNS 解析结果，拒绝内网、回环、保留地址和重定向。目录不会暴露 token、公钥、数据库凭据或内部健康细节。公网入口需要允许初始化阶段的挑战访问。

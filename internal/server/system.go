@@ -72,7 +72,7 @@ func (q *request) system() result {
 				avg = []float64{num(a[1]), num(a[2])}
 			}
 		}
-		m := M{"role": role, "commit": Commit, "db": num(db["value"]), "uptime": time.Since(q.started).Seconds(), "startTime": q.now, "statusRequests": counter, "processTime": ms, "redisProcessTime": time.Since(rs).Milliseconds(), "connections": q.count.Load(), "hostname": host, "loadavg": avg, "postgresStats": p, "postgresPrivateStats": poolInfo(q.privateDB.Stats()), "redisStats": cc, "statistics": M{"views": q.views.info(), "rollups": q.stats.info()}}
+		m := M{"role": role, "version": buildVersion(), "commit": Commit, "db": num(db["value"]), "uptime": time.Since(q.started).Seconds(), "startTime": q.now, "statusRequests": counter, "processTime": ms, "redisProcessTime": time.Since(rs).Milliseconds(), "connections": q.count.Load(), "hostname": host, "loadavg": avg, "postgresStats": p, "postgresPrivateStats": poolInfo(q.privateDB.Stats()), "redisStats": cc, "statistics": M{"views": q.views.info(), "rollups": q.stats.info()}}
 		if role == "mirror" {
 			m["mirror"] = q.mirror.status()
 		}

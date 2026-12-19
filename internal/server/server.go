@@ -32,6 +32,16 @@ import (
 
 var requestID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 var Commit = "unknown"
+var ReleaseTag string
+
+// A branch build must keep its revision even if the same commit has a release tag.
+func buildVersion() string {
+	if ReleaseTag != "" {
+		return ReleaseTag
+	}
+	return Commit
+}
+
 var shanghai, _ = time.LoadLocation("Asia/Shanghai")
 
 func iso(ms int64) string   { return time.UnixMilli(ms).UTC().Format("2006-01-02T15:04:05.000Z") }
