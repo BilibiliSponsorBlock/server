@@ -86,21 +86,14 @@ func compressCache(data []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// A complete LZ4 frame signals its own end. Reaching the end of the Redis
-// value while the decoder is still reading a block or checksum is truncation.
-type cacheFrameReader struct{ *bytes.Reader }
-
-func (r cacheFrameReader) Read(p []byte) (int, error) {
-	n, err := r.Reader.Read(p)
-	if err == io.EOF {
-		err = io.ErrUnexpectedEOF
-	}
-	return n, err
-}
+var lz4FrameMagic = []byte{0x04, 0x22, 0x4d, 0x18}
 
 func decompressCache(data []byte) ([]byte, error) {
+	if !bytes.HasPrefix(data, lz4FrameMagic) {
+		return nil, errors.New("invalid LZ4 cache entry")
+	}
 	// Bound decoded size independently of any size declared in the frame.
-	src := cacheFrameReader{bytes.NewReader(data)}
+	src := bytes.NewReader(data)
 	r := lz4.NewReader(src)
 	plain, err := io.ReadAll(io.LimitReader(r, maxCacheValue+1))
 	if err != nil || len(plain) > maxCacheValue || src.Len() != 0 {

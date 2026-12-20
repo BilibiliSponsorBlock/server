@@ -34,7 +34,16 @@ func TestLZ4CacheCodec(t *testing.T) {
 			t.Errorf("accepted frame truncated at byte %d", i)
 		}
 	}
-	for _, bad := range [][]byte{[]byte("broken"), []byte("AwAAADB4eXo="), append(frame, 0)} {
+	corruptChecksum := bytes.Clone(frame)
+	corruptChecksum[len(corruptChecksum)-1] ^= 0xff
+	for _, bad := range [][]byte{
+		[]byte("broken"),
+		[]byte("AwAAADB4eXo="),
+		append(bytes.Clone(frame), 0),
+		append(bytes.Clone(frame), 1, 2, 3, 4),
+		corruptChecksum,
+		{0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0},
+	} {
 		if _, err := decompressCache(bad); err == nil {
 			t.Fatalf("bad entry accepted: %x", bad)
 		}
