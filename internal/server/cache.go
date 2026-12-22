@@ -10,72 +10,154 @@ import (
 	"time"
 )
 
+const cacheShards = 32
+const maxKeyGensPerShard = 4096
+
 type entry struct {
 	key   string
 	data  []byte
 	until time.Time
 }
-type cache struct {
-	mu         sync.Mutex
-	items      map[string]*list.Element
-	order      list.List
-	size, max  int
-	generation uint64
+
+type cacheShard struct {
+	mu       sync.Mutex
+	items    map[string]*list.Element
+	order    list.List
+	size     int
+	max      int
+	maxItems int
+	clearGen uint64
+	seq      uint64
+	keyGen   map[string]uint64
 }
 
-func newCache(size int) *cache { return &cache{items: map[string]*list.Element{}, max: size} }
-func (c *cache) remove(e *list.Element) {
-	v := e.Value.(entry)
-	c.size -= len(v.data) + len(v.key)
-	delete(c.items, v.key)
-	c.order.Remove(e)
+type cache struct {
+	shards []cacheShard
 }
+
+func newCache(size int) *cache {
+	count := cacheShards
+	if size < cacheShards*1024 {
+		count = 1
+	}
+	c := &cache{shards: make([]cacheShard, count)}
+	perShard := size / count
+	if size > 0 && perShard == 0 {
+		perShard = 1
+	}
+	perItems := 20000 / count
+	for i := range c.shards {
+		c.shards[i] = cacheShard{
+			items:    make(map[string]*list.Element),
+			max:      perShard,
+			maxItems: perItems,
+			keyGen:   make(map[string]uint64),
+		}
+	}
+	return c
+}
+
+func (c *cache) shard(k string) *cacheShard {
+	if len(c.shards) == 1 {
+		return &c.shards[0]
+	}
+	var h uint32 = 2166136261
+	for i := 0; i < len(k); i++ {
+		h ^= uint32(k[i])
+		h *= 16777619
+	}
+	return &c.shards[h&uint32(len(c.shards)-1)]
+}
+
+func (sh *cacheShard) genFor(k string) uint64 {
+	if g, ok := sh.keyGen[k]; ok && g > sh.clearGen {
+		return g
+	}
+	return sh.clearGen
+}
+
+func (sh *cacheShard) remove(e *list.Element) {
+	v := e.Value.(entry)
+	sh.size -= len(v.data) + len(v.key)
+	delete(sh.items, v.key)
+	sh.order.Remove(e)
+}
+
 func (c *cache) get(k string) ([]byte, uint64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e := c.items[k]; e != nil {
+	sh := c.shard(k)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	gen := sh.genFor(k)
+	if e := sh.items[k]; e != nil {
 		v := e.Value.(entry)
 		if time.Now().Before(v.until) {
-			c.order.MoveToFront(e)
-			return v.data, c.generation
+			sh.order.MoveToFront(e)
+			return v.data, gen
 		}
-		c.remove(e)
+		sh.remove(e)
 	}
-	return nil, c.generation
+	return nil, gen
 }
+
 func (c *cache) set(k string, b []byte, ttl time.Duration, gen uint64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	sh := c.shard(k)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
 	n := len(k) + len(b)
-	if gen != c.generation || n > c.max || ttl <= 0 {
+	if gen != sh.genFor(k) || n > sh.max || ttl <= 0 {
 		return
 	}
-	if e := c.items[k]; e != nil {
-		c.remove(e)
+	if e := sh.items[k]; e != nil {
+		sh.remove(e)
 	}
-	c.items[k] = c.order.PushFront(entry{k, b, time.Now().Add(ttl)})
-	c.size += n
-	for c.size > c.max || c.order.Len() > 20000 {
-		c.remove(c.order.Back())
+	sh.items[k] = sh.order.PushFront(entry{k, b, time.Now().Add(ttl)})
+	sh.size += n
+	for sh.size > sh.max || sh.order.Len() > sh.maxItems {
+		sh.remove(sh.order.Back())
 	}
 }
+
 func (c *cache) clear() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.generation++
-	c.order.Init()
-	clear(c.items)
-	c.size = 0
-}
-func (c *cache) del(keys ...string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.generation++
-	for _, k := range keys {
-		if e := c.items[k]; e != nil {
-			c.remove(e)
-		}
+	for i := range c.shards {
+		sh := &c.shards[i]
+		sh.mu.Lock()
+		sh.seq++
+		sh.clearGen = sh.seq
+		sh.order.Init()
+		clear(sh.items)
+		clear(sh.keyGen)
+		sh.size = 0
+		sh.mu.Unlock()
 	}
+}
+
+func (c *cache) del(keys ...string) {
+	for _, k := range keys {
+		sh := c.shard(k)
+		sh.mu.Lock()
+		sh.seq++
+		if len(sh.keyGen) >= maxKeyGensPerShard {
+			sh.clearGen = sh.seq
+			clear(sh.keyGen)
+		} else {
+			sh.keyGen[k] = sh.seq
+		}
+		if e := sh.items[k]; e != nil {
+			sh.remove(e)
+		}
+		sh.mu.Unlock()
+	}
+}
+
+func (c *cache) stats() (length, size int) {
+	for i := range c.shards {
+		sh := &c.shards[i]
+		sh.mu.Lock()
+		length += sh.order.Len()
+		size += sh.size
+		sh.mu.Unlock()
+	}
+	return length, size
 }
 func (s *Server) cached(ctx context.Context, key string, ttl time.Duration, load func() []byte) []byte {
 	return s.cachedResult(ctx, key, ttl, func() ([]byte, bool) { return load(), true })
@@ -138,11 +220,25 @@ func (s *Server) identity(ctx context.Context, value string) string {
 	return string(s.cached(ctx, "sha.hash."+first, 10*time.Minute, func() []byte { return []byte(hash(first, 4999)) }))
 }
 func (q *request) user() string { return q.identity(q.ctx, q.v("userID")) }
+func (q *request) cachedFlag(prefix, id, query string) bool {
+	if id == "" {
+		return false
+	}
+	key := prefix + id
+	data, gen := q.cache.get(key)
+	if data != nil {
+		return data[0] == 1
+	}
+	found := q.one(query, id) != nil
+	q.cache.set(key, []byte{byte(integer(found))}, 30*time.Second, gen)
+	return found
+}
 func (q *request) vip(user string) bool {
-	return user != "" && q.one(`SELECT 1 FROM public."vipUsers" WHERE "userID"=$1`, user) != nil
+	return q.cachedFlag("go:vip:", user, `SELECT 1 FROM public."vipUsers" WHERE "userID"=$1`)
 }
 func (q *request) banned(user, ip string) bool {
-	return q.one(`SELECT 1 FROM public."shadowBannedUsers" WHERE "userID"=$1 UNION ALL SELECT 1 FROM public."shadowBannedIPs" WHERE "hashedIP"=$2 LIMIT 1`, user, ip) != nil
+	return q.cachedFlag("go:ban:u:", user, `SELECT 1 FROM public."shadowBannedUsers" WHERE "userID"=$1`) ||
+		q.cachedFlag("go:ban:ip:", ip, `SELECT 1 FROM public."shadowBannedIPs" WHERE "hashedIP"=$1`)
 }
 func (s *Server) invalidate(keys ...string) {
 	if len(keys) == 0 {

@@ -35,6 +35,7 @@ func (q *request) manage() result {
 		} else {
 			q.exec(`DELETE FROM "vipUsers" WHERE "userID"=$1`, raw)
 		}
+		q.invalidate("go:vip:" + raw)
 		return status(200)
 	case "feature":
 		if admin == "" {
@@ -120,10 +121,16 @@ func (q *request) manage() result {
 				kind = 0
 			}
 			if q.v("unHideOldSubmissions") != "false" {
+				seen := map[string]bool{}
 				for _, r := range q.all(`UPDATE "sponsorTimes" s SET "shadowHidden"=$1 WHERE s."userID"=$2 AND s.category=ANY($3::text[]) AND NOT EXISTS (SELECT 1 FROM "lockCategories" l WHERE l."videoID"=s."videoID" AND l.service=s.service AND l.category=s.category) RETURNING "videoID"`, kind, raw, pq.Array(cats)) {
-					q.invalidateVideo(str(r, "videoID"))
+					vid := str(r, "videoID")
+					if !seen[vid] {
+						seen[vid] = true
+						q.invalidateVideo(vid)
+					}
 				}
 			}
+			q.after = append(q.after, func() { q.invalidate("go:ban:u:" + raw) })
 			return status(200)
 		})
 	case "setusername":

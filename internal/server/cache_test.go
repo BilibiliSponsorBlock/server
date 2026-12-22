@@ -24,8 +24,8 @@ func TestCacheEvictionAndExpiry(t *testing.T) {
 		t.Fatal("least recently used entry survived eviction")
 	}
 	c.set("a", []byte("x"), time.Minute, gen)
-	if c.size != 6 {
-		t.Fatalf("replacement did not release old bytes: %d", c.size)
+	if _, size := c.stats(); size != 6 {
+		t.Fatalf("replacement did not release old bytes: %d", size)
 	}
 	for _, ttl := range []time.Duration{0, -time.Second} {
 		c.set("d", []byte("x"), ttl, gen)
@@ -38,20 +38,41 @@ func TestCacheEvictionAndExpiry(t *testing.T) {
 		t.Fatal("oversize replacement destroyed a valid entry")
 	}
 	// Advance this entry's deadline directly so expiry needs no wall-clock sleep.
-	e := c.items["a"]
+	e := c.shard("a").items["a"]
 	v := e.Value.(entry)
 	v.until = time.Now().Add(-time.Second)
 	e.Value = v
-	if got, _ := c.get("a"); got != nil || c.size != 4 {
-		t.Fatal("expired entry was returned or retained in capacity accounting")
+	if got, _ := c.get("a"); got != nil {
+		t.Fatal("expired entry was returned")
+	}
+	if _, size := c.stats(); size != 4 {
+		t.Fatalf("expired entry retained in capacity accounting: %d", size)
 	}
 	c.clear()
-	if got, _ := c.get("c"); got != nil || c.size != 0 {
+	if got, _ := c.get("c"); got != nil {
 		t.Fatal("cache was not cleared")
+	}
+	if _, size := c.stats(); size != 0 {
+		t.Fatalf("cache size after clear = %d", size)
 	}
 	c.set("c", []byte("old"), time.Minute, gen)
 	if got, _ := c.get("c"); got != nil {
 		t.Fatal("clear allowed a stale fill")
+	}
+}
+
+func TestCachePerKeyInvalidation(t *testing.T) {
+	c := newCache(1024)
+	_, genA := c.get("keyA")
+	_, genB := c.get("keyB")
+	c.del("keyA")
+	c.set("keyA", []byte("stale"), time.Minute, genA)
+	c.set("keyB", []byte("fresh"), time.Minute, genB)
+	if got, _ := c.get("keyA"); got != nil {
+		t.Fatalf("invalidated key accepted stale fill: %q", got)
+	}
+	if got, _ := c.get("keyB"); string(got) != "fresh" {
+		t.Fatalf("unrelated key fill discarded: %q", got)
 	}
 }
 
@@ -161,8 +182,11 @@ func TestIdentityHashCache(t *testing.T) {
 			s := &Server{C: Defaults(), cache: newCache(1024)}
 			s.C.Redis.DisableHashCache = disabled
 			s.C.Redis.UseCompression = true
-			if got := s.identity(t.Context(), ""); got != "" || s.cache.size != 0 {
-				t.Fatal("empty identity was hashed or cached")
+			if got := s.identity(t.Context(), ""); got != "" {
+				t.Fatal("empty identity was hashed")
+			}
+			if _, size := s.cache.stats(); size != 0 {
+				t.Fatal("empty identity was cached")
 			}
 			const input = "testUserId"
 			const want = "4bdfdc9cddf2c7d07a8a87b57bf6d25389fb75d1399674ee0e0938a6a60f4c3b"

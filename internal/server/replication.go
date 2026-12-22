@@ -328,6 +328,10 @@ func (m *mirrorService) apply(ctx context.Context, epoch, seq, id, payload, dige
 		st["cursor"] = seq
 		store(ctx, tx, "replica", st)
 		must(tx.Commit())
+		if len(invalidate) > 1 {
+			slices.Sort(invalidate)
+			invalidate = slices.Compact(invalidate)
+		}
 		m.s.invalidate(invalidate...)
 		return nil
 	})
@@ -341,7 +345,10 @@ func (m *mirrorService) keysFor(r M) []string {
 		}
 	}
 	if u := str(r, "userID"); u != "" {
-		a = append(a, "go:rep:"+u)
+		a = append(a, "go:rep:"+u, "go:vip:"+u, "go:ban:u:"+u)
+	}
+	if ip := str(r, "hashedIP"); ip != "" {
+		a = append(a, "go:ban:ip:"+ip)
 	}
 	return a
 }
