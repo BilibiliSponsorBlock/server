@@ -69,27 +69,40 @@ func (q *request) adminSessionKeys(a adminIdentity) ([]string, error) {
 	index, prefix := a.prefix+"sessions", a.prefix+"session:"
 	valid := func(key string) bool { return strings.HasPrefix(key, prefix) && userRE.MatchString(key[len(prefix):]) }
 	if _, err := q.redis.ZScore(q.ctx, index, "indexed").Result(); errors.Is(err, redis.Nil) {
+		var found []string
 		iter := q.redis.Scan(q.ctx, 0, prefix+"*", 512).Iterator()
 		for iter.Next(q.ctx) {
 			key := iter.Val()
-			if !valid(key) {
-				continue
-			}
-			ttl, err := q.redis.PTTL(q.ctx, key).Result()
-			if err != nil {
-				return nil, err
-			}
-			if ttl > 0 {
-				item := redis.Z{Score: float64(time.Now().Add(ttl).UnixMilli()), Member: key}
-				if err := q.redis.ZAddNX(q.ctx, index, item).Err(); err != nil {
-					return nil, err
-				}
+			if valid(key) {
+				found = append(found, key)
 			}
 		}
 		if err := iter.Err(); err != nil {
 			return nil, err
 		}
+		var items []redis.Z
+		if len(found) > 0 {
+			ttls := make([]*redis.DurationCmd, len(found))
+			_, err := q.redis.Pipelined(q.ctx, func(p redis.Pipeliner) error {
+				for i, key := range found {
+					ttls[i] = p.PTTL(q.ctx, key)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			now := time.Now()
+			for i, cmd := range ttls {
+				if ttl := cmd.Val(); ttl > 0 {
+					items = append(items, redis.Z{Score: float64(now.Add(ttl).UnixMilli()), Member: found[i]})
+				}
+			}
+		}
 		_, err = q.redis.TxPipelined(q.ctx, func(p redis.Pipeliner) error {
+			if len(items) > 0 {
+				p.ZAddNX(q.ctx, index, items...)
+			}
 			p.ZAdd(q.ctx, index, redis.Z{Score: math.Inf(1), Member: "indexed"})
 			p.Expire(q.ctx, index, adminMaxLifetime)
 			return nil
@@ -100,13 +113,16 @@ func (q *request) adminSessionKeys(a adminIdentity) ([]string, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	if err := q.redis.ZRemRangeByScore(q.ctx, index, "-inf", text(q.now)).Err(); err != nil {
-		return nil, err
-	}
-	keys, err := q.redis.ZRange(q.ctx, index, 0, -1).Result()
+	var rangeCmd *redis.StringSliceCmd
+	_, err := q.redis.Pipelined(q.ctx, func(p redis.Pipeliner) error {
+		p.ZRemRangeByScore(q.ctx, index, "-inf", text(q.now))
+		rangeCmd = p.ZRange(q.ctx, index, 0, -1)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	keys := rangeCmd.Val()
 	keys = slices.DeleteFunc(keys, func(key string) bool { return !valid(key) })
 	if current := q.adminKey(a, "session"); !slices.Contains(keys, current) {
 		keys = append(keys, current)
