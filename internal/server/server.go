@@ -85,7 +85,8 @@ func uuid() string {
 type Server struct {
 	selectingReputation     atomic.Bool
 	reputationRetryAt       atomic.Int64
-	apiMu, diskMu           sync.Mutex
+	apiMu                   sync.Mutex
+	previews                previewQuota
 	nextAPI                 time.Time
 	C                       Config
 	db, privateDB, replica  *sql.DB

@@ -65,6 +65,8 @@ func (s *Server) refreshCID() {
 	}
 }
 
+var releaseWorkerScript = redis.NewScript(`if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) end return 0`)
+
 const candidatesSQL = `SELECT "UUID",cid,"startTime","endTime",category,"actionType","videoDuration","timeSubmitted",CASE WHEN coalesce("portUUID",'')<>'' OR coalesce("ytbID",'')<>'' OR "userID"='PORT' THEN 1 ELSE 0 END AS ported FROM "sponsorTimes" WHERE "videoID"=$1 AND cid IN ($2,$3) AND service='YouTube' AND hidden=0 AND "shadowHidden"=0 AND votes > -2 ORDER BY "UUID" LIMIT 1001`
 
 func (q *request) cid() result {
@@ -166,7 +168,7 @@ func (q *request) cid() result {
 	if !acquired {
 		return problem(429, "verification_busy")
 	}
-	defer redis.NewScript(`if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) end return 0`).Run(context.WithoutCancel(q.ctx), q.redis, []string{"cidMigration.worker.v1"}, lease)
+	defer releaseWorkerScript.Run(context.WithoutCancel(q.ctx), q.redis, []string{"cidMigration.worker.v1"}, lease)
 	finish := func(status, reason string) result {
 		ttl := 10 * time.Minute
 		if status == "rejected" {
