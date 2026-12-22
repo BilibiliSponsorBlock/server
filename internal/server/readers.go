@@ -124,43 +124,38 @@ func (s *Server) cacheRead(ctx context.Context, key string) ([]byte, error) {
 	get := func(client *redis.Client) ([]byte, error) {
 		limited, cancel := s.redisReadContext(ctx)
 		defer cancel()
-		return client.Get(limited, key).Bytes()
+		data, err := client.Get(limited, key).Bytes()
+		if err == nil && compressed {
+			return decompressCache(data)
+		}
+		return data, err
 	}
-	var data []byte
-	var err error
 	if s.useRedisReplica() {
-		data, err = get(s.redisRead)
-		if err != nil && err != redis.Nil && ctx.Err() == nil {
+		data, err := get(s.redisRead)
+		if err == nil || errors.Is(err, redis.Nil) {
+			return data, err
+		}
+		if ctx.Err() == nil {
 			s.redisRetryAt.Store(time.Now().Add(30 * time.Second).UnixMilli())
 		}
 	}
-	if data == nil {
-		data, err = get(s.redis)
-	}
-	if err == nil && compressed {
-		return decompressCache(data)
-	}
-	return data, err
+	return get(s.redis)
 }
 
-// Keep replica hits and ask the primary only about missing or corrupt entries.
+// Fall back to primary only on replica connection/timeout errors or corrupt entries, not normal misses.
 func (s *Server) cacheReadMany(ctx context.Context, keys []string) map[string][]byte {
 	hits := make(map[string][]byte, len(keys))
-	read := func(client *redis.Client) {
-		logical := make([]string, 0, len(keys))
-		physical := make([]string, 0, len(keys))
-		for _, key := range keys {
-			if hits[key] != nil {
-				continue
-			}
-			logical = append(logical, key)
-			if s.compressed(key) {
-				key += compressedSuffix
-			}
-			physical = append(physical, key)
+	read := func(client *redis.Client, target []string) ([]string, bool) {
+		if len(target) == 0 {
+			return nil, false
 		}
-		if len(physical) == 0 {
-			return
+		physical := make([]string, len(target))
+		for i, key := range target {
+			if s.compressed(key) {
+				physical[i] = key + compressedSuffix
+			} else {
+				physical[i] = key
+			}
 		}
 		limited, cancel := s.redisReadContext(ctx)
 		values, err := client.MGet(limited, physical...).Result()
@@ -169,27 +164,34 @@ func (s *Server) cacheReadMany(ctx context.Context, keys []string) map[string][]
 			if client == s.redisRead && ctx.Err() == nil {
 				s.redisRetryAt.Store(time.Now().Add(30 * time.Second).UnixMilli())
 			}
-			return
+			return target, true
 		}
+		var corrupt []string
 		for i, v := range values {
 			value, ok := v.(string)
 			if !ok {
 				continue
 			}
-			key, data := logical[i], []byte(value)
+			key, data := target[i], []byte(value)
 			if s.compressed(key) {
 				data, err = decompressCache(data)
 				if err != nil {
+					corrupt = append(corrupt, key)
 					continue
 				}
 			}
 			hits[key] = data
 		}
+		return corrupt, false
 	}
 	if s.useRedisReplica() {
-		read(s.redisRead)
+		retry, failed := read(s.redisRead, keys)
+		if failed || len(retry) > 0 {
+			read(s.redis, retry)
+		}
+		return hits
 	}
-	read(s.redis)
+	read(s.redis, keys)
 	return hits
 }
 
@@ -212,15 +214,15 @@ func (s *Server) cacheWrite(ctx context.Context, key string, data []byte, ttl ti
 	s.cacheFill(ctx, nil, key, data, ttl, token)
 }
 
-func (s *Server) cacheFill(ctx context.Context, pipe redis.Pipeliner, key string, data []byte, ttl time.Duration, token string) {
+func (s *Server) cacheFill(ctx context.Context, pipe redis.Pipeliner, key string, data []byte, ttl time.Duration, token string) func() {
 	if token == "" || ttl <= 0 {
-		return
+		return nil
 	}
 	reservation := fillKey(key)
 	if s.compressed(key) {
 		encoded, err := compressCache(data)
 		if err != nil {
-			return
+			return nil
 		}
 		key += compressedSuffix
 		data = encoded
@@ -228,9 +230,13 @@ func (s *Server) cacheFill(ctx context.Context, pipe redis.Pipeliner, key string
 	keys := []string{reservation, key}
 	ms := max(1, ttl.Milliseconds())
 	if pipe != nil {
-		// A pipeline cannot retry NOSCRIPT until after Exec, so send EVAL directly.
-		finishFill.Eval(ctx, pipe, keys, token, ms, data)
-		return
+		cmd := finishFill.EvalSha(ctx, pipe, keys, token, ms, data)
+		return func() {
+			if err := cmd.Err(); err != nil && strings.Contains(err.Error(), "NOSCRIPT") {
+				finishFill.Run(ctx, s.redis, keys, token, ms, data)
+			}
+		}
 	}
 	finishFill.Run(ctx, s.redis, keys, token, ms, data)
+	return nil
 }
