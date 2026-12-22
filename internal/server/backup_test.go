@@ -367,3 +367,45 @@ func TestManagedRetention(t *testing.T) {
 	assertSnapshot(current)
 	assertBackupTempEmpty(t, root)
 }
+
+func TestMultipartBackup(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "test.gz")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(17 << 20); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	for _, fail := range []bool{false, true} {
+		var parts int
+		var aborted, completed bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Query().Has("uploads"):
+				io.WriteString(w, "<InitiateMultipartUploadResult><UploadId>test</UploadId></InitiateMultipartUploadResult>")
+			case r.Method == "PUT":
+				parts++
+				io.Copy(io.Discard, r.Body)
+				if fail {
+					w.WriteHeader(400)
+					return
+				}
+				w.Header().Set("ETag", `"part"`)
+			case r.Method == "DELETE":
+				aborted = true
+				w.WriteHeader(204)
+			case r.Method == "POST":
+				completed = true
+				io.WriteString(w, "<CompleteMultipartUploadResult><ETag>done</ETag></CompleteMultipartUploadResult>")
+			}
+		}))
+		c := S3Config{Endpoint: srv.URL, Bucket: "test", Region: "us-east-1", AccessKeyID: "test", SecretAccessKey: "test", ZipPassword: "test-password"}
+		err := c.uploadEncrypted(t.Context(), archive, srv.Client())
+		srv.Close()
+		if (err != nil) != fail || aborted != fail || completed == fail || !fail && parts != 2 {
+			t.Fatal(err, parts, aborted, completed)
+		}
+	}
+}

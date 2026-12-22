@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 var errBackupCleanup = errors.New("S3 backup uploaded but local archive cleanup failed")
@@ -54,10 +56,7 @@ func (c S3Config) uploadEncrypted(ctx context.Context, archive string, transport
 			HTTPClient:                 transport,
 			RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		})
-		_, err := client.PutObject(ctx, &s3.PutObjectInput{
-			Bucket: aws.String(c.Bucket), Key: aws.String(key), Body: z.file,
-			ContentLength: aws.Int64(z.size), ContentType: aws.String("application/zip"),
-		})
+		err := uploadZip(ctx, client, c.Bucket, key, z)
 		if err != nil {
 			var status interface{ HTTPStatusCode() int }
 			if errors.As(err, &status) {
@@ -67,4 +66,38 @@ func (c S3Config) uploadEncrypted(ctx context.Context, archive string, transport
 		}
 		return nil
 	})
+}
+
+func uploadZip(ctx context.Context, client *s3.Client, bucket, key string, z encryptedZip) (err error) {
+	const partSize = 16 << 20
+	contentType := aws.String("application/zip")
+	if z.size <= partSize {
+		_, err = client.PutObject(ctx, &s3.PutObjectInput{Bucket: &bucket, Key: &key, Body: z.file, ContentLength: &z.size, ContentType: contentType})
+		return err
+	}
+	// Keep the part count within S3's limit even for large archives.
+	size := max(int64(partSize), (z.size+9999)/10000)
+	upload, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &bucket, Key: &key, ContentType: contentType})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			_, _ = client.AbortMultipartUpload(cleanup, &s3.AbortMultipartUploadInput{Bucket: &bucket, Key: &key, UploadId: upload.UploadId})
+		}
+	}()
+	var parts []types.CompletedPart
+	for offset := int64(0); offset < z.size; offset += size {
+		n := min(size, z.size-offset)
+		number := int32(len(parts) + 1)
+		part, err := client.UploadPart(ctx, &s3.UploadPartInput{Bucket: &bucket, Key: &key, UploadId: upload.UploadId, PartNumber: &number, ContentLength: &n, Body: io.NewSectionReader(z.file, offset, n)})
+		if err != nil {
+			return err
+		}
+		parts = append(parts, types.CompletedPart{PartNumber: &number, ETag: part.ETag})
+	}
+	_, err = client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: &bucket, Key: &key, UploadId: upload.UploadId, MultipartUpload: &types.CompletedMultipartUpload{Parts: parts}})
+	return err
 }

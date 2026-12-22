@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -62,7 +63,8 @@ func withEncryptedZip(ctx context.Context, archive, password string, consume fun
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 	name := filepath.Base(archive)
-	z := zip.NewWriter(tmp)
+	bw := bufio.NewWriterSize(tmp, 256<<10)
+	z := zip.NewWriter(bw)
 	h := &zip.FileHeader{Name: name, Method: zip.Store}
 	h.SetModTime(st.ModTime().UTC())
 	h.SetPassword(password)
@@ -91,6 +93,9 @@ func withEncryptedZip(ctx context.Context, archive, password string, consume fun
 		n += int64(count)
 	}
 	if err = z.Close(); err != nil {
+		return err
+	}
+	if err = bw.Flush(); err != nil {
 		return err
 	}
 	size, err := tmp.Seek(0, io.SeekCurrent)
