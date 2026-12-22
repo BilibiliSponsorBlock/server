@@ -12,8 +12,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf16"
 )
+
+func utf16Length(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xffff {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
 
 func (m *mirrorService) report(ctx context.Context) (string, error) {
 	c := m.s.C.Mirror
@@ -77,7 +88,7 @@ func (m *mirrorService) pull(ctx context.Context, epoch, cursor string) (string,
 		m.water = high
 		m.mu.Unlock()
 		if v := p.Event; v != nil {
-			if len(p.Events) > 0 || v.Offset != offset || v.NextOffset <= offset || len(utf16.Encode([]rune(v.Chunk)))+offset != v.NextOffset || sequence(v.Sequence) != sequence(cursor)+1 {
+			if len(p.Events) > 0 || v.Offset != offset || v.NextOffset <= offset || utf16Length(v.Chunk)+offset != v.NextOffset || sequence(v.Sequence) != sequence(cursor)+1 {
 				return cursor, errors.New("invalid incremental chunk")
 			}
 			if offset == 0 {
@@ -280,13 +291,15 @@ func (m *mirrorService) proxy(q *request, params map[string]string) result {
 		Status  int
 	}
 	res, _, _ := m.s.flight.Do(key, func() (any, error) {
+		ctx, cancel := context.WithTimeout(m.s.ctx, 15*time.Second)
+		defer cancel()
 		var cached response
 		if q.redis != nil {
-			if data, e := q.redis.Get(q.ctx, key).Bytes(); e == nil && json.Unmarshal(data, &cached) == nil && cached.Expires > q.now {
+			if data, e := q.redis.Get(ctx, key).Bytes(); e == nil && json.Unmarshal(data, &cached) == nil && cached.Expires > q.now {
 				return cached, nil
 			}
 		}
-		req, e := http.NewRequestWithContext(q.ctx, "GET", addr, nil)
+		req, e := http.NewRequestWithContext(ctx, "GET", addr, nil)
 		if e != nil {
 			return response{}, nil
 		}
@@ -310,7 +323,7 @@ func (m *mirrorService) proxy(q *request, params map[string]string) result {
 				}
 			}
 			if ttl := reply.Expires - time.Now().UnixMilli(); ttl > 0 && q.redis != nil {
-				q.redis.Set(q.ctx, key, encode(reply), time.Duration(ttl)*time.Millisecond)
+				q.redis.Set(ctx, key, encode(reply), time.Duration(ttl)*time.Millisecond)
 			}
 		}
 		return reply, nil
