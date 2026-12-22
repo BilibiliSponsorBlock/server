@@ -81,4 +81,6 @@ S3 上传需要同时启用 `dumpDatabase.enabled` 和 `dumpDatabase.s3Upload.en
 - PostgreSQL 的 `private.admin_credentials` 按角色和管理员哈希保存 16 字节随机盐和 Argon2id 密码哈希。密码明文不落库。完整数据库备份包含此表，应妥善保管。分发给镜像的业务快照和增量不包含该表。
 - 登录会话和首次验证状态只写入 Redis。Cookie 限定在 `/admin/`，设置 `HttpOnly` 和 `SameSite=Strict`，HTTPS 下启用 `Secure`。Redis 不可用时管理请求无法授权。
 - 将 `/admin` 和整个 `/admin/` 原样转发至 Go 服务，不要交给公开站点的前端回退路由。仅允许受信任的反向代理连接后端，保留外部 `Host`，由代理覆盖 `X-Forwarded-Proto` 和 `X-Forwarded-For`，不要给管理响应增加跨域或缓存头。外部访问使用 HTTPS，本机开发可用 `http://127.0.0.1:9876/admin/`。
+
+在 Go 服务的 [`trustedProxies`](Go-Server.md) 中列出可信代理 IP 或 CIDR，否则服务会忽略转发头，代理终止 TLS 时管理端可能返回 403。
 - 本地运行 `npm --prefix web run build` 同时生成公开站点和管理端。使用 Vite 开发服务器时，`/admin/api/` 通过 `WEB_API_PROXY` 转发到本地后端，默认地址为 `http://127.0.0.1:9876`。

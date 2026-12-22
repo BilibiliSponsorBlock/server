@@ -56,11 +56,13 @@ mode=init-db-and-exit ./dist/bsb -config config.json5
 | `production` | 主站，按开关执行统计、镜像发布和备份 |
 | `mirror` | 可信镜像，独立数据库、节点身份和缓存 |
 
-通过 `mode` 显式指定角色。`production` 要求非空 `globalSalt`。`mirror` 要求 `mirror_enabled=true`、`mirror_publicURL` 和有效的 `mirror_token`，无需主站盐值。`GET /api/capabilities` 返回的 `writePolicy` 表示写入由主站本地处理（`local`）或经镜像转发（`forwarded`）。反向代理应覆盖外部传入的 `X-Forwarded-For`，避免污染限流和可见性判断。
+通过 `mode` 显式指定角色。`production` 要求非空 `globalSalt`。`mirror` 要求 `mirror_enabled=true`、`mirror_publicURL` 和有效的 `mirror_token`，无需主站盐值。`GET /api/capabilities` 返回的 `writePolicy` 表示写入由主站本地处理（`local`）或经镜像转发（`forwarded`）。反向代理应覆盖客户端传入的 `X-Forwarded-For` 和 `X-Forwarded-Proto`。
+
+`trustedProxies` 默认是空数组，此时忽略转发头。仅信任实际连接 Go 的代理地址及链路中的受控代理。例如同机代理可在 `.env` 中设置 `trustedProxies='["127.0.0.1/32","::1/128"]'`。容器部署请按服务看到的来源地址配置。服务从右向左检查转发链，遇到第一个不可信地址即停止。
 
 ## 数据库与镜像
 
-[数据库结构](DatabaseSchema.md)中，`public` 版本为 49，`private` 版本为 23，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库最低直接升级版本为 `public 47` 和 `private 22`。升级前先备份，计划切换时保留主站原 `globalSalt`、配置、节点身份及回滚产物。`mode=mirror` 忽略 `globalSalt` 和 `adminUserID`，镜像部署使用[独立示例](../config/mirror.json5.example)，不要复制主站的配置文件。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
+[数据库结构](DatabaseSchema.md)中，`public` 版本为 50，`private` 版本为 24，两者位于同一数据库。新库初始化需要建库和建表权限。已有数据库最低直接升级版本为 `public 47` 和 `private 22`。升级前先备份，计划切换时保留主站原 `globalSalt`、配置、节点身份及回滚产物。`mode=mirror` 忽略 `globalSalt` 和 `adminUserID`，镜像部署使用[独立示例](../config/mirror.json5.example)，不要复制主站的配置文件。`postgres.sslmode` 和 `postgresReadOnly.sslmode` 默认均为 `disable`，备份客户端沿用主库设置。通过非受信任网络访问时建议设为 `verify-full`。`PGSSLROOTCERT` 可指向受信任的 CA 文件。
 
 `docker/compose.mirror.yml` 自带的 PostgreSQL 镜像默认没有开启 TLS。需要 TLS 时，在实际使用的这份 Compose 中为数据库配置 `ssl=on`、`ssl_cert_file`、`ssl_key_file`，并只读挂载服务器证书与密钥；证书需包含 DNS 名 `database`，密钥遵守 PostgreSQL 的属主与权限要求。Go 容器只挂载签发证书的 CA，将 `postgres_sslmode` 设为 `verify-full`，并用 `PGSSLROOTCERT` 指向容器内的 CA 文件。参考[镜像配置](Mirror.md)。
 

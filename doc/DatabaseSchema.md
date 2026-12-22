@@ -117,7 +117,7 @@
 
 ### videoInfo
 
-[第 49 号迁移](../databases/_upgrade_sponsorTimes_49.sql)移除重复索引，保留主键和唯一性。新库直接创建 `public 49` 和 `private 23`。已有 `public 47` 数据库通过[第 48 号迁移](../databases/_upgrade_sponsorTimes_48.sql)原地重命名分 P 标题列，保留原值。
+[第 49 号迁移](../databases/_upgrade_sponsorTimes_49.sql)移除重复索引，保留主键和唯一性。[公开库迁移 50](../databases/_upgrade_sponsorTimes_50.sql) 调整索引，[私有库迁移 24](../databases/_upgrade_private_24.sql) 减少重复统计任务及镜像行比较。新库直接创建 `public 50` 和 `private 24`。已有 `public 47` 数据库通过[第 48 号迁移](../databases/_upgrade_sponsorTimes_48.sql)原地重命名分 P 标题列，保留原值。
 
 | Name | Type | |
 | -- | :--: | -- |
