@@ -10,6 +10,7 @@ import (
 )
 
 var youtubeID = regexp.MustCompile(`^[A-Za-z0-9_-]{11}$`)
+var youtubeDurationRE = regexp.MustCompile(`^PT(?:(\d+)H)?(?:(\d+)M)?(?:([0-9.]+)S)?$`)
 
 func (q *request) youtubeDuration(id string) float64 {
 	if q.C.YoutubeDataAPIKey == "" {
@@ -22,7 +23,7 @@ func (q *request) youtubeDuration(id string) float64 {
 	if q.fetch(q.ctx, "https://www.googleapis.com/youtube/v3/videos?"+params.Encode(), 512<<10, &info) != nil || len(info.Items) == 0 {
 		return 0
 	}
-	parts := regexp.MustCompile(`^PT(?:(\d+)H)?(?:(\d+)M)?(?:([0-9.]+)S)?$`).FindStringSubmatch(info.Items[0].ContentDetails.Duration)
+	parts := youtubeDurationRE.FindStringSubmatch(info.Items[0].ContentDetails.Duration)
 	if parts == nil {
 		return 0
 	}
@@ -209,6 +210,14 @@ func (q *request) port() result {
 		}
 		rep = q.reputations(map[string]bool{u: true})[u]
 	}
+	// Precompute 5000-round segment UUID hashes outside the PostgreSQL transaction.
+	precomputedUUIDs := make(map[string]string, len(a))
+	for _, r := range a {
+		orig := str(r, "UUID")
+		if precomputedUUIDs[orig] == "" {
+			precomputedUUIDs[orig] = hash(string(encode([]any{id, cid, ytb, orig, q.now})), 5000) + "9"
+		}
+	}
 	return q.transaction(func() result {
 		if !q.lock("port:" + id) {
 			return result{429, "已有正在进行的提交！"}
@@ -270,7 +279,7 @@ func (q *request) port() result {
 				continue
 			}
 			pair := r["segment"].([]any)
-			vid := hash(string(encode([]any{id, cid, ytb, orig, q.now})), 5000) + "9"
+			vid := precomputedUUIDs[orig]
 			votes := 0
 			locked := vip
 			if update {
