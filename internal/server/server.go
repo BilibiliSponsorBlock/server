@@ -109,6 +109,7 @@ type Server struct {
 	ota                     otaCache
 	adminID                 adminIdentity
 	refreshing              sync.Map
+	cidProxies              sync.Map
 }
 
 func New(c Config) (*Server, error) {
@@ -171,6 +172,10 @@ func New(c Config) (*Server, error) {
 func (s *Server) Close() {
 	s.stop()
 	s.wg.Wait()
+	s.cidProxies.Range(func(_, value any) bool {
+		value.(*http.Client).CloseIdleConnections()
+		return true
+	})
 	if s.mirror != nil && s.mirror.client != nil {
 		s.mirror.client.CloseIdleConnections()
 	}

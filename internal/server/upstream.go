@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -20,10 +19,8 @@ var cooldownScript = redis.NewScript(`local n=redis.call('PTTL',KEYS[1]);if n~=-
 
 const cooldown = "cidMigration.bilibili.cooldown.v1"
 
-var cidProxyClients sync.Map
-
-func cidProxyClient(proxy string, checkRedirect func(*http.Request, []*http.Request) error) (*http.Client, error) {
-	if client, ok := cidProxyClients.Load(proxy); ok {
+func (s *Server) cidProxyClient(proxy string) (*http.Client, error) {
+	if client, ok := s.cidProxies.Load(proxy); ok {
 		return client.(*http.Client), nil
 	}
 	u, err := url.Parse(proxy)
@@ -32,11 +29,8 @@ func cidProxyClient(proxy string, checkRedirect func(*http.Request, []*http.Requ
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = http.ProxyURL(u)
-	client := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: checkRedirect}
-	actual, _ := cidProxyClients.LoadOrStore(proxy, client)
-	if actual != client {
-		tr.CloseIdleConnections()
-	}
+	client := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: s.client.CheckRedirect}
+	actual, _ := s.cidProxies.LoadOrStore(proxy, client)
 	return actual.(*http.Client), nil
 }
 
@@ -105,7 +99,7 @@ func (q *request) cidFetch(addr, kind string, limit int64) ([]byte, error) {
 			proxy = q.C.CIDReplacement.CDNFallbackProxyURL
 		}
 		if proxy != "" {
-			client, e = cidProxyClient(proxy, q.client.CheckRedirect)
+			client, e = q.cidProxyClient(proxy)
 			if e != nil {
 				return nil, e
 			}

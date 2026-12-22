@@ -270,3 +270,17 @@ func TestBatchSegmentVisibility(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestCIDProxyReuse(t *testing.T) {
+	a, b := &Server{client: &http.Client{}}, &Server{client: &http.Client{}}
+	const proxy = "http://127.0.0.1:9876"
+	first, err := a.cidProxyClient(proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, _ := a.cidProxyClient(proxy)
+	other, _ := b.cidProxyClient(proxy)
+	if first != again || first == other {
+		t.Fatal("proxy clients must be scoped to one server")
+	}
+}
