@@ -446,7 +446,8 @@ func (q *request) labels(id, p string) result {
 			return encode(q.labelsByID([]string{id})[id])
 		}))
 	}
-	loadPrefix := func(prefix string) []byte {
+	prefix := p[:4]
+	data := q.cached(q.ctx, "go:label:"+q.version+":prefix:"+prefix, q.segmentTTL(prefix), func() []byte {
 		out := []M{}
 		idx := map[string]int{}
 		for _, row := range q.labelRows(`"hashedVideoID" LIKE $1`, prefix+"%") {
@@ -460,23 +461,20 @@ func (q *request) labels(id, p string) result {
 			out[i]["segments"] = append(out[i]["segments"].([]M), pick(row, "cid category"))
 		}
 		return encode(out)
+	})
+	if len(p) == 4 {
+		return q.etag(data)
 	}
-	if len(p) > 4 {
-		prefix := p[:4]
-		data := q.cached(q.ctx, "go:label:"+q.version+":prefix:"+prefix, q.segmentTTL(prefix), func() []byte {
-			return loadPrefix(prefix)
-		})
-		var groups []M
-		must(json.Unmarshal(data, &groups))
-		filtered := groups[:0]
-		for _, group := range groups {
-			if strings.HasPrefix(sha(str(group, "videoID")), p) {
-				filtered = append(filtered, group)
-			}
+	var groups []M
+	must(json.Unmarshal(data, &groups))
+	filtered := groups[:0]
+	for _, group := range groups {
+		if strings.HasPrefix(sha(str(group, "videoID")), p) {
+			filtered = append(filtered, group)
 		}
-		return q.etag(encode(filtered))
 	}
-	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":prefix:"+p, q.segmentTTL(p), func() []byte { return loadPrefix(p) }))
+	return q.etag(encode(filtered))
+
 }
 func (q *request) portRead(id, p string) result {
 	if p != "" && (len(p) > 64 || !prefixRE.MatchString(p)) {
