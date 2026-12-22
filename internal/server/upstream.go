@@ -10,13 +10,35 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 // A shared TTL prevents simultaneous CID reports from sending concurrent upstream requests.
 var claim = redis.NewScript(`local n=redis.call('PTTL',KEYS[1]); if n==-1 then return -600000 end; if n>0 then return -n end; if redis.call('SET',KEYS[2],'1','NX','PX',ARGV[1]) then return 0 end; return math.max(1,redis.call('PTTL',KEYS[2]))`)
+var cooldownScript = redis.NewScript(`local n=redis.call('PTTL',KEYS[1]);if n~=-1 and n<tonumber(ARGV[1]) then redis.call('SET',KEYS[1],'1','PX',ARGV[1]) end return 1`)
 
 const cooldown = "cidMigration.bilibili.cooldown.v1"
+
+var cidProxyClients sync.Map
+
+func cidProxyClient(proxy string, checkRedirect func(*http.Request, []*http.Request) error) (*http.Client, error) {
+	if client, ok := cidProxyClients.Load(proxy); ok {
+		return client.(*http.Client), nil
+	}
+	u, err := url.Parse(proxy)
+	if err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("invalid_bilibili_proxy")
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = http.ProxyURL(u)
+	client := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: checkRedirect}
+	actual, _ := cidProxyClients.LoadOrStore(proxy, client)
+	if actual != client {
+		tr.CloseIdleConnections()
+	}
+	return actual.(*http.Client), nil
+}
 
 func (q *request) pace(kind string) error {
 	if q.redis == nil {
@@ -51,7 +73,7 @@ func (q *request) cooldown(hint string) {
 	} else if d, e := http.ParseTime(hint); e == nil {
 		delay = max(delay, time.Until(d))
 	}
-	redis.NewScript(`local n=redis.call('PTTL',KEYS[1]);if n~=-1 and n<tonumber(ARGV[1]) then redis.call('SET',KEYS[1],'1','PX',ARGV[1]) end return 1`).Run(q.ctx, q.redis, []string{cooldown}, delay.Milliseconds())
+	cooldownScript.Run(q.ctx, q.redis, []string{cooldown}, delay.Milliseconds())
 }
 func (q *request) cidFetch(addr, kind string, limit int64) ([]byte, error) {
 	for attempt := 0; attempt < 3; attempt++ {
@@ -83,14 +105,10 @@ func (q *request) cidFetch(addr, kind string, limit int64) ([]byte, error) {
 			proxy = q.C.CIDReplacement.CDNFallbackProxyURL
 		}
 		if proxy != "" {
-			u, e := url.Parse(proxy)
-			if e != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-				return nil, errors.New("invalid_bilibili_proxy")
+			client, e = cidProxyClient(proxy, q.client.CheckRedirect)
+			if e != nil {
+				return nil, e
 			}
-			tr := http.DefaultTransport.(*http.Transport).Clone()
-			tr.Proxy = http.ProxyURL(u)
-			defer tr.CloseIdleConnections()
-			client = &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: q.client.CheckRedirect}
 		}
 		res, e := client.Do(r)
 		if e != nil {
