@@ -221,7 +221,6 @@ func fetchOTA(s *Server) []byte {
 
 		for _, f := range t.Tree {
 			if !otaShaRE.MatchString(f.Sha) {
-
 				return nil
 			}
 			if i == 0 {
@@ -234,28 +233,23 @@ func fetchOTA(s *Server) []byte {
 				continue
 			}
 			if len(configs) >= 32 || f.Type != "blob" || !otaValidRE.MatchString(f.Path) || f.Mode != "100644" && f.Mode != "100755" || f.Size < 1 || f.Size > 65536 {
-
 				return nil
 			}
 			var b struct{ Content, Encoding string }
 			if s.fetch(ctx, base+"blobs/"+f.Sha, 256<<10, &b) != nil || b.Encoding != "base64" {
-
 				return nil
 			}
 			raw, e := base64.StdEncoding.DecodeString(b.Content)
 			var v M
 			if e != nil || len(raw) != f.Size || !utf8.Valid(raw) || json.Unmarshal(raw, &v) != nil || num(v["schemaVersion"]) < 1 {
-
 				return nil
 			}
 			if _, ok := v["data"].(M); !ok {
-
 				return nil
 			}
 			configs[strings.TrimSuffix(f.Path, ".json")] = pick(v, "schemaVersion data")
 		}
 		if ref == "master" {
-
 			return nil
 		}
 	}

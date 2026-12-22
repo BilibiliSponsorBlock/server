@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -282,5 +283,28 @@ func TestCIDProxyReuse(t *testing.T) {
 	other, _ := b.cidProxyClient(proxy)
 	if first != again || first == other {
 		t.Fatal("proxy clients must be scoped to one server")
+	}
+}
+
+func TestOTAStaleWhileRefreshing(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	s := &Server{ctx: t.Context(), client: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		<-release
+		return nil, io.ErrUnexpectedEOF
+	})}}
+	s.ota.data = []byte("cached")
+	defer s.wg.Wait()
+	defer close(release)
+	if string(s.ota.get(s)) != "cached" {
+		t.Fatal("lost stale data")
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("refresh did not start")
+	}
+	if string(s.ota.get(s)) != "cached" {
+		t.Fatal("stale data unavailable during refresh")
 	}
 }
