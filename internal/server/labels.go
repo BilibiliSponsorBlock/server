@@ -2,7 +2,7 @@ package server
 
 import (
 	"encoding/json"
-	"strconv"
+	"maps"
 	"time"
 )
 
@@ -70,34 +70,14 @@ func (q *request) cachedLabels(ids []string) map[string]json.RawMessage {
 		return out
 	}
 
-	for _, id := range missing {
-		key := q.labelKey(id)
-		gen := generations[id]
-		value, err, _ := q.flight.Do("labels:"+key+":"+strconv.FormatUint(gen, 10), func() (any, error) {
-			if data, current := q.cache.get(key); data != nil && current == gen {
-				return data, nil
-			}
-			var token string
-			if q.redis != nil {
-				token = uuid()
-				if err := q.redis.Set(q.ctx, fillKey(key), token, 2*time.Minute).Err(); err != nil {
-					token = ""
-				}
-			}
-			data := encode(q.labelsByID([]string{id})[id])
-			q.cache.set(key, data, ttl, gen)
-			if token != "" {
-				pipe := q.redis.Pipeline()
-				fallback := q.cacheFill(q.ctx, pipe, key, data, ttl, token)
-				_, _ = pipe.Exec(q.ctx)
-				if fallback != nil {
-					fallback()
-				}
-			}
-			return data, nil
-		})
-		must(err)
-		out[id] = value.([]byte)
-	}
+	filled := q.fillBatch("labels", missing, generations, q.labelKey, ttl, func() map[string]json.RawMessage {
+		rows := q.labelsByID(missing)
+		values := make(map[string]json.RawMessage, len(missing))
+		for _, id := range missing {
+			values[id] = encode(rows[id])
+		}
+		return values
+	})
+	maps.Copy(out, filled)
 	return out
 }

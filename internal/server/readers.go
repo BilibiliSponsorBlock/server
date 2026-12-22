@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -239,4 +241,51 @@ func (s *Server) cacheFill(ctx context.Context, pipe redis.Pipeliner, key string
 	}
 	finishFill.Run(ctx, s.redis, keys, token, ms, data)
 	return nil
+}
+
+// Coalesce identical misses without changing SQL order. Reserve each key before
+// reading PostgreSQL so invalidation can cancel just that key's Redis write.
+func (q *request) fillBatch(scope string, ids []string, gens map[string]uint64, key func(string) string, ttl time.Duration, load func() map[string]json.RawMessage) map[string]json.RawMessage {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = key(id) + ":" + strconv.FormatUint(gens[id], 10)
+	}
+	slices.Sort(parts)
+	v, err, _ := q.flight.Do(scope+string(encode(parts)), func() (any, error) {
+		var pipe redis.Pipeliner
+		var token string
+		if q.redis != nil {
+			token = uuid()
+			pipe = q.redis.Pipeline()
+			for _, id := range ids {
+				pipe.Set(q.ctx, fillKey(key(id)), token, 2*time.Minute)
+			}
+			if _, err := pipe.Exec(q.ctx); err != nil {
+				pipe = nil
+			}
+		}
+		var values map[string]json.RawMessage
+		if err := guard(func() error { values = load(); return nil }); err != nil {
+			return nil, err
+		}
+		var retries []func()
+		for id, b := range values {
+			k := key(id)
+			q.cache.set(k, b, ttl, gens[id])
+			if pipe != nil {
+				if retry := q.cacheFill(q.ctx, pipe, k, b, ttl, token); retry != nil {
+					retries = append(retries, retry)
+				}
+			}
+		}
+		if pipe != nil {
+			_, _ = pipe.Exec(q.ctx)
+			for _, retry := range retries {
+				retry()
+			}
+		}
+		return values, nil
+	})
+	must(err)
+	return v.(map[string]json.RawMessage)
 }
