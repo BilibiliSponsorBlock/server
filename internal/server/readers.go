@@ -234,8 +234,8 @@ func (s *Server) cacheFill(ctx context.Context, pipe redis.Pipeliner, key string
 	if pipe != nil {
 		cmd := finishFill.EvalSha(ctx, pipe, keys, token, ms, data)
 		return func() {
-			if err := cmd.Err(); err != nil && strings.Contains(err.Error(), "NOSCRIPT") {
-				finishFill.Run(ctx, s.redis, keys, token, ms, data)
+			if err := cmd.Err(); err != nil && redis.HasErrorPrefix(err, "NOSCRIPT") {
+				finishFill.Eval(ctx, pipe, keys, token, ms, data)
 			}
 		}
 	}
@@ -279,9 +279,14 @@ func (q *request) fillBatch(scope string, ids []string, gens map[string]uint64, 
 			}
 		}
 		if pipe != nil {
-			_, _ = pipe.Exec(q.ctx)
-			for _, retry := range retries {
-				retry()
+			if _, err := pipe.Exec(q.ctx); err != nil {
+				// Exec drains the pipeline. Requeue only commands missing the script.
+				for _, retry := range retries {
+					retry()
+				}
+				if pipe.Len() > 0 {
+					_, _ = pipe.Exec(q.ctx)
+				}
 			}
 		}
 		return values, nil
