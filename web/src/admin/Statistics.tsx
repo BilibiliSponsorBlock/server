@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChartColumn, Check, RefreshCw, Table2 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
@@ -35,10 +35,19 @@ function Trend({ rows, metric, label }: { rows: Row[]; metric: string; label: st
   const long = rows.length > 24;
   const line = long || metric === "totalUsers" || metric === "totalSegments";
   const Chart = line ? LineChart : BarChart;
-  const observed = rows.filter(row => row[metric] != null);
-  const peak = Math.max(...observed.map(row => row[metric]!));
+  const { observed, peak, tickValues } = useMemo(() => {
+    const obs = rows.filter(row => row[metric] != null);
+    let maxVal = -Infinity;
+    for (const row of obs) {
+      const val = row[metric]!;
+      if (val > maxVal) maxVal = val;
+    }
+    const ticks = rows
+      .filter((row, i) => long ? (row.hour + 8 * hour) % (24 * hour) === 0 : i % 3 === 0)
+      .map(row => row.hour);
+    return { observed: obs, peak: maxVal, tickValues: ticks };
+  }, [rows, metric, long]);
   const fill = "var(--color-series)";
-  const ticks = rows.filter((row, i) => long ? (row.hour + 8 * hour) % (24 * hour) === 0 : i % 3 === 0);
   return <figure className="min-w-0">
     <figcaption className="mb-3 flex flex-wrap items-center justify-between gap-1 text-sm">
       <span className="font-medium">{label} · 每小时</span>
@@ -49,7 +58,7 @@ function Trend({ rows, metric, label }: { rows: Row[]; metric: string; label: st
         <Chart data={rows} margin={{ top: 8, right: 18, left: 0, bottom: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--color-border)" strokeDasharray="3 4" />
           <XAxis dataKey="hour" axisLine={false} tickLine={false} tickMargin={9} minTickGap={14}
-            ticks={ticks.map(row => row.hour)} tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }}
+            ticks={tickValues} tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }}
             tickFormatter={ms => long ? date(ms).slice(0, 5) : date(ms).slice(6)} />
           <YAxis axisLine={false} tickLine={false} allowDecimals={false} width={52} tickCount={5}
             domain={[0, peak > 0 ? "auto" : 1]} tickFormatter={v => compact.format(v)} tick={{ fontSize: 11, fill: "var(--color-muted-foreground)" }} />
@@ -76,7 +85,23 @@ function Panel({ title, note, labels, rows, totals, initial }: {
 }) {
   const [metric, setMetric] = useState(initial);
   const [table, setTable] = useState(false);
-  const fields = Object.entries(labels);
+  const fields = useMemo(() => Object.entries(labels), [labels]);
+  const reversedRows = useMemo(() => [...rows].reverse(), [rows]);
+  const summary = useMemo(() => {
+    const out: Record<string, { total: number; present: boolean }> = {};
+    for (const [key] of fields) {
+      let sum = 0;
+      let present = false;
+      for (const row of rows) {
+        if (row[key] != null) {
+          present = true;
+          sum += row[key]!;
+        }
+      }
+      out[key] = { total: totals?.[key] ?? sum, present };
+    }
+    return out;
+  }, [fields, rows, totals]);
   return <Card className="min-w-0 space-y-5 p-4 sm:p-5">
     <div className="flex items-center justify-between gap-2">
       <CardTitle className="text-base">{title}</CardTitle>
@@ -90,7 +115,7 @@ function Panel({ title, note, labels, rows, totals, initial }: {
           <TableHead className="sticky left-0 bg-muted">北京时间</TableHead>
           {fields.map(([key, name]) => <TableHead key={key} className="text-right">{name}</TableHead>)}
         </TableRow></TableHeader>
-        <TableBody>{[...rows].reverse().map(row => <TableRow key={row.hour}>
+        <TableBody>{reversedRows.map(row => <TableRow key={row.hour}>
           <TableCell className="sticky left-0 bg-card text-left">{date(row.hour)}</TableCell>
           {fields.map(([key]) => <TableCell key={key}>{row[key] == null ? "未采集" : numbers.format(row[key])}</TableCell>)}
         </TableRow>)}</TableBody>
@@ -98,11 +123,11 @@ function Panel({ title, note, labels, rows, totals, initial }: {
     </div> : <>
       <div role="group" aria-label={`${title}趋势指标`} className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {fields.map(([key, name]) => {
-          const total = totals?.[key] ?? rows.reduce((n, row) => n + (row[key] ?? 0), 0);
+          const item = summary[key];
           return <button type="button" key={key} aria-pressed={metric === key} onClick={() => setMetric(key)}
             className="min-w-0 space-y-1 rounded-xl border p-3 text-left transition-colors hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-series aria-pressed:bg-series/8">
             <span className="flex items-center justify-between gap-1 text-xs text-muted-foreground">{name}{metric === key && <Check className="size-3.5 shrink-0" />}</span>
-            <span className="block text-lg font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-xl">{rows.some(row => row[key] != null) ? numbers.format(total) : "—"}</span>
+            <span className="block text-lg font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-xl">{item?.present ? numbers.format(item.total) : "—"}</span>
           </button>;
         })}
       </div>
@@ -114,24 +139,31 @@ function Panel({ title, note, labels, rows, totals, initial }: {
 
 function Panels({ data }: { data: Report }) {
   const c = data.community;
-  const counts = new Map(data.traffic.map(t => [t.hour, t]));
-  const rows = Array.from({ length: data.hours }, (_, index) => {
-    const ms = data.start + index * hour;
-    return counts.get(ms) ?? { hour: ms };
-  });
-  let segments = c?.totalSegments ?? 0, users = c?.totalUsers ?? 0;
-  const community = c && [...c.hourly].reverse().map(row => {
-    const point = { ...row, totalSegments: segments, totalUsers: users,
-      voteActions: counts.has(row.hour) || row.voteActions > 0 ? row.voteActions : undefined };
-    segments -= row.newSegments;
-    users -= row.newUsers;
-    return point;
-  }).reverse();
-  const first = data.traffic[0]?.firstMs;
-  const incomplete = data.traffic.length < data.hours || first > data.start;
+  const { rows, community, first, incomplete } = useMemo(() => {
+    const counts = new Map(data.traffic.map(t => [t.hour, t]));
+    const nextRows = Array.from({ length: data.hours }, (_, index) => {
+      const ms = data.start + index * hour;
+      return counts.get(ms) ?? { hour: ms };
+    });
+    let segments = c?.totalSegments ?? 0, users = c?.totalUsers ?? 0;
+    const nextCommunity = c && [...c.hourly].reverse().map(row => {
+      const point = { ...row, totalSegments: segments, totalUsers: users,
+        voteActions: counts.has(row.hour) || row.voteActions > 0 ? row.voteActions : undefined };
+      segments -= row.newSegments;
+      users -= row.newUsers;
+      return point;
+    }).reverse();
+    const firstMs = data.traffic[0]?.firstMs;
+    const isIncomplete = data.traffic.length < data.hours || firstMs > data.start;
+    return { rows: nextRows, community: nextCommunity, first: firstMs, incomplete: isIncomplete };
+  }, [data, c]);
+  const communityTotals = useMemo(
+    () => c ? { activeUsers: c.activeUsers, totalSegments: c.totalSegments, totalUsers: c.totalUsers } : undefined,
+    [c],
+  );
   return <>
     {c && community && <Panel title="社区贡献" labels={communityMetrics} initial="newSegments" rows={community}
-      totals={{ activeUsers: c.activeUsers, totalSegments: c.totalSegments, totalUsers: c.totalUsers }}
+      totals={communityTotals}
       note={`用户按首次投稿统计。活跃用户按投稿或投票去重，时段总数跨小时去重。发起投票统计已写入的操作，含改票和撤票。当前共保留 ${numbers.format(c.voteRecords)} 条投票记录。${incomplete ? "未采集投票的时段，活跃用户仅含已知贡献者。" : ""}`} />}
     <Panel title="本节点请求" labels={trafficMetrics} initial="skips" rows={rows}
       note={`仅统计到达本节点的 API 请求，含缓存命中和失败请求，不含管理端、静态资源和预检。已采集 ${data.traffic.length} / ${data.hours} 个小时段。${incomplete && first ? `最早记录于 ${date(first)}，未采集时段不计入合计。` : ""}`} />

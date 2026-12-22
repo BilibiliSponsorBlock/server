@@ -22,7 +22,7 @@ export default defineConfig({
     name: "admin-pages",
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
-        if (/^\/admin(?:\/(?:videos|users|nodes))?\/?(?:\?|$)/.test(req.url ?? "")) {
+        if (/^\/admin(?:\/(?:videos|users|nodes|statistics|sessions))?\/?(?:\?|$)/.test(req.url ?? "")) {
           req.url = "/admin/index.html";
         }
         next();

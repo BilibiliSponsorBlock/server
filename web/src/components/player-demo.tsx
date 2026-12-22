@@ -76,6 +76,7 @@ export function PlayerDemo({
   const [activeSkip, setActiveSkip] = useState<DemoSegment | null>(null);
   const [toastVisible, setToastVisible] = useState(false);
   const [selectedId, setSelectedId] = useState<string>("sponsor");
+  const rootRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showSkipToast = useCallback((seg: DemoSegment) => {
@@ -112,7 +113,11 @@ export function PlayerDemo({
       return;
     }
 
-    const id = window.setInterval(() => {
+    let inView = true;
+    let visible = !document.hidden;
+    let intervalId: number | null = null;
+
+    const tick = () => {
       setTime((prev) => {
         const next = prev + 4;
         for (const seg of SEGMENTS) {
@@ -127,10 +132,44 @@ export function PlayerDemo({
         }
         return next >= DURATION ? INITIAL_TIME : next;
       });
-    }, 180);
+    };
+
+    const syncTimer = () => {
+      const shouldRun = inView && visible;
+      if (shouldRun && intervalId === null) {
+        intervalId = window.setInterval(tick, 180);
+      } else if (!shouldRun && intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      visible = !document.hidden;
+      syncTimer();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined" && rootRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          inView = entries.some((entry) => entry.isIntersecting);
+          syncTimer();
+        },
+        { threshold: 0.05 },
+      );
+      observer.observe(rootRef.current);
+    }
+
+    syncTimer();
 
     return () => {
-      window.clearInterval(id);
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      observer?.disconnect();
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -187,7 +226,7 @@ export function PlayerDemo({
   ];
 
   return (
-    <div className="bsb-shot">
+    <div ref={rootRef} className="bsb-shot">
       <div className="demo-shell" role="region" aria-label="B 站播放器空降演示">
         <div className="demo-topbar">
           <span className="demo-dots" aria-hidden="true">

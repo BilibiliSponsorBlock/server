@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   BarChart3,
   Layers3,
@@ -52,12 +52,19 @@ export function CommunityPage() {
   const [tableView, setTableView] = useState(false);
 
   const data = result.data;
-  const history = data?.history.slice(-range) ?? [];
-  const categories = [...(data?.categories ?? [])].sort(
-    (a, b) => b.segments - a.segments,
+  const history = useMemo(() => data?.history.slice(-range) ?? [], [data, range]);
+  const categories = useMemo(
+    () => [...(data?.categories ?? [])].sort((a, b) => b.segments - a.segments),
+    [data],
   );
-  const largestCategory = Math.max(1, ...categories.map((row) => row.segments));
-  const hasHistory = history.some((row) => row[metric] !== null);
+  const largestCategory = useMemo(
+    () => Math.max(1, ...categories.map((row) => row.segments)),
+    [categories],
+  );
+  const hasHistory = useMemo(
+    () => history.some((row) => row[metric] !== null),
+    [history, metric],
+  );
   const formatValue = (value: number) =>
     metric === "savedMs" ? formatDuration(value) : formatNumber(value);
 
