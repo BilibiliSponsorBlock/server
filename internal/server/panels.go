@@ -344,10 +344,15 @@ func (q *request) ranking(p map[string]string, users []M) M {
 			}
 		}
 		if int(q.redis.ZCard(q.ctx, tmp).Val()) == len(users) {
-			q.redis.RenameNX(q.ctx, tmp, key)
+			renamed, _ := q.redis.RenameNX(q.ctx, tmp, key).Result()
+			if !renamed {
+				q.redis.Del(q.ctx, tmp)
+			}
 			if data := q.redisRanking(p); data != nil {
 				return data
 			}
+		} else {
+			q.redis.Del(q.ctx, tmp)
 		}
 	}
 	sortRows(users, metric, "", "publicUserID")
@@ -370,9 +375,30 @@ func (q *request) community(rolled bool) M {
 	for _, s := range segments {
 		normalizeVideo(s)
 	}
+	uids := make([]string, 0, len(saved)+len(submitted))
+	seenUID := make(map[string]bool, len(saved)+len(submitted))
 	for _, a := range [][]M{saved, submitted} {
 		for _, s := range a {
-			s["userName"] = q.nameFor(str(s, "publicUserID"))
+			if uid := str(s, "publicUserID"); uid != "" && !seenUID[uid] {
+				seenUID[uid] = true
+				uids = append(uids, uid)
+			}
+		}
+	}
+	names := make(map[string]string, len(uids))
+	if len(uids) > 0 {
+		for _, r := range q.all(`SELECT "userID","userName" FROM "userNames" WHERE "userID"=ANY($1::text[])`, pq.Array(uids)) {
+			names[str(r, "userID")] = str(r, "userName")
+		}
+	}
+	for _, a := range [][]M{saved, submitted} {
+		for _, s := range a {
+			uid := str(s, "publicUserID")
+			if n, ok := names[uid]; ok {
+				s["userName"] = n
+			} else {
+				s["userName"] = uid
+			}
 		}
 	}
 	return M{"apiVersion": 1, "today": today, "timezone": "Asia/Shanghai", "generatedAt": iso(q.now), "totals": totals, "topSegments": segments, "topSaved": saved, "topSubmissions": submitted}
