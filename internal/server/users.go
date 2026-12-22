@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/lib/pq"
-	"github.com/redis/go-redis/v9"
 	"math"
 	"slices"
 	"strconv"
@@ -99,9 +98,9 @@ func (q *request) reputations(ids map[string]bool) map[string]float64 {
 		pending := missing[:0]
 		for i, id := range missing {
 			if value, ok := hits[keys[i]]; ok {
-				if parsed, err := strconv.ParseFloat(string(value), 64); err == nil {
+				if parsed, err := strconv.ParseFloat(string(value), 64); err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
 					out[id] = parsed
-					q.cache.set(keys[i], value, time.Minute, generations[id])
+					q.cache.set(keys[i], value, 10*time.Second, generations[id])
 					continue
 				}
 			}
@@ -112,6 +111,16 @@ func (q *request) reputations(ids map[string]bool) map[string]float64 {
 			return out
 		}
 	}
+	values := q.fillBatch("rep:"+q.name, missing, generations, func(id string) string { return "go:rep:" + id }, time.Minute, func() map[string]json.RawMessage {
+		return q.loadReputations(missing)
+	})
+	for id, b := range values {
+		out[id] = num(string(b))
+	}
+	return out
+}
+
+func (q *request) loadReputations(missing []string) map[string]json.RawMessage {
 	args := []any{q.now - 7*dayMS, q.now - 45*dayMS, pq.Array(missing)}
 	var metrics []M
 	if q.name == "skipsegments" {
@@ -120,7 +129,7 @@ func (q *request) reputations(ids map[string]bool) map[string]float64 {
 		// caching the fallback as if it were a successful reputation lookup.
 		pool := q.db.Stats()
 		if pool.InUse >= q.C.Postgres.HighLoadThreshold || pool.InUse >= q.C.Postgres.Max-1 || q.reputationRetryAt.Load() > time.Now().UnixMilli() || !q.selectingReputation.CompareAndSwap(false, true) {
-			return out
+			return nil
 		}
 		defer q.selectingReputation.Store(false)
 		err := guard(func() error {
@@ -137,47 +146,19 @@ func (q *request) reputations(ids map[string]bool) map[string]float64 {
 			if q.ctx.Err() == nil {
 				q.reputationRetryAt.Store(time.Now().Add(30 * time.Second).UnixMilli())
 			}
-			return out
+			return nil
 		}
 	} else {
 		metrics = q.all(query("reputation"), args...)
 	}
-	for _, v := range metrics {
-		out[str(v, "userID")] = reputation(v)
-	}
-	token := ""
-	if q.redis != nil {
-		token = uuid()
-		pipe := q.redis.Pipeline()
-		for _, id := range missing {
-			pipe.Set(q.ctx, fillKey("go:rep:"+id), token, 2*time.Minute)
-		}
-		if _, err := pipe.Exec(q.ctx); err != nil {
-			token = ""
-		}
-	}
-	var fill redis.Pipeliner
-	var fallbacks []func()
-	if token != "" {
-		fill = q.redis.Pipeline()
-	}
+	values := make(map[string]json.RawMessage, len(missing))
 	for _, id := range missing {
-		key := "go:rep:" + id
-		value := []byte(text(out[id]))
-		q.cache.set(key, value, time.Minute, generations[id])
-		if fill != nil {
-			fallbacks = append(fallbacks, q.cacheFill(q.ctx, fill, key, value, time.Minute, token))
-		}
+		values[id] = json.RawMessage("0")
 	}
-	if fill != nil {
-		_, _ = fill.Exec(q.ctx)
-		for _, fallback := range fallbacks {
-			if fallback != nil {
-				fallback()
-			}
-		}
+	for _, row := range metrics {
+		values[str(row, "userID")] = strconv.AppendFloat(nil, reputation(row), 'g', -1, 64)
 	}
-	return out
+	return values
 }
 func (q *request) nameFor(id string) string {
 	v := q.one(`SELECT "userName" FROM "userNames" WHERE "userID"=$1`, id)

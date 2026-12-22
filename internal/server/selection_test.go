@@ -70,3 +70,22 @@ func TestSelectionBudget(t *testing.T) {
 		t.Fatal("did not recover")
 	}
 }
+
+func TestReputationBatch(t *testing.T) {
+	s := redisFixture(t)
+	a, b := sha(uuid()), sha(uuid())
+	s.cache.del("go:rep:" + a)
+	q := request{Server: s, d: s.db, ctx: s.ctx, now: time.Now().UnixMilli()}
+	ids := map[string]bool{a: true, b: true}
+	q.reputations(ids)
+	for id := range ids {
+		if v, _ := s.cache.get("go:rep:" + id); string(v) != "0" {
+			t.Fatal("missing local score", id)
+		}
+	}
+	s.cache.clear()
+	q.d = nil // A hit must not require a SQL executor.
+	if len(q.reputations(ids)) != 2 {
+		t.Fatal("missing Redis scores")
+	}
+}
