@@ -238,7 +238,7 @@ func TestEncryptedBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer restored.Close()
-	if one(s.ctx, restored, `SELECT 1 FROM public."sponsorTimes" WHERE "UUID"=$1`, key) == nil || str(one(s.ctx, restored, `SELECT value FROM private.config WHERE key='version'`), "value") != "23" {
+	if one(s.ctx, restored, `SELECT 1 FROM public."sponsorTimes" WHERE "UUID"=$1`, key) == nil || str(one(s.ctx, restored, `SELECT value FROM private.config WHERE key='version'`), "value") != "24" {
 		t.Fatal("restored database mismatch")
 	}
 	d.S3Upload.Path = "fail"

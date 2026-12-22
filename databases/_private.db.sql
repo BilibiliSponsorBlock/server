@@ -1,4 +1,4 @@
--- private schema, version 23. New databases only.
+-- private schema, version 24. New databases only.
 
 CREATE TABLE private."categoryVotes" (
     "UUID" text NOT NULL,
@@ -303,7 +303,8 @@ BEGIN
                 VALUES (NEW."userID",NEW."UUID",NEW.views-OLD.views,OLD.views=0);
             RETURN NULL;
         END IF;
-        IF TG_OP <> 'INSERT' THEN INSERT INTO private.statistics_dirty_targets(owner_id,video_id) VALUES (OLD."userID",OLD."videoID"); END IF;
+        IF TG_OP='DELETE' OR (TG_OP='UPDATE' AND (OLD."userID",OLD."videoID") IS DISTINCT FROM (NEW."userID",NEW."videoID")) THEN
+            INSERT INTO private.statistics_dirty_targets(owner_id,video_id) VALUES (OLD."userID",OLD."videoID"); END IF;
         IF TG_OP <> 'DELETE' THEN
             INSERT INTO private.statistics_dirty_targets(owner_id,video_id) VALUES (NEW."userID",NEW."videoID");
             IF NEW."timeSubmitted" > extract(epoch FROM clock_timestamp())*1000 THEN
@@ -311,7 +312,8 @@ BEGIN
             END IF;
         END IF;
     ELSE
-        IF TG_OP <> 'INSERT' THEN INSERT INTO private.statistics_dirty_targets(owner_id) VALUES (OLD."userID"); END IF;
+        IF TG_OP='DELETE' OR (TG_OP='UPDATE' AND OLD."userID" IS DISTINCT FROM NEW."userID") THEN
+            INSERT INTO private.statistics_dirty_targets(owner_id) VALUES (OLD."userID"); END IF;
         IF TG_OP <> 'DELETE' THEN INSERT INTO private.statistics_dirty_targets(owner_id) VALUES (NEW."userID"); END IF;
     END IF;
     RETURN NULL;
@@ -333,7 +335,6 @@ BEGIN
         IF (TG_OP = 'DELETE' AND OLD.key = 'version') OR (TG_OP <> 'DELETE' AND NEW.key = 'version') THEN RETURN NULL; END IF;
     END IF;
     IF TG_OP = 'UPDATE' THEN
-        IF NEW IS NOT DISTINCT FROM OLD THEN RETURN NULL; END IF;
         IF relation_name = 'public.sponsorTimes' THEN
             increment := NEW.views - OLD.views;
             -- AFTER triggers cannot change the stored row. Test the remaining columns without serializing it.
@@ -345,7 +346,9 @@ BEGIN
                     RETURN NULL;
                 END IF;
                 NEW.views := OLD.views + increment;
+            ELSIF NEW IS NOT DISTINCT FROM OLD THEN RETURN NULL;
             END IF;
+        ELSIF NEW IS NOT DISTINCT FROM OLD THEN RETURN NULL;
         END IF;
     END IF;
     IF TG_OP <> 'INSERT' THEN before_data := to_jsonb(OLD); END IF;
@@ -366,4 +369,4 @@ END $$;
 
 INSERT INTO private.mirror_state (key, value) VALUES ('captureDisabled', 'true');
 
-INSERT INTO private.config (key, value) VALUES ('version', '23');
+INSERT INTO private.config (key, value) VALUES ('version', '24');

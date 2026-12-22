@@ -22,3 +22,8 @@ CREATE INDEX IF NOT EXISTS "categoryVotes_UUID"
 
 CREATE INDEX IF NOT EXISTS "portVideoVotes_UUID"
     ON "portVideoVotes" USING btree ("UUID", "userID");
+
+CREATE INDEX IF NOT EXISTS votes_by_user ON private.votes ("userID", "UUID");
+CREATE INDEX IF NOT EXISTS dirty_owner_due ON private.statistics_dirty_targets (due_at,owner_id)
+    WHERE view_uuid IS NULL AND usage_day IS NULL;
+CREATE INDEX IF NOT EXISTS mirror_directory ON private.mirror (created_at DESC,id);

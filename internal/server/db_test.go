@@ -42,7 +42,7 @@ func TestSchema(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		for k, want := range map[string]string{"public": "49", "private": "23"} {
+		for k, want := range map[string]string{"public": "50", "private": "24"} {
 			v := one(ctx, db, "select value from "+k+".config where key='version'")
 			if str(v, "value") != want {
 				t.Fatal(v)
@@ -80,7 +80,7 @@ func TestUpgradePublic47(t *testing.T) {
 	if state(ctx, s.db, "captureDisabled") != true || state(ctx, s.db, "replica") != nil || state(ctx, s.db, "snapshot") != nil {
 		t.Fatal("pre-upgrade replication state survived")
 	}
-	if one(ctx, s.db, `SELECT value FROM public.config WHERE key='version'`)["value"] != "49" {
+	if one(ctx, s.db, `SELECT value FROM public.config WHERE key='version'`)["value"] != "50" {
 		t.Fatal("public schema version was not updated")
 	}
 	q := request{Server: s, ctx: ctx, d: s.db}
@@ -126,7 +126,7 @@ func TestUpgradePrivate22(t *testing.T) {
 		AND to_regclass('private.statistics_view_receipts_applied') IS NOT NULL AS ok`)["ok"] != true {
 		t.Fatal("receipt retention indexes were not created")
 	}
-	if str(one(ctx, s.db, `SELECT value FROM private.config WHERE key='version'`), "value") != "23" {
+	if str(one(ctx, s.db, `SELECT value FROM private.config WHERE key='version'`), "value") != "24" {
 		t.Fatal("private schema version was not updated")
 	}
 	if num(one(ctx, s.db, `SELECT count(*) n FROM private.mirror_operation_receipts WHERE node_id=$1 AND operation_id=$2`, node, operation)["n"]) != 1 {
@@ -137,7 +137,7 @@ func TestUpgradePrivate22(t *testing.T) {
 func TestUnsupportedSchema(t *testing.T) {
 	s := fixture(t)
 	for _, tc := range []struct{ public, private, invalid string }{
-		{"46", "23", "public"}, {"47", "21", "private"}, {"50", "23", "public"}, {"47", "24", "private"},
+		{"46", "24", "public"}, {"47", "21", "private"}, {"51", "24", "public"}, {"47", "25", "private"},
 	} {
 		exec(s.ctx, s.db, `UPDATE public.config SET value=$1 WHERE key='version'`, tc.public)
 		exec(s.ctx, s.db, `UPDATE private.config SET value=$1 WHERE key='version'`, tc.private)

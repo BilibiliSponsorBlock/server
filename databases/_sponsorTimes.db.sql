@@ -1,4 +1,4 @@
--- public schema, version 49. New databases only.
+-- public schema, version 50. New databases only.
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA public;
 CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
@@ -190,4 +190,4 @@ CREATE TABLE public.warnings (
 
 CREATE INDEX "cidMigrationLog_video_pair" ON public."cidMigrationLog" USING btree ("videoID", "oldCid", "newCid", "migratedAt");
 
-INSERT INTO public.config (key, value) VALUES ('version', '49');
+INSERT INTO public.config (key, value) VALUES ('version', '50');

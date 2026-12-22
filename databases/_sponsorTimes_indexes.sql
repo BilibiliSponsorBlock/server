@@ -5,11 +5,6 @@ CREATE INDEX IF NOT EXISTS "sponsorTime_timeSubmitted"
     ("timeSubmitted" ASC NULLS LAST)
     TABLESPACE pg_default;
 
-CREATE INDEX IF NOT EXISTS "sponsorTime_userID"
-    ON public."sponsorTimes" USING btree
-    ("userID" COLLATE pg_catalog."default" ASC NULLS LAST)
-    TABLESPACE pg_default;
-
 CREATE INDEX IF NOT EXISTS "sponsorTimes_hashedVideoID"
     ON public."sponsorTimes" USING btree
     (service COLLATE pg_catalog."default" ASC NULLS LAST, "hashedVideoID" text_pattern_ops ASC NULLS LAST, "startTime" ASC NULLS LAST)
@@ -35,11 +30,6 @@ CREATE INDEX IF NOT EXISTS "sponsorTimes_portUUID"
 
 -- warnings
 
-CREATE INDEX IF NOT EXISTS "warnings_index"
-    ON public.warnings USING btree
-    ("userID" COLLATE pg_catalog."default" ASC NULLS LAST, "issueTime" DESC NULLS LAST, enabled DESC NULLS LAST)
-    TABLESPACE pg_default;
-
 CREATE INDEX IF NOT EXISTS "warnings_issueTime"
     ON public.warnings USING btree
     ("issueTime" ASC NULLS LAST)
@@ -60,11 +50,6 @@ CREATE INDEX IF NOT EXISTS "categoryVotes_UUID_public"
     TABLESPACE pg_default;
 
 -- videoInfo
-CREATE INDEX IF NOT EXISTS "videoInfo_videoID"
-    ON public."videoInfo" USING btree
-    ("videoID" COLLATE pg_catalog."default" ASC NULLS LAST)
-    TABLESPACE pg_default;
-
 CREATE INDEX IF NOT EXISTS "videoInfo_channelID"
     ON public."videoInfo" USING btree
     ("channelID" COLLATE pg_catalog."default" ASC NULLS LAST)
@@ -77,3 +62,11 @@ CREATE INDEX IF NOT EXISTS "portVideo_bvid"
 
 CREATE INDEX IF NOT EXISTS "portVideo_ytbid"
     ON "portVideo" USING btree ("ytbID" ASC, "hidden" ASC, "votes" ASC);
+
+-- Owner history, prefix reads, and literal substring searches.
+CREATE INDEX IF NOT EXISTS sponsor_owner_time ON public."sponsorTimes" ("userID", "timeSubmitted" DESC);
+CREATE INDEX IF NOT EXISTS sponsor_shadow_owner ON public."sponsorTimes" ("userID", "UUID") WHERE "shadowHidden"=1;
+CREATE INDEX IF NOT EXISTS archive_shadow_owner ON public."archivedSponsorTimes" ("userID", "UUID") WHERE "shadowHidden"=1;
+CREATE INDEX IF NOT EXISTS port_hash_visible ON public."portVideo" ("hashedBvID" text_pattern_ops) WHERE hidden=0 AND votes > -2;
+CREATE INDEX IF NOT EXISTS video_title_search ON public."videoInfo" USING gin (lower(title) gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS user_name_search ON public."userNames" USING gin (lower("userName") gin_trgm_ops);
