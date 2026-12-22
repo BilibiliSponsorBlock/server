@@ -22,9 +22,8 @@ func (q *request) adminNodes() result {
 	if !utf8.ValidString(search) || utf8.RuneCountInString(search) > 200 || strings.IndexFunc(search, unicode.IsControl) >= 0 {
 		return problem(400, "搜索内容不能超过 200 个字符或包含控制字符")
 	}
-	search = strings.TrimSpace(search)
-	const filter = ` FROM private.mirror WHERE $1 = '' OR strpos(lower(name),lower($1)) > 0
-		OR strpos(lower(url),lower($1)) > 0 OR strpos(id::text,lower($1)) > 0`
+	search = escapeLike(strings.TrimSpace(search))
+	const filter = ` FROM private.mirror WHERE lower(name) LIKE $1 OR lower(url) LIKE $1 OR id::text LIKE $1`
 	total := q.one(`SELECT count(*) AS n`+filter, search)["n"]
 	// Project only directory fields and bounded scalar status labels. The node
 	// controls its report; do not forward the status document or credentials.

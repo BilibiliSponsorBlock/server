@@ -45,6 +45,12 @@ func (q *request) contentPage() (contentPage, bool) {
 	return p, true
 }
 
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func escapeLike(s string) string {
+	return "%" + likeEscaper.Replace(strings.ToLower(s)) + "%"
+}
+
 func (p contentPage) args() []any {
 	args := []any{p.limit + 1, (p.page - 1) * p.limit}
 	if p.search != "" {
@@ -82,6 +88,7 @@ func (q *request) adminVideos() result {
 	default:
 		return problem(400, "片段筛选条件无效")
 	}
+	args := p.args()
 	switch {
 	case p.search == "":
 	case uuidRE.MatchString(p.search):
@@ -89,11 +96,12 @@ func (q *request) adminVideos() result {
 	case bvRE.MatchString(p.search):
 		where += ` AND s."videoID"=$3`
 	default:
-		where += ` AND (s."videoID"=$3 OR strpos(lower(v.title),lower($3))>0)`
+		where += ` AND (s."videoID"=$3 OR lower(v.title) LIKE $4 ESCAPE '\')`
+		args = append(args, escapeLike(p.search))
 	}
 	return p.result(q.all(`SELECT `+fields+`
 		FROM public."sponsorTimes" s LEFT JOIN public."videoInfo" v USING ("videoID",cid)
-		WHERE `+where+` ORDER BY s."timeSubmitted" DESC,s."UUID" DESC LIMIT $1 OFFSET $2`, p.args()...))
+		WHERE `+where+` ORDER BY s."timeSubmitted" DESC,s."UUID" DESC LIMIT $1 OFFSET $2`, args...))
 }
 
 func (q *request) adminSegment() result {
@@ -130,6 +138,7 @@ func (q *request) adminUsers() result {
 	if !valid {
 		return problem(400, "搜索或分页参数无效")
 	}
+	args := p.args()
 	sources := contentUserSources
 	where := `"userID" ~ '^[0-9a-f]{64}$'`
 	switch {
@@ -137,8 +146,9 @@ func (q *request) adminUsers() result {
 	case userRE.MatchString(p.search):
 		where = `"userID"=$3`
 	default:
+		args[2] = escapeLike(p.search)
 		sources = []string{`public."userNames"`}
-		where += ` AND strpos(lower("userName"),lower($3))>0`
+		where += ` AND lower("userName") LIKE $3 ESCAPE '\'`
 	}
 	switch p.filter {
 	case "":
@@ -162,7 +172,7 @@ func (q *request) adminUsers() result {
 		FROM ids i LEFT JOIN public."userNames" n USING ("userID")
 		LEFT JOIN public."vipUsers" v USING ("userID") LEFT JOIN public."shadowBannedUsers" b USING ("userID")
 		CROSS JOIN LATERAL (SELECT count(*) AS submissions,max("timeSubmitted") AS "lastSubmission"
-			FROM public."sponsorTimes" WHERE "userID"=i."userID") s ORDER BY i."userID"`, p.args()...))
+			FROM public."sponsorTimes" WHERE "userID"=i."userID") s ORDER BY i."userID"`, args...))
 }
 
 func (q *request) adminUser() result {
@@ -204,7 +214,7 @@ func (q *request) adminUser() result {
 				return r
 			}
 		}
-		q.after = append(q.after, func() { q.invalidate("go:rep:" + id) })
+		q.after = append(q.after, func() { q.invalidate("go:rep:"+id, "go:vip:"+id, "go:ban:u:"+id) })
 		return ok(M{"userID": id, field: enabled})
 	})
 }
@@ -224,6 +234,9 @@ func (q *request) adminShadowSubmissions(id string, enabled bool) result {
 		LIMIT 501 FOR UPDATE`, id, integer(!enabled), pq.Array(categories))
 	if len(rows) > 500 {
 		return problem(409, "涉及超过 500 条历史投稿，请取消勾选同步历史投稿后重试")
+	}
+	if len(rows) == 0 {
+		return status(200)
 	}
 	ids := make([]string, 0, len(rows))
 	videos := map[string]bool{}
