@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 )
 
@@ -69,30 +70,34 @@ func (q *request) cachedLabels(ids []string) map[string]json.RawMessage {
 		return out
 	}
 
-	// Reserve all misses before the single PostgreSQL read. Each key can be
-	// invalidated independently while the query is in flight.
-	var token string
-	if q.redis != nil {
-		token = uuid()
-		pipe := q.redis.Pipeline()
-		for _, id := range missing {
-			pipe.Set(q.ctx, fillKey(q.labelKey(id)), token, 2*time.Minute)
-		}
-		if _, err := pipe.Exec(q.ctx); err != nil {
-			token = ""
-		}
-	}
-	rows := q.labelsByID(missing)
 	for _, id := range missing {
-		out[id] = encode(rows[id])
-		q.cache.set(q.labelKey(id), out[id], ttl, generations[id])
-	}
-	if token != "" {
-		pipe := q.redis.Pipeline()
-		for _, id := range missing {
-			q.cacheFill(q.ctx, pipe, q.labelKey(id), out[id], ttl, token)
-		}
-		_, _ = pipe.Exec(q.ctx)
+		key := q.labelKey(id)
+		gen := generations[id]
+		value, err, _ := q.flight.Do("labels:"+key+":"+strconv.FormatUint(gen, 10), func() (any, error) {
+			if data, current := q.cache.get(key); data != nil && current == gen {
+				return data, nil
+			}
+			var token string
+			if q.redis != nil {
+				token = uuid()
+				if err := q.redis.Set(q.ctx, fillKey(key), token, 2*time.Minute).Err(); err != nil {
+					token = ""
+				}
+			}
+			data := encode(q.labelsByID([]string{id})[id])
+			q.cache.set(key, data, ttl, gen)
+			if token != "" {
+				pipe := q.redis.Pipeline()
+				fallback := q.cacheFill(q.ctx, pipe, key, data, ttl, token)
+				_, _ = pipe.Exec(q.ctx)
+				if fallback != nil {
+					fallback()
+				}
+			}
+			return data, nil
+		})
+		must(err)
+		out[id] = value.([]byte)
 	}
 	return out
 }
