@@ -102,6 +102,10 @@ func TestAdminStatistics(t *testing.T) {
 	if m.Community != nil || len(m.Traffic) == 0 || num(m.Traffic[0]["requests"]) != 1 || num(m.Traffic[0]["skips"]) != 1 {
 		t.Fatal("mirror must only show its own incoming traffic")
 	}
+	// Flush before verifying retention pruning in the database.
+	if err := s.flushTraffic(s.ctx, now); err != nil {
+		t.Fatal(err)
+	}
 	// The 7-day boundary itself survives.
 	if err := s.pruneAdminStatistics(s.ctx, now+7*dayMS); err != nil {
 		t.Fatal(err)

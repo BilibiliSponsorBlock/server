@@ -1,10 +1,13 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 )
@@ -16,21 +19,27 @@ type trafficCounts struct {
 	requests, skips, labels, views, submissions, votes int64
 }
 
+func (c *trafficCounts) add(other trafficCounts) {
+	c.requests += other.requests
+	c.skips += other.skips
+	c.labels += other.labels
+	c.views += other.views
+	c.submissions += other.submissions
+	c.votes += other.votes
+}
+
+type trafficShard struct {
+	sync.Mutex
+	counts map[int64]trafficCounts
+}
+
 type nodeTraffic struct {
-	mu      sync.Mutex
-	pending map[int64]trafficCounts
+	shards  [32]trafficShard
 	flushMu sync.Mutex
 }
 
 func (t *nodeTraffic) record(now int64, method, name string) {
-	hour := now / hourMS * hourMS
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.pending == nil {
-		t.pending = make(map[int64]trafficCounts)
-	}
-	c := t.pending[hour]
-	c.requests++
+	c := trafficCounts{requests: 1}
 	switch name {
 	case "skipsegments":
 		if method == http.MethodGet {
@@ -56,7 +65,34 @@ func (t *nodeTraffic) record(now int64, method, name string) {
 			c.votes++
 		}
 	}
-	t.pending[hour] = c
+	t.shards[rand.IntN(len(t.shards))].add(now/hourMS*hourMS, c)
+}
+func (s *trafficShard) add(hour int64, c trafficCounts) {
+	s.Lock()
+	defer s.Unlock()
+	if s.counts == nil {
+		s.counts = make(map[int64]trafficCounts)
+	}
+	v := s.counts[hour]
+	v.add(c)
+	s.counts[hour] = v
+}
+func (t *nodeTraffic) snapshotPending(drain bool) map[int64]trafficCounts {
+	out := make(map[int64]trafficCounts)
+	for i := range t.shards {
+		sh := &t.shards[i]
+		sh.Lock()
+		for h, c := range sh.counts {
+			v := out[h]
+			v.add(c)
+			out[h] = v
+		}
+		if drain {
+			clear(sh.counts)
+		}
+		sh.Unlock()
+	}
+	return out
 }
 
 func (s *Server) trafficNode() string {
@@ -73,13 +109,7 @@ func (s *Server) flushTraffic(ctx context.Context, now int64) error {
 	t.flushMu.Lock()
 	defer t.flushMu.Unlock()
 	hour := now / hourMS * hourMS
-	t.mu.Lock()
-	batch := t.pending
-	t.pending = make(map[int64]trafficCounts)
-	t.mu.Unlock()
-	if batch == nil {
-		batch = make(map[int64]trafficCounts)
-	}
+	batch := t.snapshotPending(true)
 	if _, ok := batch[hour]; !ok {
 		batch[hour] = trafficCounts{}
 	}
@@ -95,21 +125,11 @@ func (s *Server) flushTraffic(ctx context.Context, now int64) error {
 			views=t.views+excluded.views, submissions=t.submissions+excluded.submissions, votes=t.votes+excluded.votes`,
 			s.trafficNode(), h, max(h, s.started.UnixMilli()), c.requests, c.skips, c.labels, c.views, c.submissions, c.votes)
 		if err != nil {
-			t.mu.Lock()
 			for k, b := range batch {
-				if k < hour-7*dayMS {
-					continue
+				if k >= hour-7*dayMS {
+					t.shards[0].add(k, b)
 				}
-				p := t.pending[k]
-				p.requests += b.requests
-				p.skips += b.skips
-				p.labels += b.labels
-				p.views += b.views
-				p.submissions += b.submissions
-				p.votes += b.votes
-				t.pending[k] = p
 			}
-			t.mu.Unlock()
 			return err
 		}
 		delete(batch, h)
@@ -161,6 +181,38 @@ func (q *request) recordVote(user string) {
 		ON CONFLICT (hour_ms,user_id) DO UPDATE SET votes=a.votes+1`, q.now/hourMS*hourMS, user)
 }
 
+func (q *request) readTraffic(start, end int64) []M {
+	t := &q.traffic
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	traffic := q.all(`SELECT hour_ms AS hour,first_ms AS "firstMs",requests,skips,labels,views,submissions,votes
+		FROM private.admin_traffic WHERE node=$1 AND hour_ms BETWEEN $2 AND $3 ORDER BY hour_ms`, q.trafficNode(), start, end)
+	pending := t.snapshotPending(false)
+	if len(pending) == 0 {
+		return traffic
+	}
+	byHour := make(map[int64]M, len(traffic))
+	for _, row := range traffic {
+		byHour[int64(num(row["hour"]))] = row
+	}
+	started := q.started.UnixMilli()
+	for h, c := range pending {
+		if h < start || h > end {
+			continue
+		}
+		row := byHour[h]
+		if row == nil {
+			row = M{"hour": h, "firstMs": max(h, started)}
+			traffic = append(traffic, row)
+		}
+		for key, n := range map[string]int64{"requests": c.requests, "skips": c.skips, "labels": c.labels, "views": c.views, "submissions": c.submissions, "votes": c.votes} {
+			row[key] = int64(num(row[key])) + n
+		}
+	}
+	slices.SortFunc(traffic, func(a, b M) int { return cmp.Compare(num(a["hour"]), num(b["hour"])) })
+	return traffic
+}
+
 func (q *request) adminStatistics() result {
 	hours := 24
 	switch q.v("range") {
@@ -175,11 +227,7 @@ func (q *request) adminStatistics() result {
 	}
 	end := q.now / hourMS * hourMS
 	start := end - int64(hours-1)*hourMS
-	if err := q.flushTraffic(q.ctx, q.now); err != nil {
-		return problem(503, "本节点请求统计暂时不可用")
-	}
-	traffic := q.all(`SELECT hour_ms AS hour,first_ms AS "firstMs",requests,skips,labels,views,submissions,votes
-		FROM private.admin_traffic WHERE node=$1 AND hour_ms BETWEEN $2 AND $3 ORDER BY hour_ms`, q.trafficNode(), start, end)
+	traffic := q.readTraffic(start, end)
 	data := M{"start": start, "hours": hours, "generatedAt": q.now, "traffic": traffic}
 	if q.C.Mode != "mirror" {
 		// A single snapshot per range and minute avoids repeating lifetime counts on every refresh.
