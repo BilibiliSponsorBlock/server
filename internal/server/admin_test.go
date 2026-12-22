@@ -341,3 +341,29 @@ func TestAdminMirror(t *testing.T) {
 	adminCall(t, primary, "activity", M{}, cookie, 401)
 	adminCall(t, primary, "users", nil, cookie, 401)
 }
+
+func TestTrustedProxyHeaders(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("trustedProxies", `["192.0.2.0/24"]`)
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.trustedProxyPrefixes, err = parseTrustedProxies(c.TrustedProxies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Server{C: c}
+	r := httptest.NewRequest("GET", "http://example.org/", nil)
+	r.Header.Add("X-Forwarded-For", "203.0.113.2")
+	r.Header.Add("X-Forwarded-For", "198.51.100.1, 192.0.2.3")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.RemoteAddr = "192.0.2.4:80"
+	if s.clientIP(r) != "198.51.100.1" || !s.adminHTTPS(r) {
+		t.Fatal("trusted chain")
+	}
+	r.RemoteAddr = "203.0.113.4:80"
+	if s.clientIP(r) != "203.0.113.4" || s.adminHTTPS(r) {
+		t.Fatal("untrusted peer")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -62,6 +63,8 @@ type Config struct {
 	RedisRead                                                                                                                  RedisConfig
 	YoutubeDataAPIKey                                                                                                          string
 	Mode, ListenHost, GlobalSalt, AdminUserID, SchemaFolder, BilibiliAPIURL, BilibiliFallbackAPIURL                            string
+	TrustedProxies                                                                                                             []string
+	trustedProxyPrefixes                                                                                                       []netip.Prefix
 	Port, MinUserIDLength, MaximumPrefix, MaxNumberOfActiveWarnings, HoursAfterWarningExpires, MaxConnections, MaxResponseTime int
 	MaxRewardTimePerSegmentInSeconds, PoiMinimumStartTime                                                                      float64
 	CreateDatabaseIfNotExist, RedisRateLimit                                                                                   bool
@@ -116,7 +119,7 @@ func (env dotEnv) overlay(dst, src map[string]any, prefix string) error {
 		}
 		if s := env.get(prefix + k); s != "" {
 			switch val.(type) {
-			case bool, float64:
+			case bool, float64, []any:
 				var v any
 				if json.Unmarshal([]byte(s), &v) != nil {
 					return fmt.Errorf("invalid %s", prefix+k)
@@ -232,6 +235,39 @@ func mirrorOrigin(raw string) *url.URL {
 }
 
 var listenHostname = regexp.MustCompile(`(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.?$`)
+var categoryKeyRE = regexp.MustCompile(`^[a-z][a-z_-]*$`)
+
+func parseTrustedProxies(list []string) ([]netip.Prefix, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	out := make([]netip.Prefix, 0, len(list))
+	for _, raw := range list {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if strings.Contains(raw, "/") {
+			p, err := netip.ParsePrefix(raw)
+			if err != nil {
+				return nil, fmt.Errorf("invalid trustedProxies entry %q", raw)
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid trustedProxies entry %q", raw)
+		}
+		addr = addr.Unmap()
+		bits := 128
+		if addr.Is4() {
+			bits = 32
+		}
+		out = append(out, netip.PrefixFrom(addr, bits))
+	}
+	return out, nil
+}
 
 func (c Config) Validate() error {
 	if !slices.Contains([]string{"", "production", "mirror", "development", "test", "init-db-and-exit"}, c.Mode) {
@@ -252,8 +288,11 @@ func (c Config) Validate() error {
 	if r := c.RedisRead; r.Enabled && (!c.Redis.Enabled || r.Socket.Host == "" || r.Socket.Port < 1 || r.Socket.Port > 65535 || r.Weight < 0) {
 		return errors.New("invalid Redis replica configuration")
 	}
+	if _, err := parseTrustedProxies(c.TrustedProxies); err != nil {
+		return err
+	}
 	for k, v := range c.Categories {
-		if !regexp.MustCompile(`^[a-z][a-z_-]*$`).MatchString(k) || v.MinimumSkipDuration < 0 || v.FullVideoPriority < 0 {
+		if !categoryKeyRE.MatchString(k) || v.MinimumSkipDuration < 0 || v.FullVideoPriority < 0 {
 			return cErr(k)
 		}
 		for _, a := range v.Actions {

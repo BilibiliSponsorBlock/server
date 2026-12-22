@@ -113,7 +113,7 @@ func testFrontend(t *testing.T, f *fixture, p *process) {
 	}
 	for _, path := range []string{"/", "/rank", "/community", "/install", "/rank?sort=views", "/community/"} {
 		r := p.request(t, "GET", path, nil, 200)
-		if !bytes.Equal(r.body, index) || !strings.Contains(r.header.Get("Content-Type"), "text/html") || !strings.Contains(r.header.Get("Cache-Control"), "max-age=0") {
+		if !bytes.Equal(r.body, index) || !strings.Contains(r.header.Get("Content-Type"), "text/html") || !strings.Contains(r.header.Get("Cache-Control"), "no-cache") {
 			hint := ""
 			if bytes.Contains(r.body, []byte("local.adguard.org")) {
 				hint = "; local AdGuard rewrote the response: run this byte-integrity test in an environment without HTTP injection"

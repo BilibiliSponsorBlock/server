@@ -32,11 +32,15 @@ type adminIdentity struct {
 }
 
 func (q *request) adminIdentity() adminIdentity {
-	role, id := "primary", q.C.AdminUserID
-	if q.C.Mode == "mirror" {
-		role, id = "mirror", q.C.Mirror.AdminUserID
+	c := &q.C
+	role, id := "primary", c.AdminUserID
+	if c.Mode == "mirror" {
+		role, id = "mirror", c.Mirror.AdminUserID
 	}
-	scope := strings.Join([]string{role, id, q.C.Postgres.Host, text(q.C.Postgres.Port), q.C.Postgres.DB, q.C.Mirror.PublicURL}, "\x00")
+	if a := q.adminID; a.role == role && a.id == id {
+		return a
+	}
+	scope := strings.Join([]string{role, id, c.Postgres.Host, text(c.Postgres.Port), c.Postgres.DB, c.Mirror.PublicURL}, "\x00")
 	return adminIdentity{role, id, "bsb:admin:" + sha(scope) + ":"}
 }
 
@@ -71,7 +75,7 @@ func (a adminIdentity) cookie(kind string) string { return "bsb_" + a.role + "_"
 
 func (q *request) adminCookie(a adminIdentity, kind, value string, lifetime time.Duration) {
 	http.SetCookie(q.w, &http.Cookie{Name: a.cookie(kind), Value: value, Path: "/admin/", MaxAge: int(lifetime.Seconds()),
-		HttpOnly: true, Secure: adminHTTPS(q.r), SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: q.adminHTTPS(q.r), SameSite: http.SameSiteStrictMode})
 }
 
 func (q *request) adminKey(a adminIdentity, kind string) string {
@@ -193,12 +197,15 @@ func (q *request) adminLogout(a adminIdentity) result {
 
 func (q *request) adminAuthenticate(a adminIdentity) result {
 	// The shared ceiling also applies when a forwarding header is not trustworthy.
-	for key, max := range map[string]int{"total": 100, "ip:" + sha(q.ip): 15} {
-		n, err := limitScript.Run(q.ctx, q.redis, []string{a.prefix + "attempts:" + key}, 300000).Int()
+	for _, lim := range []struct {
+		key string
+		max int
+	}{{"ip:" + sha(q.ip), 15}, {"total", 100}} {
+		n, err := limitScript.Run(q.ctx, q.redis, []string{a.prefix + "attempts:" + lim.key}, 300000).Int()
 		if err != nil {
 			return problem(503, "登录服务不可用，请检查 Redis")
 		}
-		if n > max {
+		if n > lim.max {
 			return problem(429, "尝试次数过多，请 5 分钟后重试")
 		}
 	}

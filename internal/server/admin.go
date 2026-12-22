@@ -40,6 +40,7 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 			}
 		default:
 			if strings.HasPrefix(p, "assets/") && filepath.IsLocal(p) && !strings.ContainsAny(p, `\:`) && !strings.Contains(p, "/.") && (strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".css")) {
+				h.Set("Cache-Control", "public, max-age=31536000, immutable")
 				http.ServeFile(w, r, filepath.Join("web/dist/admin", p))
 				return
 			}
@@ -51,10 +52,7 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if forwarded := strings.TrimSpace(strings.SplitN(r.Header.Get("X-Forwarded-For"), ",", 2)[0]); net.ParseIP(forwarded) != nil {
-		ip = forwarded
-	}
+	ip := s.clientIP(r)
 	q := &request{Server: s, w: w, r: r, ctx: ctx, d: s.db, now: time.Now().UnixMilli(), ip: ip, query: r.URL.Query(), name: strings.TrimPrefix(p, "api/")}
 	defer func() {
 		if x := recover(); x != nil {
@@ -66,8 +64,8 @@ func (s *Server) serveAdmin(w http.ResponseWriter, r *http.Request) {
 	q.write(q.adminAPI())
 }
 
-func adminHTTPS(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+func (s *Server) adminHTTPS(r *http.Request) bool {
+	return r.TLS != nil || s.isTrustedProxy(r.RemoteAddr) && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 func adminLocal(r *http.Request) bool {
@@ -83,7 +81,8 @@ func (q *request) adminAPI() result {
 	if r.Method != "GET" && r.Method != "POST" {
 		return problem(405, "请求方法不支持")
 	}
-	if !adminHTTPS(r) && !adminLocal(r) {
+	https := q.adminHTTPS(r)
+	if !https && !adminLocal(r) {
 		return problem(403, "请通过 HTTPS 或本机回环地址访问管理台")
 	}
 	// Browsers cannot send this header cross-origin without a successful preflight.
@@ -92,7 +91,7 @@ func (q *request) adminAPI() result {
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)
-		if err != nil || !strings.EqualFold(u.Host, r.Host) || !(u.Scheme == "https" && adminHTTPS(r) || u.Scheme == "http" && adminLocal(r) && !adminHTTPS(r)) {
+		if err != nil || !strings.EqualFold(u.Host, r.Host) || !(u.Scheme == "https" && https || u.Scheme == "http" && adminLocal(r) && !https) {
 			return problem(403, "请求来源不匹配")
 		}
 	}

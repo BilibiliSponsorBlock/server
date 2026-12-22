@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -105,6 +106,8 @@ type Server struct {
 	stats                   *statistics
 	traffic                 nodeTraffic
 	ota                     otaCache
+	adminID                 adminIdentity
+	refreshing              sync.Map
 }
 
 func New(c Config) (*Server, error) {
@@ -112,7 +115,9 @@ func New(c Config) (*Server, error) {
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	c.trustedProxyPrefixes, _ = parseTrustedProxies(c.TrustedProxies)
 	s := &Server{C: c, ctx: ctx, stop: cancel, started: time.Now(), client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, version: sha(string(encode(c.Categories)))[:16]}
+	s.adminID = (&request{Server: s}).adminIdentity()
 	s.cache = newCache(c.Redis.ClientCacheSize)
 	var err error
 	s.db, err = connect(ctx, c)
@@ -314,9 +319,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Access-Control-Allow-Methods", "*")
 	h.Set("Access-Control-Allow-Headers", "*, Authorization")
 	h.Set("Access-Control-Expose-Headers", "X-Mirror-Write-Status, X-Mirror-Operation-ID")
-	h.Set("X-Request-ID", uuid())
 	if raw := r.Header.Get("X-Request-ID"); len(raw) >= 8 && len(raw) <= 128 && requestID.MatchString(raw) {
 		h.Set("X-Request-ID", raw)
+	} else {
+		h.Set("X-Request-ID", uuid())
 	}
 	if r.Method == "OPTIONS" {
 		w.WriteHeader(204)
@@ -336,10 +342,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if name == "mirror" || name == "update" || name == "videolabels/batch" || isPanel(name) {
 		h.Set("Cache-Control", "no-store")
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if p := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); net.ParseIP(p) != nil {
-		ip = p
-	}
+	ip := s.clientIP(r)
 	if s.C.Mode == "test" {
 		ip = "127.0.0.1"
 	}
@@ -422,8 +425,59 @@ func (s *Server) web(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := w.Header()
-	h.Set("Cache-Control", "public, max-age=0")
+	if strings.HasPrefix(p, "/assets/") {
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "no-cache")
+	}
 	http.ServeFile(w, r, file)
+}
+
+func (s *Server) isTrustedProxy(remoteAddr string) bool {
+	if len(s.C.trustedProxyPrefixes) == 0 {
+		return false
+	}
+	host := remoteAddr
+	if h, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range s.C.trustedProxyPrefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) clientIP(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	if !s.isTrustedProxy(ip) {
+		return ip
+	}
+	xff := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	if xff == "" {
+		return ip
+	}
+	parts := strings.Split(xff, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		candidate := strings.TrimSpace(parts[i])
+		if net.ParseIP(candidate) == nil {
+			break
+		}
+		ip = candidate
+		if !s.isTrustedProxy(candidate) {
+			break
+		}
+	}
+	return ip
 }
 func isPanel(name string) bool {
 	return slices.Contains([]string{"overview", "leaderboard", "contributionstats", "communitystats"}, name)

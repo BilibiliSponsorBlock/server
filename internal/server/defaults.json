@@ -46,6 +46,7 @@
   "adminUserID": "",
   "globalSalt": null,
   "mode": "",
+  "trustedProxies": [],
   "bilibiliApiURL": "https://api.bilibili.com",
   "bilibiliFallbackApiURL": "",
   "youtubeDataAPIKey": "",
