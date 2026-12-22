@@ -439,10 +439,10 @@ func (q *request) labels(id, p string) result {
 			return encode(q.labelsByID([]string{id})[id])
 		}))
 	}
-	load := func() []byte {
+	loadPrefix := func(prefix string) []byte {
 		out := []M{}
 		idx := map[string]int{}
-		for _, row := range q.labelRows(`"hashedVideoID" LIKE $1`, p+"%") {
+		for _, row := range q.labelRows(`"hashedVideoID" LIKE $1`, prefix+"%") {
 			video := str(row, "videoID")
 			i, ok := idx[video]
 			if !ok {
@@ -455,9 +455,21 @@ func (q *request) labels(id, p string) result {
 		return encode(out)
 	}
 	if len(p) > 4 {
-		return q.etag(load())
+		prefix := p[:4]
+		data := q.cached(q.ctx, "go:label:"+q.version+":prefix:"+prefix, q.segmentTTL(prefix), func() []byte {
+			return loadPrefix(prefix)
+		})
+		var groups []M
+		must(json.Unmarshal(data, &groups))
+		filtered := groups[:0]
+		for _, group := range groups {
+			if strings.HasPrefix(sha(str(group, "videoID")), p) {
+				filtered = append(filtered, group)
+			}
+		}
+		return q.etag(encode(filtered))
 	}
-	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":prefix:"+p, q.segmentTTL(p), load))
+	return q.etag(q.cached(q.ctx, "go:label:"+q.version+":prefix:"+p, q.segmentTTL(p), func() []byte { return loadPrefix(p) }))
 }
 func (q *request) portRead(id, p string) result {
 	if p != "" && (len(p) > 64 || !prefixRE.MatchString(p)) {
@@ -476,7 +488,7 @@ func (q *request) portRead(id, p string) result {
 		arg = key + "%"
 	}
 	load := func() []byte {
-		return encode(q.all(`SELECT "bvID",cid,"ytbID","UUID",votes,locked FROM "portVideo" WHERE hidden=0 AND votes > -2 AND `+where, arg))
+		return encode(q.all(`SELECT "bvID",cid,"ytbID","UUID",votes,locked,"hashedBvID" FROM "portVideo" WHERE hidden=0 AND votes > -2 AND `+where, arg))
 	}
 	var data []byte
 	if len(p) > 0 && len(p) < 3 {
@@ -487,10 +499,22 @@ func (q *request) portRead(id, p string) result {
 	var out []M
 	must(json.Unmarshal(data, &out))
 	if p != "" {
-		return ok(slices.DeleteFunc(out, func(v M) bool { return !strings.HasPrefix(sha(str(v, "bvID")), p) }))
+		filtered := make([]M, 0, len(out))
+		for _, v := range out {
+			h := str(v, "hashedBvID")
+			if h == "" {
+				h = sha(str(v, "bvID"))
+			}
+			if strings.HasPrefix(h, p) {
+				delete(v, "hashedBvID")
+				filtered = append(filtered, v)
+			}
+		}
+		return ok(filtered)
 	}
 	for _, r := range out {
 		if !q.has("cid") || q.v("cid") == str(r, "cid") {
+			delete(r, "hashedBvID")
 			return ok(r)
 		}
 	}
