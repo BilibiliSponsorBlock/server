@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { pollVisible } from "./poll";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, CheckCircle2, CircleAlert, Clock3, RefreshCw, Server } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
+import { formatDateTime } from "@/lib/format";
 import { Feedback, Loading, StatusBadge } from "./shared";
 import { api } from "./api";
 
@@ -19,7 +21,7 @@ type Status = {
 };
 
 function when(s?: string | null) {
-  return s ? new Date(s).toLocaleString("zh-CN", { hour12: false }) : "—";
+  return s ? formatDateTime(s) || "—" : "—";
 }
 
 function Metric({ label, children, note }: { label: string; children: ReactNode; note: string }) {
@@ -99,31 +101,34 @@ export function Overview({ mirror }: { mirror: boolean }) {
   const [error, setError] = useState("");
   const [requested, setRequested] = useState(false);
   const [revision, setRevision] = useState(0);
+  const syncTimerRef = useRef<number | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
-    let timer: number;
-    async function load() {
-      let delay = 15000;
+    return pollVisible(async signal => {
       try {
-        const next = await api<Status>("overview", undefined, controller.signal);
-        if (controller.signal.aborted) return;
+        const next = await api<Status>("overview", undefined, signal);
+        if (signal.aborted) return;
         setData(next);
         setError("");
-        if (next.syncing || !next.ready) delay = 3000;
+        if (next.syncing || !next.ready) return 3_000;
       } catch (err) {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "状态读取失败");
-      } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(load, delay);
+        if (!signal.aborted) setError(err instanceof Error ? err.message : "状态读取失败");
       }
-    }
-    void load();
-    return () => { controller.abort(); window.clearTimeout(timer); };
+      return 15_000;
+    });
   }, [revision]);
+  useEffect(() => () => {
+    if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+  }, []);
   async function sync() {
     setRequested(true);
     try { await api("sync", {}); }
     catch (e) { setError(e instanceof Error ? e.message : "同步请求失败"); setRequested(false); return; }
-    window.setTimeout(() => { setRequested(false); setRevision(v => v + 1); }, 1500);
+    if (syncTimerRef.current !== null) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      setRequested(false);
+      setRevision(v => v + 1);
+    }, 1500);
   }
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">

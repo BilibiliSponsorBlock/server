@@ -1,5 +1,34 @@
-export const formatNumber = (value: number) =>
-  new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 0 }).format(value);
+const integerFormatter = new Intl.NumberFormat("zh-CN", {
+  maximumFractionDigits: 0,
+});
+
+const updatedFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+const dateTimeShortFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+export const formatNumber = (value: number) => integerFormatter.format(value);
 
 export function compactNumber(value: number) {
   if (value >= 1e8) return `${Number((value / 1e8).toFixed(1))} 亿`;
@@ -17,16 +46,17 @@ export function formatDuration(ms: number) {
 
 export function formatUpdated(value: string) {
   const date = new Date(value);
-  return Number.isFinite(date.getTime())
-    ? new Intl.DateTimeFormat("zh-CN", {
-        timeZone: "Asia/Shanghai",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      }).format(date)
-    : "";
+  return Number.isFinite(date.getTime()) ? updatedFormatter.format(date) : "";
+}
+
+export function formatDateTime(value: string | number) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? dateTimeFormatter.format(date) : "";
+}
+
+export function formatDateTimeShort(value: string | number) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? dateTimeShortFormatter.format(date) : "";
 }
 
 export const categoryNames: Record<string, string> = {

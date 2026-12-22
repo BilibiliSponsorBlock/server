@@ -1,3 +1,4 @@
+import { pollVisible } from "./poll";
 import { useEffect, useRef, useState } from "react";
 import { Copy, Plus, RefreshCw, Search } from "lucide-react";
 import { BuildVersion } from "@/components/build-version";
@@ -6,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatDateTime } from "@/lib/format";
 import { ConfirmDialog, Feedback, Loading, Pager, StatusBadge, type Confirmation } from "./shared";
 import { api } from "./api";
 import { MirrorBackups } from "./MirrorBackups";
@@ -33,7 +35,7 @@ type NodePage = { items: MirrorNode[]; page: number; limit: number; total: numbe
 type Invitation = { id: string; token: string };
 
 function when(value: string | null) {
-  return value ? <time dateTime={value}>{new Date(value).toLocaleString("zh-CN", { hour12: false })}</time> : "—";
+  return value ? <time dateTime={value}>{formatDateTime(value) || "—"}</time> : "—";
 }
 
 function InvitationResult({ invitation, dismiss }: { invitation: Invitation; dismiss: () => void }) {
@@ -88,11 +90,10 @@ export default function Nodes() {
   const [invitation, setInvitation] = useState<Invitation | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
     const params = new URLSearchParams({ q: filter.q, page: String(filter.page), limit: "20" });
-    let timer: number;
-    async function load() {
+    setData(null);
+    setListError("");
+    return pollVisible(async signal => {
       try {
         const page = await api<NodePage>(`nodes?${params}`, undefined, signal);
         if (signal.aborted) return;
@@ -100,17 +101,9 @@ export default function Nodes() {
         setListError("");
       } catch (error) {
         if (!signal.aborted) setListError(error instanceof Error ? error.message : "加载节点失败");
-      } finally {
-        if (!signal.aborted) timer = window.setTimeout(load, 30_000);
       }
-    }
-    setData(null);
-    setListError("");
-    void load();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
+      return 30_000;
+    });
   }, [filter]);
 
   function ask(node?: MirrorNode) {

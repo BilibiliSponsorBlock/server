@@ -1,7 +1,9 @@
+import { pollVisible } from "./poll";
 import { useEffect, useState } from "react";
 import { ChevronDown, DatabaseBackup, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatDateTime } from "@/lib/format";
 import { api } from "./api";
 import { ConfirmDialog, Feedback, Loading, Pager, StatusBadge, type Confirmation } from "./shared";
 
@@ -29,7 +31,7 @@ function size(bytes: number) {
 function SnapshotRow({ snapshot: s }: { snapshot: Snapshot }) {
   return <div className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm tabular-nums">
     <div className="min-w-0 space-y-1 wrap-anywhere">
-      <div className="font-medium">{new Date(s.created).toLocaleString("zh-CN", { hour12: false })} · 游标 {s.cursor ?? "—"}</div>
+      <div className="font-medium">{formatDateTime(s.created)} · 游标 {s.cursor ?? "—"}</div>
       <div className="font-mono text-xs text-muted-foreground">{s.id}</div>
     </div>
     <div className="text-xs leading-5 text-muted-foreground">
@@ -56,7 +58,7 @@ function BackupJob({ job }: { job: Backups["job"] }) {
     cleanupFailed: "S3 上传已完成，临时文件清理失败，请检查主站日志。",
   }[job.state];
   return <Feedback kind={job.state === "done" ? "success" : "error"}>
-    {job.finished && `${new Date(job.finished).toLocaleString("zh-CN", { hour12: false })} · `}{message}
+    {job.finished && `${formatDateTime(job.finished)} · `}{message}
   </Feedback>;
 }
 
@@ -72,28 +74,21 @@ export function MirrorBackups() {
 
   useEffect(() => {
     if (submitting) return;
-    const controller = new AbortController();
-    let timer: number;
-    async function load() {
-      let delay = 30_000;
+    setLoading(true);
+    return pollVisible(async signal => {
       try {
-        const next = await api<Backups>(`backups?page=${query.page}`, undefined, controller.signal);
-        if (controller.signal.aborted) return;
-        if (next.busy) delay = 2_000;
+        const next = await api<Backups>(`backups?page=${query.page}`, undefined, signal);
+        if (signal.aborted) return;
         setData(next);
         setError("");
+        if (next.busy) return 2_000;
       } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "读取备份失败");
+        if (!signal.aborted) setError(e instanceof Error ? e.message : "读取备份失败");
       } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-          timer = window.setTimeout(load, delay);
-        }
+        if (!signal.aborted) setLoading(false);
       }
-    }
-    setLoading(true);
-    void load();
-    return () => { controller.abort(); window.clearTimeout(timer); };
+      return 30_000;
+    });
   }, [query, submitting]);
 
   async function start() {

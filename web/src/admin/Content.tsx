@@ -8,6 +8,7 @@ import { Item, ItemActions, ItemContent, ItemGroup } from '@/components/ui/item'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { formatDateTimeShort } from '@/lib/format'
 import { ConfirmDialog, Feedback, Loading, Pager, StatusBadge, type Confirmation } from './shared'
 import { api } from './api'
 
@@ -153,7 +154,7 @@ function ContentList<T>({ route, searchLabel, filters, options, render }: ListPr
       onClick={() => search(query.q, query.filter, query.page)}>重新加载</Button></Feedback>}
     {notice && <Feedback kind="success">{notice}</Feedback>}
     {busy && <Loading>{saving ? '正在保存…' : '正在加载…'}</Loading>}
-    {data && <Card key={JSON.stringify(query)} className="@container overflow-hidden" aria-label="搜索结果" aria-busy={busy}>
+    {data && <Card className="@container overflow-hidden" aria-label="搜索结果" aria-busy={busy}>
       {data.items.length === 0 ? <CardDescription className="p-10 text-center">没有符合条件的记录</CardDescription> : <>
         {route === 'users' && pager}
         {render(data.items, requestSave, busy)}
@@ -179,7 +180,7 @@ function range(s: Segment) {
 }
 
 function submitted(at: number) {
-  return new Date(at).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+  return formatDateTimeShort(at)
 }
 
 function VideoRow({ segment: s, mirror, save, busy }: {
