@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/url"
 	"slices"
+	"sort"
 	"strings"
 )
 
@@ -251,10 +252,7 @@ func region(a, b preview, ps []pair, start, end float64) string {
 	}
 	for side, src := range []preview{a, b} {
 		for _, t := range []float64{start, end} {
-			idx := slices.IndexFunc(src.Frames, func(f frame) bool { return f.Time >= t })
-			if idx < 0 {
-				idx = len(src.Frames)
-			}
+			idx := sort.Search(len(src.Frames), func(i int) bool { return src.Frames[i].Time >= t })
 			for _, pos := range []int{idx - 1, idx} {
 				if pos < 0 && t <= 10 || pos >= len(src.Frames) && src.Duration-t <= 10 {
 					continue
@@ -263,8 +261,8 @@ func region(a, b preview, ps []pair, start, end float64) string {
 					return "insufficient_segment_coverage"
 				}
 				at := src.Frames[pos].Time
-				pi := slices.IndexFunc(ps, func(p pair) bool { return p.at(side) == at })
-				if pi < 0 {
+				pi := sort.Search(len(ps), func(i int) bool { return ps[i].at(side) >= at })
+				if pi == len(ps) || ps[pi].at(side) != at {
 					return "segment_boundary_unverified"
 				}
 				p := ps[pi]

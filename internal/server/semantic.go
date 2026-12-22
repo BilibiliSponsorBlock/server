@@ -3,6 +3,7 @@ package server
 import (
 	"math"
 	"slices"
+	"sort"
 )
 
 func median(samples []float64) float64 {
@@ -14,8 +15,12 @@ func median(samples []float64) float64 {
 }
 func within(ps []pair, start, end float64) []pair {
 	a := []pair{}
-	for _, p := range ps {
-		if p.Old >= start && p.Old <= end && p.New >= start-1 && p.New <= end+1 {
+	lo := sort.Search(len(ps), func(i int) bool { return ps[i].Old >= start })
+	for _, p := range ps[lo:] {
+		if p.Old > end {
+			break
+		}
+		if p.New >= start-1 && p.New <= end+1 {
 			a = append(a, p)
 		}
 	}
@@ -107,24 +112,28 @@ func semanticSkip(a, b preview, ps []pair, s M) (M, bool) {
 	corePairs, windowPairs := within(ps, start, end), within(ps, from, to)
 	core, context := timeline(corePairs, start, end), timeline(windowPairs, from, to)
 	var thirds [3]int
-	for i := range thirds {
-		for _, p := range corePairs {
-			if p.Info && p.structure() && p.Old >= start+(end-start)*float64(i)/3 && p.Old <= start+(end-start)*float64(i+1)/3 {
+	for _, p := range corePairs {
+		if !p.Info || !p.structure() {
+			continue
+		}
+		for i := range thirds {
+			if p.Old >= start+(end-start)*float64(i)/3 && p.Old <= start+(end-start)*float64(i+1)/3 {
 				thirds[i]++
 			}
 		}
 	}
 	strong := anchors(windowPairs)
 	maxOffset := drift(strong)
+	lo, hi := 0, 0
 	for t := from; t < to; t += 15 {
-		var set []pair
-		for _, p := range strong {
-			if p.Old >= t && p.Old < t+30 {
-				set = append(set, p)
-			}
+		for lo < len(strong) && strong[lo].Old < t {
+			lo++
 		}
-		if len(set) >= 3 {
-			maxOffset = max(maxOffset, drift(set))
+		for hi < len(strong) && strong[hi].Old < t+30 {
+			hi++
+		}
+		if hi-lo >= 3 {
+			maxOffset = max(maxOffset, drift(strong[lo:hi]))
 		}
 	}
 	boundaries := []M{}
@@ -163,12 +172,16 @@ func semanticSkip(a, b preview, ps []pair, s M) (M, bool) {
 					dest = a
 				}
 				tt := p.at(1 - side)
-				idx := slices.IndexFunc(dest.Frames, func(f frame) bool { return f.Time == tt })
-				if idx < 0 {
+				idx := sort.Search(len(dest.Frames), func(i int) bool { return dest.Frames[i].Time >= tt })
+				if idx == len(dest.Frames) || dest.Frames[idx].Time != tt {
 					continue
 				}
-				for _, f := range src.Frames {
-					if math.Abs(f.Time-tt) > 10 || !(f.Time < t-1 && tt >= t || f.Time > t+1 && tt < t) {
+				first := sort.Search(len(src.Frames), func(i int) bool { return src.Frames[i].Time >= tt-10 })
+				for _, f := range src.Frames[first:] {
+					if f.Time > tt+10 {
+						break
+					}
+					if !(f.Time < t-1 && tt >= t || f.Time > t+1 && tt < t) {
 						continue
 					}
 					x, y := f, dest.Frames[idx]
