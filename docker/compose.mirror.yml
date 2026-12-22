@@ -15,10 +15,44 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "${POSTGRES_CPU_LIMIT:-2}"
+          memory: ${POSTGRES_MEMORY_LIMIT:-1g}
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
   redis:
     image: redis:7.4.11-alpine
     restart: unless-stopped
-    command: [redis-server, --save, "", --appendonly, "no"]
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - "${REDIS_MAXMEMORY:-256mb}"
+      - --maxmemory-policy
+      - allkeys-lru
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          cpus: "${REDIS_CPU_LIMIT:-1}"
+          memory: ${REDIS_MEMORY_LIMIT:-384m}
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
   server:
     image: ${BSB_IMAGE:-ghcr.io/bilibilisponsorblock/server-go:latest}
     restart: unless-stopped
@@ -29,7 +63,7 @@ services:
       database:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - path: ${BSB_ENV_PATH:-./.env}
         required: false
@@ -60,12 +94,26 @@ services:
       - node-state:/var/lib/bsb/node
       - backups:/var/lib/bsb/backups
       - cid-cache:/usr/src/app/databases/cache/cid
+    deploy:
+      resources:
+        limits:
+          cpus: "${BSB_CPU_LIMIT:-2}"
+          memory: ${BSB_MEMORY_LIMIT:-1g}
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
     stop_grace_period: 30s
   watchtower:
     image: ghcr.io/nicholas-fedor/watchtower:latest
     restart: unless-stopped
     deploy:
       replicas: ${BSB_WATCHTOWER_REPLICAS:-1}
+      resources:
+        limits:
+          cpus: "${WATCHTOWER_CPU_LIMIT:-0.5}"
+          memory: ${WATCHTOWER_MEMORY_LIMIT:-128m}
     labels:
       com.centurylinklabs.watchtower.scope: ${COMPOSE_PROJECT_NAME:-bsb-mirror}
       com.centurylinklabs.watchtower.enable: "false"
@@ -81,6 +129,11 @@ services:
         target: /var/run/docker.sock
         bind:
           create_host_path: false
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
 volumes:
   database:
   node-state:
