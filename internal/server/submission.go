@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lib/pq"
 	"io"
 	"math"
 	"net/http"
@@ -160,9 +161,18 @@ func (q *request) videoDetails(id string, force bool, acceptCached func(videoDet
 	return v, nil
 }
 func (q *request) saveVideo(v videoDetail) {
-	for _, p := range v.Pages {
-		q.exec(`INSERT INTO public."videoInfo" AS t("videoID",cid,"channelID",title,part,"partTitle",published) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT("videoID",cid) DO UPDATE SET "channelID"=coalesce(nullif(t."channelID",''),excluded."channelID"),title=coalesce(nullif(t.title,''),excluded.title),part=coalesce(nullif(t.part,0),excluded.part),"partTitle"=coalesce(nullif(t."partTitle",''),excluded."partTitle"),published=coalesce(nullif(t.published,0),excluded.published) WHERE t."channelID"='' OR t.title='' OR t.part=0 OR t."partTitle" IS NULL OR t."partTitle"='' OR t.published=0`, v.ID, p.CID, v.AuthorID, v.Title, p.Page, p.Part, v.Published)
+	if len(v.Pages) == 0 {
+		return
 	}
+	cids := make([]string, len(v.Pages))
+	parts := make([]int64, len(v.Pages))
+	partTitles := make([]string, len(v.Pages))
+	for i, p := range v.Pages {
+		cids[i] = p.CID
+		parts[i] = int64(p.Page)
+		partTitles[i] = p.Part
+	}
+	q.exec(`INSERT INTO public."videoInfo" AS t("videoID",cid,"channelID",title,part,"partTitle",published) SELECT DISTINCT ON (u.cid) $1,u.cid,$2,$3,u.part,u.part_title,$4 FROM unnest($5::text[],$6::bigint[],$7::text[]) WITH ORDINALITY AS u(cid,part,part_title,ord) ORDER BY u.cid,u.ord ON CONFLICT("videoID",cid) DO UPDATE SET "channelID"=coalesce(nullif(t."channelID",''),excluded."channelID"),title=coalesce(nullif(t.title,''),excluded.title),part=coalesce(nullif(t.part,0),excluded.part),"partTitle"=coalesce(nullif(t."partTitle",''),excluded."partTitle"),published=coalesce(nullif(t.published,0),excluded.published) WHERE t."channelID"='' OR t.title='' OR t.part=0 OR t."partTitle" IS NULL OR t."partTitle"='' OR t.published=0`, v.ID, v.AuthorID, v.Title, v.Published, pq.Array(cids), pq.Array(parts), pq.Array(partTitles))
 }
 func (q *request) temporary(user, channel string) bool {
 	if q.redis == nil || channel == "" {
