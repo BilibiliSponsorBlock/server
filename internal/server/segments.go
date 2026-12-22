@@ -189,31 +189,32 @@ func (q *request) readSegments() result {
 	if string(data) == "[]" {
 		return q.etag(data)
 	}
-	var candidates []M
+	var candidates []segmentCandidate
 	must(json.Unmarshal(data, &candidates))
 	type group struct{ id, cid string }
-	buckets := map[group][]M{}
+	buckets := map[group][]*segmentCandidate{}
 	order := []group{}
 	owners := map[string]bool{}
 	var idsHidden, videos, cids, times pq.StringArray
-	filtered := candidates[:0]
-	for _, s := range candidates {
-		if !strings.HasPrefix(str(s, "hashedVideoID"), p) || !q.C.supports(str(s, "category"), str(s, "actionType")) {
+	filtered := make([]*segmentCandidate, 0, len(candidates))
+	for i := range candidates {
+		s := &candidates[i]
+		if !strings.HasPrefix(s.HashedVideoID, p) || !q.C.supports(s.Category, s.ActionType) {
 			continue
 		}
-		g := group{str(s, "videoID"), str(s, "cid")}
+		g := group{s.VideoID, s.CID}
 		if cid := q.v("cid"); cid != "" && cid != g.cid {
 			continue
 		}
-		if num(s["shadowHidden"]) != 0 {
+		if s.ShadowHidden != 0 {
 			// Only the primary can match the submitting IP, including for cached rows.
 			if q.C.Mode == "mirror" {
 				continue
 			}
-			idsHidden = append(idsHidden, str(s, "UUID"))
+			idsHidden = append(idsHidden, s.UUID)
 			videos = append(videos, g.id)
 			cids = append(cids, g.cid)
-			times = append(times, text(s["timeSubmitted"]))
+			times = append(times, text(s.TimeSubmitted))
 		}
 		filtered = append(filtered, s)
 	}
@@ -229,10 +230,10 @@ func (q *request) readSegments() result {
 		}
 	}
 	for _, s := range filtered {
-		if num(s["shadowHidden"]) != 0 && !visible[str(s, "UUID")] {
+		if s.ShadowHidden != 0 && !visible[s.UUID] {
 			continue
 		}
-		g := group{str(s, "videoID"), str(s, "cid")}
+		g := group{s.VideoID, s.CID}
 		if buckets[g] == nil {
 			order = append(order, g)
 		}
@@ -248,11 +249,10 @@ func (q *request) readSegments() result {
 	ids := []string{}
 	for i, g := range order {
 		for _, s := range choose(grouped[i], rep) {
-			if len(cats) > 0 && !slices.Contains(cats, str(s, "category")) || !slices.Contains(acts, str(s, "actionType")) {
+			if len(cats) > 0 && !slices.Contains(cats, s.Category) || !slices.Contains(acts, s.ActionType) {
 				continue
 			}
-			r := pick(s, "cid category actionType UUID videoDuration locked votes description")
-			r["segment"] = []any{s["startTime"], s["endTime"]}
+			r := M{"cid": s.CID, "category": s.Category, "actionType": s.ActionType, "UUID": s.UUID, "videoDuration": s.VideoDuration, "locked": s.Locked, "votes": s.Votes, "description": s.Description, "segment": [2]float64{s.StartTime, s.EndTime}}
 			if byID[g.id] == nil {
 				ids = append(ids, g.id)
 			}
@@ -274,19 +274,19 @@ func (q *request) readSegments() result {
 }
 
 type segmentGroup struct {
-	members    []M
+	members    []*segmentCandidate
 	locked     bool
 	votes, rep float64
 }
 
 // Only competing segments need current author scores. The response does not
 // include reputation, and unrelated CIDs and videos never compete.
-func groupSegments(items []M, owners map[string]bool) []*segmentGroup {
+func groupSegments(items []*segmentCandidate, owners map[string]bool) []*segmentGroup {
 	groups := []*segmentGroup{}
 	first := 0
 	cursor := -1.0
 	for _, s := range items {
-		a, b := num(s["startTime"]), num(s["endTime"])
+		a, b := s.StartTime, s.EndTime
 		if a >= cursor {
 			first = len(groups)
 		}
@@ -294,12 +294,12 @@ func groupSegments(items []M, owners map[string]bool) []*segmentGroup {
 		var selected *segmentGroup
 		for _, g := range groups[first:] {
 			for _, other := range g.members {
-				if other["category"] != s["category"] {
+				if other.Category != s.Category {
 					continue
 				}
-				x, y := num(other["startTime"]), num(other["endTime"])
+				x, y := other.StartTime, other.EndTime
 				threshold := 0.1
-				if other["actionType"] != s["actionType"] {
+				if other.ActionType != s.ActionType {
 					threshold = 0.6
 				}
 				if (min(b, y)-max(a, x))/(max(b, y)-min(a, x)) >= threshold {
@@ -316,42 +316,42 @@ func groupSegments(items []M, owners map[string]bool) []*segmentGroup {
 			groups = append(groups, selected)
 		}
 		selected.members = append(selected.members, s)
-		selected.votes += num(s["votes"])
-		selected.locked = selected.locked || num(s["locked"]) != 0
+		selected.votes += s.Votes
+		selected.locked = selected.locked || s.Locked != 0
 	}
 	var full, poi int
 	for _, g := range groups {
 		for _, s := range g.members {
-			if s["actionType"] == "full" {
+			if s.ActionType == "full" {
 				full++
 			}
-			if s["actionType"] == "poi" {
+			if s.ActionType == "poi" {
 				poi++
 			}
 		}
 	}
 	for _, g := range groups {
 		for _, s := range g.members {
-			if len(g.members) > 1 || full > 1 && s["actionType"] == "full" || poi > 1 && s["actionType"] == "poi" {
-				owners[str(s, "userID")] = true
+			if len(g.members) > 1 || full > 1 && s.ActionType == "full" || poi > 1 && s.ActionType == "poi" {
+				owners[s.UserID] = true
 			}
 		}
 	}
 	return groups
 }
 
-func choose(groups []*segmentGroup, rep map[string]float64) []M {
+func choose(groups []*segmentGroup, rep map[string]float64) []*segmentCandidate {
 	for _, g := range groups {
 		for _, s := range g.members {
-			r := num(s["reputation"])
-			if current := rep[str(s, "userID")]; current != 0 {
+			r := s.Reputation
+			if current := rep[s.UserID]; current != 0 {
 				r = min(r, current)
 			}
-			s["reputation"] = r
+			s.Reputation = r
 			g.rep += r
 		}
 		if g.locked {
-			g.members = slices.DeleteFunc(g.members, func(s M) bool { return num(s["locked"]) == 0 })
+			g.members = slices.DeleteFunc(g.members, func(s *segmentCandidate) bool { return s.Locked == 0 })
 		}
 		g.rep /= float64(len(g.members))
 	}
@@ -359,7 +359,7 @@ func choose(groups []*segmentGroup, rep map[string]float64) []M {
 		var best *segmentGroup
 		other := []*segmentGroup{}
 		for _, g := range groups {
-			if str(g.members[0], "actionType") != kind {
+			if g.members[0].ActionType != kind {
 				other = append(other, g)
 				continue
 			}
@@ -372,11 +372,11 @@ func choose(groups []*segmentGroup, rep map[string]float64) []M {
 			groups = append(groups, best)
 		}
 	}
-	out := []M{}
+	out := make([]*segmentCandidate, 0, len(groups))
 	for _, g := range groups {
 		b := g.members[0]
 		for _, s := range g.members[1:] {
-			if better(num(s["votes"])+num(s["reputation"]), num(b["votes"])+num(b["reputation"])) {
+			if better(s.Votes+s.Reputation, b.Votes+b.Reputation) {
 				b = s
 			}
 		}
@@ -384,6 +384,13 @@ func choose(groups []*segmentGroup, rep map[string]float64) []M {
 	}
 	return out
 }
+
+type segmentCandidate struct {
+	VideoID, CID, UUID, UserID, Category, ActionType, HashedVideoID, Description string
+	StartTime, EndTime, Votes, Locked, VideoDuration, Reputation, ShadowHidden   float64
+	TimeSubmitted                                                                json.Number
+}
+
 func better(a, b float64) bool { return a > b || a == b && rand.IntN(2) == 0 }
 
 // Four-character hash buckets have a bounded key space and are invalidated

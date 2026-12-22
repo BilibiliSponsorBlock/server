@@ -6,8 +6,8 @@ import (
 )
 
 func TestCompetitiveOwners(t *testing.T) {
-	segment := func(id, category, action string, start, end int) M {
-		return M{"startTime": start, "endTime": end, "userID": id, "category": category, "actionType": action, "votes": 1, "reputation": 3}
+	segment := func(id, category, action string, start, end int) *segmentCandidate {
+		return &segmentCandidate{StartTime: float64(start), EndTime: float64(end), UserID: id, Category: category, ActionType: action, Votes: 1, Reputation: 3}
 	}
 	a := segment("a", "sponsor", "skip", 1, 4)
 	b := segment("b", "sponsor", "skip", 5, 8)
@@ -17,11 +17,11 @@ func TestCompetitiveOwners(t *testing.T) {
 	other := segment("g", "selfpromo", "full", 0, 0)
 	poi := segment("p", "poi_highlight", "poi", 1, 1)
 	owners := map[string]bool{}
-	groupSegments([]M{full, poi, a, b, c}, owners)
+	groupSegments([]*segmentCandidate{full, poi, a, b, c}, owners)
 	if len(owners) != 0 {
 		t.Fatal("independent segments triggered author lookups", owners)
 	}
-	groups := groupSegments([]M{full, other, poi, a, b, c, d}, owners)
+	groups := groupSegments([]*segmentCandidate{full, other, poi, a, b, c, d}, owners)
 	if len(owners) != 4 || !owners["b"] || !owners["d"] || !owners["f"] || !owners["g"] {
 		t.Fatal(owners)
 	}
@@ -30,7 +30,7 @@ func TestCompetitiveOwners(t *testing.T) {
 		t.Fatal(picked)
 	}
 	for _, v := range picked {
-		if v["userID"] == "b" || v["userID"] == "f" {
+		if v.UserID == "b" || v.UserID == "f" {
 			t.Fatal("ignored current score", picked)
 		}
 	}
