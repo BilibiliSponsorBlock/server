@@ -438,3 +438,17 @@ func TestMirrorConcurrentReceipts(t *testing.T) {
 		t.Fatal("cross-table receipt conflict missed")
 	}
 }
+
+func TestMirrorChunkOffsets(t *testing.T) {
+	const payload = "中😀x"
+	for _, c := range []struct {
+		off      int64
+		want     string
+		complete bool
+	}{{0, "中", false}, {1, "😀", false}, {2, "", false}, {3, "x", true}, {4, "", false}} {
+		part, next, done := mirrorChunk(payload, c.off, 2)
+		if part != c.want || done != c.complete || part != "" && next != c.off+int64(utf16Length(part)) {
+			t.Fatal(c, part, next, done)
+		}
+	}
+}

@@ -27,7 +27,6 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf16"
-	"unicode/utf8"
 )
 
 type nodeIdentity struct {
@@ -199,6 +198,25 @@ func signal(ch chan struct{}) {
 	default:
 	}
 }
+
+var (
+	globalIPv6Prefix = netip.MustParsePrefix("2000::/3")
+	reservedPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),
+		netip.MustParsePrefix("100.64.0.0/10"),
+		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("198.51.100.0/24"),
+		netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"),
+		netip.MustParsePrefix("2001::/23"),
+		netip.MustParsePrefix("2001:db8::/32"),
+		netip.MustParsePrefix("2002::/16"),
+		netip.MustParsePrefix("3fff::/20"),
+	}
+)
+
 func publicDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, e := net.SplitHostPort(addr)
 	if e != nil {
@@ -210,11 +228,11 @@ func publicDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	}
 	for _, ip := range ips {
 		ip = ip.Unmap()
-		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.Is6() && !netip.MustParsePrefix("2000::/3").Contains(ip) {
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.Is6() && !globalIPv6Prefix.Contains(ip) {
 			return nil, errors.New("nonpublic origin")
 		}
-		for _, network := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20"} {
-			if netip.MustParsePrefix(network).Contains(ip) {
+		for _, prefix := range reservedPrefixes {
+			if prefix.Contains(ip) {
 				return nil, errors.New("reserved origin")
 			}
 		}
@@ -551,35 +569,52 @@ func (m *mirrorService) changes(q *request) result {
 	events := []M{}
 	remaining := lim - 256
 	for _, r := range q.all(`WITH sizes AS MATERIALIZED (SELECT sequence,octet_length(payload) AS n FROM private.mirror_log WHERE sequence>$1 AND sequence<=$2 ORDER BY sequence LIMIT 100),bounded AS (SELECT sequence,sum(n) OVER (ORDER BY sequence) AS total FROM sizes) SELECT l.sequence::text,l.transaction_id AS transaction,l.payload,l.digest FROM bounded b JOIN private.mirror_log l USING(sequence) WHERE b.total<=$3 OR b.sequence=$1::bigint+1 ORDER BY l.sequence`, cur, high, lim) {
-		size := len(encode(r)) + 1
-		if off == 0 && size <= remaining {
-			events = append(events, r)
-			remaining -= size
-			continue
+		payload := str(r, "payload")
+		if off == 0 && len(payload) < remaining {
+			if size := len(encode(r)) + 1; size <= remaining {
+				events = append(events, r)
+				remaining -= size
+				continue
+			}
 		}
 		if len(events) > 0 {
 			break
 		}
-		words := utf16.Encode([]rune(str(r, "payload")))
-		if off >= int64(len(words)) {
-			return status(400)
-		}
-		end := min(int(off)+lim/8, len(words))
-		if end < len(words) && utf16.IsSurrogate(rune(words[end-1])) && words[end-1] < 0xdc00 {
-			end--
-		}
-		chunk := string(utf16.Decode(words[off:end]))
-		if !utf8.ValidString(chunk) {
+		chunk, end, complete := mirrorChunk(payload, off, lim/8)
+		if chunk == "" {
 			return status(400)
 		}
 		delete(r, "payload")
 		r["offset"] = off
 		r["nextOffset"] = end
 		r["chunk"] = chunk
-		r["complete"] = end == len(words)
+		r["complete"] = complete
 		page["event"] = r
 		break
 	}
 	page["events"] = events
 	return ok(page)
+}
+
+// The wire protocol counts JavaScript UTF-16 units. Slice only at rune boundaries.
+func mirrorChunk(payload string, off int64, limit int) (string, int64, bool) {
+	start := -1
+	var n int64
+	for i, r := range payload {
+		if n == off {
+			start = i
+		}
+		width := int64(utf16.RuneLen(r))
+		if n+width-off > int64(limit) {
+			if start < 0 {
+				break
+			}
+			return payload[start:i], n, false
+		}
+		n += width
+	}
+	if start < 0 {
+		return "", 0, false
+	}
+	return payload[start:], n, true
 }
