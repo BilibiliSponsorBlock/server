@@ -1,6 +1,9 @@
-SELECT s."videoID", MAX((SELECT v."title" FROM "videoInfo" v WHERE v."videoID" = s."videoID" AND v."title" <> ''
-    ORDER BY v."part" LIMIT 1)) AS "title",
-        SUM(CASE WHEN s."actionType" = 'skip' THEN GREATEST(0, s."views") ELSE 0 END) AS "skips"
-    FROM "sponsorTimes" s WHERE s."userID" = $1 AND s."service" = 'YouTube'
-AND s."hidden" = 0 AND s."votes" > -2 AND s."timeSubmitted" >= $2 AND s."timeSubmitted" < $3 GROUP BY s."videoID" HAVING SUM(CASE WHEN s."actionType" = 'skip' THEN GREATEST(0, s."views") ELSE 0 END) > 0
-    ORDER BY "skips" DESC, s."videoID" LIMIT 3
+WITH top AS (
+    SELECT "videoID", sum(views) AS skips FROM "sponsorTimes"
+    WHERE "userID"=$1 AND service='YouTube' AND hidden=0 AND votes > -2
+        AND "timeSubmitted">=$2 AND "timeSubmitted"<$3 AND "actionType"='skip' AND views>0
+    GROUP BY "videoID" ORDER BY skips DESC, "videoID" LIMIT 3
+)
+SELECT t."videoID", (SELECT title FROM "videoInfo" v WHERE v."videoID"=t."videoID" AND title<>''
+    ORDER BY part LIMIT 1) AS title, skips
+FROM top t ORDER BY skips DESC, t."videoID"

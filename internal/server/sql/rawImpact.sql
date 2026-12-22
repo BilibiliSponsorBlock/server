@@ -1,11 +1,10 @@
 WITH impact AS (
     SELECT stat_date, sum(skip_count) AS skips, sum(saved_ms) AS saved_ms
-    FROM private.segment_daily_stats
+    FROM private.segment_daily_stats d
     WHERE contributor_public_id=$1 AND service='YouTube' AND action_type='skip'
-        AND stat_date BETWEEN $2 AND $3 AND segment_uuid NOT IN (
-            SELECT "UUID" FROM public."sponsorTimes" WHERE "shadowHidden"=1 AND "userID"=$1
-            UNION ALL SELECT "UUID" FROM public."archivedSponsorTimes" WHERE "shadowHidden"=1 AND "userID"=$1
-        )
+        AND stat_date BETWEEN $2 AND $3
+    AND NOT EXISTS (SELECT FROM public."sponsorTimes" s WHERE s."UUID"=d.segment_uuid AND s."shadowHidden"=1 AND s."userID"=$1)
+    AND NOT EXISTS (SELECT FROM public."archivedSponsorTimes" s WHERE s."UUID"=d.segment_uuid AND s."shadowHidden"=1 AND s."userID"=$1)
     GROUP BY stat_date
 )
 -- A missing contributor means zero only on days with recorded usage.

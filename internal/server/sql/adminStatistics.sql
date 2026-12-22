@@ -9,7 +9,7 @@ WITH active_rollup AS MATERIALIZED (
     SELECT DISTINCT owner_id FROM private.statistics_dirty_targets
     WHERE EXISTS (SELECT FROM active_rollup) AND due_at <= $2::bigint
         AND view_uuid IS NULL AND usage_day IS NULL
-), owners AS (
+), owners AS MATERIALIZED (
     -- Skip the entire aggregate, including parallel worker startup, when ready.
     (SELECT "userID" AS uid, min("timeSubmitted") AS first_ms, count(*) AS segments
      FROM public."sponsorTimes" WHERE service='YouTube' AND "timeSubmitted" <= $2::numeric
@@ -18,7 +18,7 @@ WITH active_rollup AS MATERIALIZED (
     SELECT "userID", min("timeSubmitted"), count(*) FROM pending
     JOIN public."sponsorTimes" ON "userID"=owner_id
     WHERE service='YouTube' AND "timeSubmitted" <= $2::numeric GROUP BY "userID"
-), firsts AS MATERIALIZED (
+), firsts AS NOT MATERIALIZED (
     SELECT first_ms, segments, valid FROM private.admin_owner_summary a
     WHERE EXISTS (SELECT FROM active_rollup) AND NOT EXISTS (SELECT FROM pending p WHERE p.owner_id=a.user_id)
     UNION ALL
