@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/lib/pq"
+	"github.com/redis/go-redis/v9"
 	"math"
 	"slices"
 	"strconv"
@@ -16,12 +17,31 @@ import (
 //go:embed sql/*.sql
 var statements embed.FS
 
-func query(name string) string {
-	b, e := statements.ReadFile("sql/" + name + ".sql")
-	if e != nil {
-		panic(e)
+var preloadedSQL = func() map[string]string {
+	entries, err := statements.ReadDir("sql")
+	if err != nil {
+		panic(err)
 	}
-	return string(b)
+	m := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
+			continue
+		}
+		b, err := statements.ReadFile("sql/" + entry.Name())
+		if err != nil {
+			panic(err)
+		}
+		m[strings.TrimSuffix(entry.Name(), ".sql")] = string(b)
+	}
+	return m
+}()
+
+func query(name string) string {
+	sqlText, ok := preloadedSQL[name]
+	if !ok {
+		panic("unknown embedded SQL: " + name)
+	}
+	return sqlText
 }
 func reputation(r M) float64 {
 	total := num(r["totalSubmissions"])
@@ -53,13 +73,14 @@ func reputation(r M) float64 {
 func (q *request) reputations(ids map[string]bool) map[string]float64 {
 	out := map[string]float64{}
 	missing := []string{}
-	var gen uint64
+	generations := make(map[string]uint64, len(ids))
 	for id := range ids {
 		if id == "" {
 			continue
 		}
-		b, g := q.cache.get("go:rep:" + id)
-		gen = g
+		key := "go:rep:" + id
+		b, gen := q.cache.get(key)
+		generations[id] = gen
 		if b != nil {
 			out[id] = num(string(b))
 		} else {
@@ -68,6 +89,28 @@ func (q *request) reputations(ids map[string]bool) map[string]float64 {
 	}
 	if len(missing) == 0 {
 		return out
+	}
+	if q.redis != nil {
+		keys := make([]string, len(missing))
+		for i, id := range missing {
+			keys[i] = "go:rep:" + id
+		}
+		hits := q.cacheReadMany(q.ctx, keys)
+		pending := missing[:0]
+		for i, id := range missing {
+			if value, ok := hits[keys[i]]; ok {
+				if parsed, err := strconv.ParseFloat(string(value), 64); err == nil {
+					out[id] = parsed
+					q.cache.set(keys[i], value, time.Minute, generations[id])
+					continue
+				}
+			}
+			pending = append(pending, id)
+		}
+		missing = pending
+		if len(missing) == 0 {
+			return out
+		}
 	}
 	args := []any{q.now - 7*dayMS, q.now - 45*dayMS, pq.Array(missing)}
 	var metrics []M
@@ -102,8 +145,37 @@ func (q *request) reputations(ids map[string]bool) map[string]float64 {
 	for _, v := range metrics {
 		out[str(v, "userID")] = reputation(v)
 	}
+	token := ""
+	if q.redis != nil {
+		token = uuid()
+		pipe := q.redis.Pipeline()
+		for _, id := range missing {
+			pipe.Set(q.ctx, fillKey("go:rep:"+id), token, 2*time.Minute)
+		}
+		if _, err := pipe.Exec(q.ctx); err != nil {
+			token = ""
+		}
+	}
+	var fill redis.Pipeliner
+	var fallbacks []func()
+	if token != "" {
+		fill = q.redis.Pipeline()
+	}
 	for _, id := range missing {
-		q.cache.set("go:rep:"+id, []byte(text(out[id])), time.Minute, gen)
+		key := "go:rep:" + id
+		value := []byte(text(out[id]))
+		q.cache.set(key, value, time.Minute, generations[id])
+		if fill != nil {
+			fallbacks = append(fallbacks, q.cacheFill(q.ctx, fill, key, value, time.Minute, token))
+		}
+	}
+	if fill != nil {
+		_, _ = fill.Exec(q.ctx)
+		for _, fallback := range fallbacks {
+			if fallback != nil {
+				fallback()
+			}
+		}
 	}
 	return out
 }
