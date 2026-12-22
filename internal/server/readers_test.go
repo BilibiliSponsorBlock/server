@@ -114,8 +114,8 @@ func TestReplicaRouting(t *testing.T) {
 	}
 	other := key + ":other"
 	s.cached(s.ctx, other, time.Minute, func() []byte { return []byte("primary only") })
-	if hits := s.cacheReadMany(s.ctx, []string{key, other, key + ":absent"}); len(hits) != 2 || string(hits[key]) != "replica" || string(hits[other]) != "primary only" {
-		t.Fatal("batch must keep replica hits and retry misses on primary", hits)
+	if hits := s.cacheReadMany(s.ctx, []string{key, other, key + ":absent"}); len(hits) != 1 || string(hits[key]) != "replica" {
+		t.Fatal("batch must keep replica hits and leave ordinary misses unresolved", hits)
 	}
 	s.redisRead.Close()
 	if v, err := s.cacheRead(s.ctx, key); err != nil || string(v) != "primary" || s.redisRetryAt.Load() <= time.Now().UnixMilli() {
