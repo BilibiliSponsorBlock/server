@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"golang.org/x/sync/singleflight"
 )
 
 func (s *Server) healthy() bool {
@@ -53,8 +55,12 @@ func (q *request) system() result {
 		rs := time.Now()
 		var counter int64
 		if q.redis != nil {
-			counter = q.redis.Incr(q.ctx, "statusRequest").Val()
-			q.redis.Expire(q.ctx, "statusRequest", time.Minute)
+			pipe := q.redis.Pipeline()
+			inc := pipe.Incr(q.ctx, "statusRequest")
+			pipe.Expire(q.ctx, "statusRequest", time.Minute)
+			if _, err := pipe.Exec(q.ctx); err == nil {
+				counter = inc.Val()
+			}
 		}
 		host, _ := os.Hostname()
 		pool := q.db.Stats()
@@ -62,9 +68,8 @@ func (q *request) system() result {
 			return M{"activeRequests": pool.InUse, "pool": M{"total": pool.OpenConnections, "idle": pool.Idle, "waiting": pool.WaitCount}}
 		}
 		p := poolInfo(pool)
-		q.cache.mu.Lock()
-		cc := M{"memoryCacheLength": q.cache.order.Len(), "memoryCacheSize": q.cache.size}
-		q.cache.mu.Unlock()
+		cacheLen, cacheSize := q.cache.stats()
+		cc := M{"memoryCacheLength": cacheLen, "memoryCacheSize": cacheSize}
 		avg := []float64{0, 0}
 		if b, e := os.ReadFile("/proc/loadavg"); e == nil {
 			a := strings.Fields(string(b))
@@ -162,10 +167,16 @@ func (q *request) publishRelease() result {
 	})
 }
 
+var (
+	otaShaRE   = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	otaValidRE = regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,63}\.json$`)
+)
+
 type otaCache struct {
-	mu   sync.Mutex
-	next time.Time
-	data []byte
+	mu     sync.Mutex
+	next   time.Time
+	data   []byte
+	flight singleflight.Group
 }
 
 func safeData(v any, d int) bool {
@@ -188,20 +199,14 @@ func safeData(v any, d int) bool {
 	}
 	return true
 }
-func (o *otaCache) get(s *Server) []byte {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if time.Now().Before(o.next) {
-		return o.data
-	}
-	o.next = time.Now().Add(15 * time.Minute)
+
+func fetchOTA(s *Server) []byte {
 	ctx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
 	defer cancel()
 	base := "https://api.github.com/repos/BilibiliSponsorBlock/plugin/git/"
 	ref := "master"
-	shaRE := regexp.MustCompile(`^[a-f0-9]{40}$`)
-	valid := regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,63}\.json$`)
 	configs := M{}
+
 	for i := 0; i < 2; i++ {
 		var t struct {
 			Tree []struct {
@@ -211,11 +216,13 @@ func (o *otaCache) get(s *Server) []byte {
 			Truncated bool
 		}
 		if s.fetch(ctx, base+"trees/"+ref, 256<<10, &t) != nil || t.Truncated {
-			return o.data
+			return nil
 		}
+
 		for _, f := range t.Tree {
-			if !shaRE.MatchString(f.Sha) {
-				return o.data
+			if !otaShaRE.MatchString(f.Sha) {
+
+				return nil
 			}
 			if i == 0 {
 				if f.Path == "ota" && f.Type == "tree" && f.Mode == "040000" {
@@ -226,35 +233,76 @@ func (o *otaCache) get(s *Server) []byte {
 			if !strings.HasSuffix(f.Path, ".json") {
 				continue
 			}
-			if len(configs) >= 32 || f.Type != "blob" || !valid.MatchString(f.Path) || f.Mode != "100644" && f.Mode != "100755" || f.Size < 1 || f.Size > 65536 {
-				return o.data
+			if len(configs) >= 32 || f.Type != "blob" || !otaValidRE.MatchString(f.Path) || f.Mode != "100644" && f.Mode != "100755" || f.Size < 1 || f.Size > 65536 {
+
+				return nil
 			}
 			var b struct{ Content, Encoding string }
 			if s.fetch(ctx, base+"blobs/"+f.Sha, 256<<10, &b) != nil || b.Encoding != "base64" {
-				return o.data
+
+				return nil
 			}
 			raw, e := base64.StdEncoding.DecodeString(b.Content)
 			var v M
 			if e != nil || len(raw) != f.Size || !utf8.Valid(raw) || json.Unmarshal(raw, &v) != nil || num(v["schemaVersion"]) < 1 {
-				return o.data
+
+				return nil
 			}
 			if _, ok := v["data"].(M); !ok {
-				return o.data
+
+				return nil
 			}
 			configs[strings.TrimSuffix(f.Path, ".json")] = pick(v, "schemaVersion data")
 		}
 		if ref == "master" {
-			return o.data
+
+			return nil
 		}
 	}
 	m := M{"schemaVersion": 1, "configs": configs}
-	if len(configs) > 0 && safeData(m, 0) {
-		if b := encode(m); len(b) <= 256<<10 {
-			o.data = b
-			o.next = time.Now().Add(time.Hour)
-		}
+	if len(configs) == 0 || !safeData(m, 0) {
+		return nil
 	}
-	return o.data
+	data := encode(m)
+	if len(data) > 256<<10 {
+		return nil
+	}
+	return data
+}
+
+func (o *otaCache) refresh(s *Server) []byte {
+	v, _, _ := o.flight.Do("ota", func() (any, error) {
+		nextData := fetchOTA(s)
+		o.mu.Lock()
+		if nextData != nil {
+			o.data = nextData
+			o.next = time.Now().Add(time.Hour)
+		} else {
+			o.next = time.Now().Add(15 * time.Minute)
+		}
+		res := o.data
+		o.mu.Unlock()
+		return res, nil
+	})
+	return v.([]byte)
+}
+
+func (o *otaCache) get(s *Server) []byte {
+	o.mu.Lock()
+	data := o.data
+	fresh := time.Now().Before(o.next)
+	if !fresh && data != nil {
+		o.next = time.Now().Add(15 * time.Minute)
+	}
+	o.mu.Unlock()
+	if fresh {
+		return data
+	}
+	if data != nil {
+		s.run(func() { o.refresh(s) })
+		return data
+	}
+	return o.refresh(s)
 }
 func (s *Server) start() error {
 	s.stats.last = map[string]snapshot{}
