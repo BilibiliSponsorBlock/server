@@ -367,3 +367,27 @@ func TestTrustedProxyHeaders(t *testing.T) {
 		t.Fatal("untrusted peer")
 	}
 }
+
+func TestWebResponseBytes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.MkdirAll("web/dist/assets", 0755); err != nil {
+		t.Fatal(err)
+	}
+	const html = "<!doctype html><title>test</title>"
+	for path, body := range map[string]string{"index.html": html, "assets/app-deadbeef.js": "export {}"} {
+		if err := os.WriteFile("web/dist/"+path, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{}
+	for _, path := range []string{"/", "/rank", "/community", "/install", "/rank?sort=views", "/community/", "/assets/app-deadbeef.js"} {
+		body, policy := html, "no-cache"
+		if strings.HasPrefix(path, "/assets/") {
+			body, policy = "export {}", "public, max-age=31536000, immutable"
+		}
+		w := call(s, "GET", path, nil)
+		if w.Code != 200 || w.Body.String() != body || w.Header().Get("Cache-Control") != policy {
+			t.Errorf("unexpected response for %s: %d %v", path, w.Code, w.Header())
+		}
+	}
+}
