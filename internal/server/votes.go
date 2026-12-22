@@ -1,10 +1,29 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
+	"time"
 )
+
+func (s *Server) refreshVideoDetailsAsync(video string) {
+	if s.C.Mode == "test" {
+		return
+	}
+	if _, loaded := s.refreshing.LoadOrStore(video, struct{}{}); loaded {
+		return
+	}
+	s.run(func() {
+		defer s.refreshing.Delete(video)
+		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+		defer cancel()
+		q := &request{Server: s, ctx: ctx, d: s.db, now: time.Now().UnixMilli()}
+		_, _ = q.details(video, true)
+	})
+}
 
 func inc(t int) int {
 	switch t {
@@ -28,15 +47,15 @@ func (q *request) vote() result {
 		return status(200)
 	}
 	u, anon, ip := q.user(), q.identity(q.ctx, raw+id), q.identity(q.ctx, q.ip+q.C.GlobalSalt)
-	s := q.one(`SELECT * FROM public."sponsorTimes" WHERE "UUID"=$1`, id)
+	if t == 10 || t == 11 {
+		return status(400)
+	}
+	s := q.one(`SELECT "videoID" FROM public."sponsorTimes" WHERE "UUID"=$1`, id)
 	if s == nil {
 		return status(404)
 	}
 	video := str(s, "videoID")
 	vip, temp := q.vip(u), q.tempForVideo(u, video)
-	if t == 10 || t == 11 {
-		return status(400)
-	}
 	if warn := q.tip(u); warn != "" {
 		return result{403, "Vote rejected due to a tip from a moderator. " + warn}
 	}
@@ -45,7 +64,15 @@ func (q *request) vote() result {
 	}
 	var meta videoDetail
 	if vip && t == 1 || t == 0 && cat == "" {
-		meta, _ = q.details(video, true)
+		key := "go:detail:" + video
+		data, _ := q.cache.get(key)
+		if data == nil && q.redis != nil {
+			data, _ = q.cacheRead(q.ctx, key)
+		}
+		if len(data) > 0 {
+			_ = json.Unmarshal(data, &meta)
+		}
+		q.refreshVideoDetailsAsync(video)
 	}
 	return q.transaction(func() result {
 		if !q.lock("vote:" + anon) {
