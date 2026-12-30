@@ -25,6 +25,8 @@ jobs:
       (github.event_name == 'push' && github.event.created && startsWith(github.ref, 'refs/tags/')))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      IMAGE_PLATFORMS: linux/amd64,linux/arm64
     permissions:
       contents: read
       packages: write
@@ -51,6 +53,10 @@ jobs:
           owner="$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
           printf 'name=ghcr.io/%s/server-go\n' "$owner" >> "$GITHUB_OUTPUT"
           printf 'channel=%s\n' "$channel" >> "$GITHUB_OUTPUT"
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3
+        with:
+          platforms: arm64
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Log in to GHCR
@@ -65,7 +71,7 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ env.IMAGE_PLATFORMS }}
           push: true
           tags: |
             ${{ steps.image.outputs.name }}:${{ steps.image.outputs.channel }}
@@ -94,5 +100,5 @@ jobs:
             printf -- '- Commit: `%s`\n' "$REVISION"
             printf -- '- Tags: `%s:%s`, `%s:sha-%s`\n' "$IMAGE" "$CHANNEL" "$IMAGE" "$REVISION"
             printf -- '- Digest: `%s@%s`\n' "$IMAGE" "$DIGEST"
-            printf -- '- Platform: `linux/amd64`\n'
+            printf -- '- Platforms: `%s`\n' "$IMAGE_PLATFORMS"
           } >> "$GITHUB_STEP_SUMMARY"

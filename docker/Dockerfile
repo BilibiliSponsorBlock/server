@@ -2,7 +2,7 @@ ARG NODE_IMAGE=node:26.15.0-bookworm-slim
 
 FROM postgres:18-bookworm AS pg-tools
 
-FROM ${NODE_IMAGE} AS web-builder
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web-builder
 WORKDIR /web
 ARG NPM_REGISTRY=https://registry.npmjs.org
 COPY web/package.json web/package-lock.json ./
@@ -12,15 +12,17 @@ ARG GIT_COMMIT=unknown
 ARG RELEASE_TAG=
 RUN npm run build
 
-FROM golang:1.27.5-bookworm AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 COPY cmd/ cmd/
 COPY internal/ internal/
+ARG TARGETOS
+ARG TARGETARCH
 ARG GIT_COMMIT=unknown
 ARG RELEASE_TAG=
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/BilibiliSponsorBlock/server/internal/server.Commit=${GIT_COMMIT} -X github.com/BilibiliSponsorBlock/server/internal/server.ReleaseTag=${RELEASE_TAG}" -o /out/bsb ./cmd/bsb
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/BilibiliSponsorBlock/server/internal/server.Commit=${GIT_COMMIT} -X github.com/BilibiliSponsorBlock/server/internal/server.ReleaseTag=${RELEASE_TAG}" -o /out/bsb ./cmd/bsb
 
 FROM debian:bookworm-slim AS app
 WORKDIR /usr/src/app

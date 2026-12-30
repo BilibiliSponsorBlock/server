@@ -117,7 +117,7 @@ CID 迁移可单独配置 `cidReplacement.apiProxyURL`，例如 `http://127.0.0.
 
 两个分支均可手动触发构建并发布 `dev`。手动构建 tag、更新已有 tag 或删除 tag 均不发布镜像。检查失败不会阻止镜像发布，部署时仍须独立核对检查结果。
 
-当前仓库发布 `linux/amd64` 镜像到 `ghcr.io/bilibilisponsorblock/server-go`。每次发布同时附带 `sha-<完整提交号>` 标签，`dev` 与 `latest` 分别对应开发构建和新 tag 发布。正式版本应先将提交合并到 `master` 并确认该提交的检查通过，再创建并推送对应 Git tag，等待 tag 的镜像构建成功；tag 工作流不重复检查。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出本次镜像的完整 digest。
+仓库将 `linux/amd64` 和 `linux/arm64` 镜像发布到 `ghcr.io/bilibilisponsorblock/server-go` 的同一标签，Docker 拉取时会自动选择匹配的架构。每次发布同时附带 `sha-<完整提交号>` 标签，`dev` 与 `latest` 分别对应开发构建和新 tag 发布。正式版本应先将提交合并到 `master` 并确认该提交的检查通过，再创建并推送对应 Git tag，等待 tag 的镜像构建成功；tag 工作流不重复检查。Actions 使用内置 `GITHUB_TOKEN` 登录，发布 job 具备 `packages: write` 权限。首次发布后确认 Package 的访问权限；私有 Package 需要先在部署机器完成 GHCR 登录。运行摘要会输出多架构镜像索引的完整 digest。
 
 部署前记录目标完整提交号、成功的 CI 运行链接和镜像 digest。CI 会发布 `sha-<完整提交号>` 标签；拉取后固定 digest，核对镜像的 `org.opencontainers.image.revision` 与目标提交一致。仅镜像可拉取不代表测试已经全部通过。
 
